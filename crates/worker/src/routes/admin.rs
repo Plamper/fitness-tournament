@@ -1,8 +1,12 @@
-use crate::auth::AuthUser;
+use crate::auth::{env_str, is_local_dev, AuthUser};
 use crate::cron::run_rollover_for_date;
 use crate::db::{
     fmt_num, is_valid_ymd, list_athletes, now_utc_iso, opt_str_js, yesterday_berlin, AthleteRow,
     QuestRow,
+};
+use crate::kanidm_admin::{
+    derive_kanidm_username, is_provisioner_configured, is_valid_username, provision_player,
+    validate_email,
 };
 use crate::routes::{render_error, render_html, NavContext};
 use askama::Template;
@@ -10,7 +14,7 @@ use fitness_scoring::CORE_EXERCISE_NAMES;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use wasm_bindgen::JsValue;
-use worker::{D1Database, D1PreparedStatement, Headers, Request, Response, Result};
+use worker::{D1Database, D1PreparedStatement, Env, Headers, Request, Response, Result};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 struct RolloverRow {
@@ -27,14 +31,54 @@ pub struct RolloverView {
     pub winner_points_fmt: String,
 }
 
+#[derive(Clone)]
+struct AdminRenderCtx {
+    kanidm_onboard_ready: bool,
+    is_dev_mode: bool,
+    site_origin: String,
+}
+
+impl AdminRenderCtx {
+    fn from_req(req: &Request, env: &Env) -> Self {
+        let dev = is_local_dev(req, env);
+        let site_origin = if dev {
+            req.url()
+                .ok()
+                .map(|u| {
+                    let port = u.port().map(|p| format!(":{p}")).unwrap_or_default();
+                    format!(
+                        "{}://{}{}",
+                        u.scheme(),
+                        u.host_str().unwrap_or("127.0.0.1"),
+                        port
+                    )
+                })
+                .unwrap_or_else(|| "http://127.0.0.1:8787".to_string())
+        } else {
+            env_str(env, "SITE_ORIGIN")
+                .map(|s| s.trim_end_matches('/').to_string())
+                .unwrap_or_else(|| "https://fitness.plamper.org".to_string())
+        };
+        Self {
+            kanidm_onboard_ready: is_provisioner_configured(dev, env),
+            is_dev_mode: dev,
+            site_origin,
+        }
+    }
+}
+
 #[derive(Template)]
 #[template(path = "admin.html")]
 struct AdminTemplate {
     nav: NavContext,
     athletes: Vec<AthleteRow>,
+    unlinked_athletes: Vec<AthleteRow>,
     quests: Vec<QuestRow>,
     rollovers: Vec<RolloverView>,
     default_rollover_date: String,
+    kanidm_onboard_ready: bool,
+    is_dev_mode: bool,
+    site_origin: String,
     flash_msg: Option<String>,
     flash_kind: String,
 }
@@ -54,12 +98,18 @@ fn require_organizer(user: &AuthUser) -> std::result::Result<(), Response> {
 }
 
 async fn render_admin(
+    ctx: &AdminRenderCtx,
     db: &D1Database,
     user: &AuthUser,
     flash_msg: Option<String>,
     flash_kind: &str,
 ) -> Result<Response> {
     let athletes = list_athletes(db, false).await?;
+    let unlinked_athletes: Vec<AthleteRow> = athletes
+        .iter()
+        .filter(|a| a.kanidm_sub.is_none())
+        .cloned()
+        .collect();
     let name_by_id: HashMap<i64, &str> = athletes
         .iter()
         .map(|a| (a.id, a.display_name.as_str()))
@@ -106,45 +156,24 @@ async fn render_admin(
     let tpl = AdminTemplate {
         nav: NavContext::from_user(user, "admin"),
         athletes,
+        unlinked_athletes,
         quests,
         rollovers,
         default_rollover_date: yesterday_berlin(),
+        kanidm_onboard_ready: ctx.kanidm_onboard_ready,
+        is_dev_mode: ctx.is_dev_mode,
+        site_origin: ctx.site_origin.clone(),
         flash_msg,
         flash_kind: flash_kind.to_string(),
     };
     render_html(&tpl, 200)
 }
 
-pub async fn get_admin(db: &D1Database, user: &AuthUser) -> Result<Response> {
-    if let Err(resp) = require_organizer(user) {
-        return Ok(resp);
-    }
-    render_admin(db, user, None, "ok").await
-}
-
-pub async fn post_add_athlete(
-    mut req: Request,
+async fn create_athlete_with_maxes(
     db: &D1Database,
-    user: &AuthUser,
-) -> Result<Response> {
-    if let Err(resp) = require_organizer(user) {
-        return Ok(resp);
-    }
-    let body = req.text().await?;
-    let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
-        .into_owned()
-        .collect();
-
-    let display_name = form.get("display_name").map(|s| s.trim()).unwrap_or("");
-    let kanidm_username = form
-        .get("kanidm_username")
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty());
-
-    if display_name.is_empty() {
-        return render_admin(db, user, Some("Display name is required.".into()), "error").await;
-    }
-
+    display_name: &str,
+    kanidm_username: Option<&str>,
+) -> Result<i64> {
     let now_iso = now_utc_iso();
     db.prepare(
         "INSERT INTO athletes (display_name, kanidm_username, is_active, wins, daily_goals_met, current_streak, created_at) \
@@ -189,7 +218,217 @@ pub async fn post_add_athlete(
         db.batch(stmts).await?;
     }
 
+    Ok(aid)
+}
+
+pub async fn get_admin(req: &Request, env: &Env, db: &D1Database, user: &AuthUser) -> Result<Response> {
+    if let Err(resp) = require_organizer(user) {
+        return Ok(resp);
+    }
+    let ctx = AdminRenderCtx::from_req(req, env);
+    render_admin(&ctx, db, user, None, "ok").await
+}
+
+pub async fn post_onboard_athlete(
+    mut req: Request,
+    env: &Env,
+    db: &D1Database,
+    user: &AuthUser,
+) -> Result<Response> {
+    if let Err(resp) = require_organizer(user) {
+        return Ok(resp);
+    }
+    let ctx = AdminRenderCtx::from_req(&req, env);
+    let local_dev = ctx.is_dev_mode;
+
+    let body = req.text().await?;
+    let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
+        .into_owned()
+        .collect();
+
+    let existing_id: Option<i64> = form
+        .get("existing_athlete_id")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .and_then(|s| s.parse::<i64>().ok())
+        .filter(|id| *id > 0);
+    let raw_display_name = form.get("display_name").map(|s| s.trim()).unwrap_or("");
+    let email = form.get("email").map(|s| s.trim()).unwrap_or("");
+    let raw_username = form.get("kanidm_username").map(|s| s.trim()).unwrap_or("");
+
+    if !validate_email(email) {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some("Please provide a valid email address for Kanidm onboarding.".into()),
+            "error",
+        )
+        .await;
+    }
+
+    let existing_athletes = list_athletes(db, false).await?;
+    let target_display_name: String = if let Some(aid) = existing_id {
+        let Some(existing) = existing_athletes.iter().find(|a| a.id == aid) else {
+            return render_admin(
+                &ctx,
+                db,
+                user,
+                Some(format!("Athlete #{aid} was not found.")),
+                "error",
+            )
+            .await;
+        };
+        if existing.kanidm_sub.is_some() {
+            return render_admin(
+                &ctx,
+                db,
+                user,
+                Some(format!(
+                    "{} is already linked to a Kanidm account.",
+                    existing.display_name
+                )),
+                "error",
+            )
+            .await;
+        }
+        existing.display_name.clone()
+    } else {
+        if raw_display_name.is_empty() {
+            return render_admin(
+                &ctx,
+                db,
+                user,
+                Some("Display name is required when onboarding a new athlete.".into()),
+                "error",
+            )
+            .await;
+        }
+        if existing_athletes
+            .iter()
+            .any(|a| a.display_name.eq_ignore_ascii_case(raw_display_name))
+        {
+            return render_admin(
+                &ctx,
+                db,
+                user,
+                Some(format!(
+                    "Athlete \"{raw_display_name}\" already exists. Select them from the dropdown instead."
+                )),
+                "error",
+            )
+            .await;
+        }
+        raw_display_name.to_string()
+    };
+
+    let username = derive_kanidm_username(raw_username, email, &target_display_name);
+    if !is_valid_username(&username) {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some("Derived Kanidm username is invalid; please enter one explicitly (2–63 lowercase a-z, 0-9, _, -).".into()),
+            "error",
+        )
+        .await;
+    }
+
+    if let Some(conflict) = existing_athletes.iter().find(|a| {
+        Some(a.id) != existing_id
+            && a.kanidm_username
+                .as_deref()
+                .map(|u| u.eq_ignore_ascii_case(&username))
+                .unwrap_or(false)
+    }) {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some(format!(
+                "Kanidm username \"{username}\" is already assigned to {}.",
+                conflict.display_name
+            )),
+            "error",
+        )
+        .await;
+    }
+
+    let res = match provision_player(local_dev, env, &username, &target_display_name, email).await {
+        Ok(res) => res,
+        Err(err) => {
+            return render_admin(&ctx, db, user, Some(err.to_string()), "error").await;
+        }
+    };
+
+    if let Some(aid) = existing_id {
+        db.prepare("UPDATE athletes SET kanidm_username = ?1, is_active = 1 WHERE id = ?2")
+            .bind(&[
+                JsValue::from_str(&res.username),
+                JsValue::from_f64(aid as f64),
+            ])?
+            .run()
+            .await?;
+    } else {
+        create_athlete_with_maxes(db, &target_display_name, Some(&res.username)).await?;
+    }
+
+    let action_desc = if res.is_mock {
+        format!(
+            "Dev mock: provisioned Kanidm user \"{}\" ({email}) for {target_display_name} and added to fitness_tournament_players.",
+            res.username
+        )
+    } else if res.created_person {
+        format!(
+            "Created Kanidm user \"{}\" ({email}) for {target_display_name} and added to fitness_tournament_players. They can now visit {} and use Kanidm password reset to set up their credentials.",
+            res.username, ctx.site_origin
+        )
+    } else {
+        format!(
+            "Linked existing Kanidm user \"{}\" to {target_display_name} and added to fitness_tournament_players. They can sign in at {}.",
+            res.username, ctx.site_origin
+        )
+    };
+
+    render_admin(&ctx, db, user, Some(action_desc), "ok").await
+}
+
+pub async fn post_add_athlete(
+    mut req: Request,
+    env: &Env,
+    db: &D1Database,
+    user: &AuthUser,
+) -> Result<Response> {
+    if let Err(resp) = require_organizer(user) {
+        return Ok(resp);
+    }
+    let ctx = AdminRenderCtx::from_req(&req, env);
+    let body = req.text().await?;
+    let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
+        .into_owned()
+        .collect();
+
+    let display_name = form.get("display_name").map(|s| s.trim()).unwrap_or("");
+    let kanidm_username = form
+        .get("kanidm_username")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
+
+    if display_name.is_empty() {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some("Display name is required.".into()),
+            "error",
+        )
+        .await;
+    }
+
+    create_athlete_with_maxes(db, display_name, kanidm_username).await?;
+
     render_admin(
+        &ctx,
         db,
         user,
         Some(format!("Added athlete \"{display_name}\".")),
@@ -200,6 +439,7 @@ pub async fn post_add_athlete(
 
 pub async fn post_update_athlete(
     mut req: Request,
+    env: &Env,
     db: &D1Database,
     user: &AuthUser,
     id_str: &str,
@@ -207,6 +447,7 @@ pub async fn post_update_athlete(
     if let Err(resp) = require_organizer(user) {
         return Ok(resp);
     }
+    let ctx = AdminRenderCtx::from_req(&req, env);
     let athlete_id: i64 = id_str
         .parse()
         .map_err(|_| worker::Error::RustError("Invalid athlete id".into()))?;
@@ -245,6 +486,7 @@ pub async fn post_update_athlete(
     }
 
     render_admin(
+        &ctx,
         db,
         user,
         Some(format!("Updated athlete #{athlete_id}.")),
@@ -255,12 +497,14 @@ pub async fn post_update_athlete(
 
 pub async fn post_add_quest(
     mut req: Request,
+    env: &Env,
     db: &D1Database,
     user: &AuthUser,
 ) -> Result<Response> {
     if let Err(resp) = require_organizer(user) {
         return Ok(resp);
     }
+    let ctx = AdminRenderCtx::from_req(&req, env);
     let body = req.text().await?;
     let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
         .into_owned()
@@ -284,6 +528,7 @@ pub async fn post_add_quest(
 
     if name.is_empty() || description.is_empty() || points <= 0 {
         return render_admin(
+            &ctx,
             db,
             user,
             Some("Name, description, and positive points are required.".into()),
@@ -323,10 +568,12 @@ pub async fn post_add_quest(
     .run()
     .await?;
 
-    render_admin(db, user, Some(format!("Added quest \"{name}\".")), "ok").await
+    render_admin(&ctx, db, user, Some(format!("Added quest \"{name}\".")), "ok").await
 }
 
 pub async fn post_toggle_quest(
+    req: &Request,
+    env: &Env,
     db: &D1Database,
     user: &AuthUser,
     id_str: &str,
@@ -334,6 +581,7 @@ pub async fn post_toggle_quest(
     if let Err(resp) = require_organizer(user) {
         return Ok(resp);
     }
+    let ctx = AdminRenderCtx::from_req(req, env);
     let quest_id: i64 = id_str
         .parse()
         .map_err(|_| worker::Error::RustError("Invalid quest id".into()))?;
@@ -342,6 +590,7 @@ pub async fn post_toggle_quest(
         .run()
         .await?;
     render_admin(
+        &ctx,
         db,
         user,
         Some(format!("Toggled quest #{quest_id}.")),
@@ -352,12 +601,14 @@ pub async fn post_toggle_quest(
 
 pub async fn post_manual_rollover(
     mut req: Request,
+    env: &Env,
     db: &D1Database,
     user: &AuthUser,
 ) -> Result<Response> {
     if let Err(resp) = require_organizer(user) {
         return Ok(resp);
     }
+    let ctx = AdminRenderCtx::from_req(&req, env);
     let body = req.text().await?;
     let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
         .into_owned()
@@ -368,7 +619,7 @@ pub async fn post_manual_rollover(
         .unwrap_or_else(yesterday_berlin);
 
     if !is_valid_ymd(&date) {
-        return render_admin(db, user, Some("Invalid date format.".into()), "error").await;
+        return render_admin(&ctx, db, user, Some("Invalid date format.".into()), "error").await;
     }
 
     let summary = run_rollover_for_date(db, &date).await?;
@@ -385,7 +636,7 @@ pub async fn post_manual_rollover(
             summary.goals_met_count
         )
     };
-    render_admin(db, user, Some(msg), "ok").await
+    render_admin(&ctx, db, user, Some(msg), "ok").await
 }
 
 pub async fn get_export_json(db: &D1Database, user: &AuthUser) -> Result<Response> {

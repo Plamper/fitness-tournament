@@ -16,20 +16,62 @@
   {% when None %}{% endmatch %}
 
 <div class="card">
-  <div class="card-title">Add Athlete</div>
-  <form method="post" action="/admin/athletes" class="form-grid">
+  <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.75rem;">
+    <div class="card-title" style="margin-bottom: 0;">Onboard Athlete via Kanidm</div>
+    {% if is_dev_mode && kanidm_onboard_ready %}
+      <span class="badge">dev mock</span>
+    {% else if kanidm_onboard_ready %}
+      <span class="badge badge-ok">kanidm connected</span>
+    {% else %}
+      <span class="badge badge-danger">token not configured</span>
+    {% endif %}
+  </div>
+  <form method="post" action="/admin/onboard" class="form-grid">
     <div class="field">
-      <label for="add_name">Display Name</label>
-      <input id="add_name" name="display_name" type="text" required placeholder="e.g. Max">
+      <label for="onboard_existing">Athlete Target</label>
+      <select id="onboard_existing" name="existing_athlete_id">
+        <option value="">New athlete (create below)</option>
+        {% for a in unlinked_athletes %}
+        <option value="{{ a.id }}">{{ a.display_name }}{% match a.kanidm_username %}{% when Some with (u) %} (@{{ u }}){% when None %}{% endmatch %}</option>
+        {% endfor %}
+      </select>
     </div>
     <div class="field">
-      <label for="add_kanidm">Pre-assign Kanidm Username (optional)</label>
-      <input id="add_kanidm" name="kanidm_username" type="text" placeholder="e.g. max">
+      <label for="onboard_name">Display Name (for new athlete)</label>
+      <input id="onboard_name" name="display_name" type="text" placeholder="Required if creating new">
     </div>
     <div class="field">
-      <button type="submit" class="btn">Add Athlete</button>
+      <label for="onboard_email">Email</label>
+      <input id="onboard_email" name="email" type="email" required placeholder="friend@example.com">
+    </div>
+    <div class="field">
+      <label for="onboard_username">Kanidm Username (optional)</label>
+      <input id="onboard_username" name="kanidm_username" type="text" placeholder="auto from email">
+    </div>
+    <div class="field" style="align-self: end;">
+      <button type="submit" class="btn">Onboard via Kanidm</button>
     </div>
   </form>
+  <p style="font-size: 0.85rem; color: var(--fg-muted); margin-top: 0.75rem; margin-bottom: 0;">
+    Creates the Kanidm person with their <code>mail</code> attribute and adds them to <code>fitness_tournament_players</code>.
+    They can then visit <code>{{ site_origin }}</code> and use Kanidm password reset to set up their credentials.
+  </p>
+  <details style="margin-top: 0.9rem; border-top: 1px solid var(--border-subtle); padding-top: 0.7rem;">
+    <summary style="cursor: pointer; font-size: 0.84rem; color: var(--fg-muted);">Add local athlete without Kanidm</summary>
+    <form method="post" action="/admin/athletes" class="form-grid" style="margin-top: 0.75rem;">
+      <div class="field">
+        <label for="add_name">Display Name</label>
+        <input id="add_name" name="display_name" type="text" required placeholder="e.g. Max">
+      </div>
+      <div class="field">
+        <label for="add_kanidm">Pre-assign Kanidm Username (optional)</label>
+        <input id="add_kanidm" name="kanidm_username" type="text" placeholder="e.g. max">
+      </div>
+      <div class="field" style="align-self: end;">
+        <button type="submit" class="btn btn-ghost">Add Athlete</button>
+      </div>
+    </form>
+  </details>
 </div>
 
 <figure class="table-card">

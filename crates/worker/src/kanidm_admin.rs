@@ -8,7 +8,6 @@ use worker::{Env, Fetch, Headers, Method, Request, RequestInit};
 pub struct KanidmProvisionResult {
     pub username: String,
     pub created_person: bool,
-    pub added_to_group: bool,
     pub is_mock: bool,
 }
 
@@ -211,7 +210,6 @@ pub async fn provision_player(
         return Ok(KanidmProvisionResult {
             username: username.to_string(),
             created_person: true,
-            added_to_group: true,
             is_mock: true,
         });
     }
@@ -297,7 +295,6 @@ pub async fn provision_player(
     Ok(KanidmProvisionResult {
         username: username.to_string(),
         created_person,
-        added_to_group: true,
         is_mock: false,
     })
 }

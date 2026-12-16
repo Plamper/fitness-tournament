@@ -2,7 +2,6 @@ mod auth;
 mod charts;
 mod cron;
 mod db;
-#[allow(dead_code)]
 mod kanidm_admin;
 mod routes;
 
@@ -155,9 +154,12 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
 
         (worker::Method::Get, "/rules") => routes::rules::get_rules(&db, &user).await,
 
-        (worker::Method::Get, "/admin") => routes::admin::get_admin(&db, &user).await,
+        (worker::Method::Get, "/admin") => routes::admin::get_admin(&req, &env, &db, &user).await,
+        (worker::Method::Post, "/admin/onboard") => {
+            routes::admin::post_onboard_athlete(req, &env, &db, &user).await
+        }
         (worker::Method::Post, "/admin/athletes") => {
-            routes::admin::post_add_athlete(req, &db, &user).await
+            routes::admin::post_add_athlete(req, &env, &db, &user).await
         }
         (worker::Method::Post, p)
             if p.starts_with("/admin/athletes/") && p.ends_with("/update") =>
@@ -165,10 +167,10 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
             let id_str = p
                 .trim_start_matches("/admin/athletes/")
                 .trim_end_matches("/update");
-            routes::admin::post_update_athlete(req, &db, &user, id_str).await
+            routes::admin::post_update_athlete(req, &env, &db, &user, id_str).await
         }
         (worker::Method::Post, "/admin/quests") => {
-            routes::admin::post_add_quest(req, &db, &user).await
+            routes::admin::post_add_quest(req, &env, &db, &user).await
         }
         (worker::Method::Post, p)
             if p.starts_with("/admin/quests/") && p.ends_with("/toggle") =>
@@ -176,10 +178,10 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
             let id_str = p
                 .trim_start_matches("/admin/quests/")
                 .trim_end_matches("/toggle");
-            routes::admin::post_toggle_quest(&db, &user, id_str).await
+            routes::admin::post_toggle_quest(&req, &env, &db, &user, id_str).await
         }
         (worker::Method::Post, "/admin/rollover") => {
-            routes::admin::post_manual_rollover(req, &db, &user).await
+            routes::admin::post_manual_rollover(req, &env, &db, &user).await
         }
         (worker::Method::Get, "/admin/export.json") => {
             routes::admin::get_export_json(&db, &user).await
