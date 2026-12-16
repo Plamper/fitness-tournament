@@ -114,7 +114,6 @@ struct DashboardTemplate {
     form: LogFormView,
     preview: SetPreviewView,
     daily_goal_fmt: String,
-    my_today_fmt: String,
     flash_msg: Option<String>,
     flash_kind: String,
     pr_banner: Option<PrBannerView>,
@@ -135,7 +134,6 @@ struct LogFormPartial {
 struct DashboardBodyPartial {
     data: DashboardData,
     daily_goal_fmt: String,
-    my_today_fmt: String,
     flash_msg: Option<String>,
     flash_kind: String,
     pr_banner: Option<PrBannerView>,
@@ -450,7 +448,6 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
 
     let tpl = DashboardTemplate {
         nav: NavContext::from_user_with_status(user, "dashboard", nav_status),
-        my_today_fmt: fmt_num(data.my_today_points),
         daily_goal_fmt: fmt_num(scoring.settings.daily_goal_points),
         data,
         form,
@@ -634,7 +631,6 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
             build_dashboard_data(db, &today, user.athlete.as_ref().map(|a| a.id), &scoring)
                 .await?;
         let tpl = DashboardBodyPartial {
-            my_today_fmt: fmt_num(data.my_today_points),
             daily_goal_fmt: fmt_num(scoring.settings.daily_goal_points),
             data,
             flash_msg: Some("Reps must be greater than 0.".to_string()),
@@ -924,7 +920,6 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
     oob.push_str(&render_preview_oob_bundle(&updated_preview, true)?);
 
     let tpl = DashboardBodyPartial {
-        my_today_fmt: fmt_num(data.my_today_points),
         daily_goal_fmt,
         data,
         flash_msg: Some(flash),
@@ -1107,7 +1102,6 @@ pub async fn post_undo_sets(mut req: Request, db: &D1Database, user: &AuthUser) 
     oob.push_str(&render_preview_oob_bundle(&updated_preview, true)?);
 
     let tpl = DashboardBodyPartial {
-        my_today_fmt: fmt_num(data.my_today_points),
         daily_goal_fmt: fmt_num(scoring.settings.daily_goal_points),
         data,
         flash_msg: Some(flash_msg),

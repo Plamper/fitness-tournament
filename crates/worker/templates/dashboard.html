@@ -2,27 +2,7 @@
 {% block title %}Dashboard — Fitness Tournament{% endblock %}
 
 {% block content %}
-<div class="page-header" style="display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 1rem;">
-  <div>
-    <h1>Dashboard</h1>
-    <p class="page-meta">Between-sets logger, live {{ daily_goal_fmt }}-point race, and tournament feed.</p>
-  </div>
-  <div class="date-nav">
-    <a href="/?date={{ data.prev_date }}" class="btn btn-sm btn-ghost">← Prev</a>
-    <form method="get" action="/" style="display: flex; gap: 0.35rem; align-items: center;">
-      <input type="date" name="date" value="{{ data.date }}" aria-label="Tournament date" style="width: auto;">
-      <button type="submit" class="btn btn-sm btn-ghost">Go</button>
-    </form>
-    {% if data.has_next_date %}
-    <a href="/?date={{ data.next_date }}" class="btn btn-sm btn-ghost">Next →</a>
-    {% endif %}
-    {% if !data.is_today %}
-    <a href="/" class="btn btn-sm">Today</a>
-    {% endif %}
-  </div>
-</div>
-
-<div class="card">
+<div class="card card-logger">
   <div class="card-title">Log a Set</div>
   <div id="log-set-form-wrap">
     {% include "partials/log_form.html" %}

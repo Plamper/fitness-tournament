@@ -1902,6 +1902,66 @@ label {
   flex-wrap: wrap;
 }
 
+.date-nav--dash {
+  margin-bottom: 0.65rem;
+}
+
+.date-nav-form {
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.date-nav-form input[type="date"] {
+  width: auto;
+}
+
+.card-compact-status {
+  padding: 0.8rem 1rem;
+}
+
+.card-logger {
+  padding: 0.9rem 1.1rem;
+  margin-bottom: 1rem;
+}
+
+.card-logger .card-title {
+  margin-bottom: 0.6rem;
+}
+
+@media (max-width: 680px) {
+  .card-logger {
+    padding: 0.75rem 0.85rem;
+    margin-bottom: 0.85rem;
+  }
+
+  .card-logger .card-title {
+    margin-bottom: 0.45rem;
+  }
+
+  .date-go-btn {
+    display: none;
+  }
+
+  .date-nav--dash {
+    flex-wrap: nowrap;
+    gap: 0.3rem;
+    margin-bottom: 0.55rem;
+  }
+
+  .date-nav--dash .btn-sm {
+    min-height: 36px;
+    padding: 0.25rem 0.55rem;
+    white-space: nowrap;
+  }
+
+  .date-nav--dash input[type="date"] {
+    min-height: 36px;
+    padding: 0.25rem 0.45rem;
+    font-size: 0.9rem;
+  }
+}
+
 @media (max-width: 680px) {
   .logger-grid {
     grid-template-columns: 1fr;

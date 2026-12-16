@@ -161,8 +161,6 @@ pub struct DashboardData {
     pub feed: Vec<FeedItem>,
     pub goal_line_pct: f64,
     pub my_today_points: f64,
-    pub my_goal_pct: f64,
-    pub my_goal_met: bool,
 }
 
 pub fn now_utc_iso() -> String {
@@ -798,12 +796,6 @@ pub async fn build_dashboard_data(
     let my_today_points = my_athlete_id
         .and_then(|id| points_by_id.get(&id).copied())
         .unwrap_or(0.0);
-    let my_goal_pct = if daily_goal > 0.0 {
-        ((my_today_points / daily_goal) * 100.0).min(100.0)
-    } else {
-        100.0
-    };
-    let my_goal_met = my_today_points >= daily_goal;
 
     Ok(DashboardData {
         date: date.to_string(),
@@ -817,8 +809,6 @@ pub async fn build_dashboard_data(
         feed,
         goal_line_pct,
         my_today_points,
-        my_goal_pct,
-        my_goal_met,
     })
 }
 

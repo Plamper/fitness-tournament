@@ -62,27 +62,29 @@
   <div class="goal-celebration" role="status">{{ msg }}</div>
   {% when None %}{% endmatch %}
 
-<div class="card">
-  <div class="card-title" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+<div class="date-nav date-nav--dash">
+  <a href="/?date={{ data.prev_date }}" class="btn btn-sm btn-ghost">← Prev</a>
+  <form method="get" action="/" class="date-nav-form">
+    <input type="date" name="date" value="{{ data.date }}" aria-label="Tournament date" data-autosubmit>
+    <button type="submit" class="btn btn-sm btn-ghost date-go-btn">Go</button>
+  </form>
+  {% if data.has_next_date %}
+  <a href="/?date={{ data.next_date }}" class="btn btn-sm btn-ghost">Next →</a>
+  {% endif %}
+  {% if !data.is_today %}
+  <a href="/" class="btn btn-sm">Today</a>
+  {% endif %}
+</div>
+
+<div class="card card-compact-status">
+  <div class="card-title" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.5rem;">
     <span>Daily Status — {{ data.date }}</span>
     <span class="badge {% if data.is_today %}badge-ok{% endif %}">
       {% if data.is_today %}Live (Europe/Berlin){% else %}Historical{% endif %}
     </span>
   </div>
 
-  {% if data.is_today %}
-  <div class="goal-bar-wrap" style="margin-top: 0;">
-    <div class="goal-bar-label">
-      <span>Your daily goal</span>
-      <span>{{ my_today_fmt }} / {{ daily_goal_fmt }} pts {% if data.my_goal_met %}✅{% endif %}</span>
-    </div>
-    <div class="goal-bar-track">
-      <div class="goal-bar-fill {% if data.my_goal_met %}done{% endif %}" style="width: {{ data.my_goal_pct }}%;"></div>
-    </div>
-  </div>
-  {% endif %}
-
-  <div class="streak-strip" style="margin-top: 0.75rem;">
+  <div class="streak-strip" style="margin-top: 0;">
     {% for s in data.streaks %}
     <a href="/profiles/{{ s.athlete_id }}" class="streak-chip {% if s.goal_met %}done{% endif %}" style="text-decoration: none;">
       <span class="dot"></span>
