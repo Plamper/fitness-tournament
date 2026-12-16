@@ -26,7 +26,7 @@
           packages = [
             rustToolchain
             pkgs.worker-build
-            pkgs.wasm-bindgen-cli_0_2_128
+            pkgs.wasm-bindgen-cli_0_2_130
             pkgs.binaryen
             pkgs.wrangler
             pkgs.sqlite
@@ -34,7 +34,7 @@
             pkgs.pkg-config
           ];
 
-          WASM_BINDGEN_BIN = "${pkgs.wasm-bindgen-cli_0_2_128}/bin/wasm-bindgen";
+          WASM_BINDGEN_BIN = "${pkgs.wasm-bindgen-cli_0_2_130}/bin/wasm-bindgen";
           WASM_OPT_BIN = "${pkgs.binaryen}/bin/wasm-opt";
 
           shellHook = ''

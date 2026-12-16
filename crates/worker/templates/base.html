@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Fitness Tournament{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya:ital,wght@0,400;0,500;1,400&family=Alegreya+Sans:ital,wght@0,400;0,500;1,400&family=Inconsolata:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/assets/css/style.css">
+  <script src="/assets/js/htmx.min.js" defer></script>
+</head>
+<body>
+  <div class="site-wrap">
+    <nav class="site-nav" aria-label="Primary">
+      <a class="name" href="/">fitness.plamper.org</a>
+      <div class="nav-right">
+        {% if nav.is_authenticated %}
+        <ul class="nav-links">
+          <li><a href="/" class="{% if nav.active_tab == "dashboard" %}is-active{% endif %}">dashboard</a></li>
+          <li><a href="/quests" class="{% if nav.active_tab == "quests" %}is-active{% endif %}">quests</a></li>
+          <li><a href="/profiles" class="{% if nav.active_tab == "profiles" %}is-active{% endif %}">profiles</a></li>
+          <li><a href="/logs" class="{% if nav.active_tab == "logs" %}is-active{% endif %}">logs</a></li>
+          <li><a href="/hall-of-fame" class="{% if nav.active_tab == "hof" %}is-active{% endif %}">hall of fame</a></li>
+          <li><a href="/rules" class="{% if nav.active_tab == "rules" %}is-active{% endif %}">rules</a></li>
+          {% if nav.is_organizer %}
+          <li><a href="/admin" class="{% if nav.active_tab == "admin" %}is-active{% endif %}">admin</a></li>
+          {% endif %}
+        </ul>
+        <div class="auth-pill">
+          <span>
+            {% match nav.athlete_name %}
+              {% when Some with (name) %}<strong>{{ name }}</strong>{% when None %}<strong>{{ nav.user_label }}</strong> (unlinked){% endmatch %}
+            {% if nav.is_organizer %}<span class="badge badge-accent">org</span>{% endif %}
+          </span>
+          <form method="post" action="/auth/logout">
+            <button type="submit" class="btn btn-sm btn-ghost">sign out</button>
+          </form>
+        </div>
+        {% endif %}
+      </div>
+    </nav>
+
+    <main>
+      {% block content %}{% endblock %}
+    </main>
+
+    <footer class="site-footer">
+      <span>fitness tournament — kanagawa dragon</span>
+      <span>built with rust + workers-rs + htmx + d1</span>
+    </footer>
+  </div>
+</body>
+</html>

@@ -1,0 +1,114 @@
+{% match flash_msg %}
+  {% when Some with (msg) %}
+  <div class="notice notice-{{ flash_kind }}">{{ msg }}</div>
+  {% when None %}{% endmatch %}
+
+<div class="terminal">
+  <div class="terminal-body">
+    <div class="terminal-line">
+      <span class="t-prompt">~ $</span>
+      <span class="t-cmd">
+        <span class="bash-cmd">tournament</span>
+        <span class="bash-flag">--date</span>
+        <span class="bash-arg">{{ data.date }}</span>
+      </span>
+    </div>
+    <div class="t-total">
+      {% if data.is_today %}live day (Europe/Berlin){% else %}historical snapshot{% endif %} · daily goal: {{ daily_goal_fmt }} pts
+    </div>
+
+    {% if data.is_today %}
+    <div class="goal-bar-wrap">
+      <div class="goal-bar-label">
+        <span>Your daily goal</span>
+        <span>{{ my_today_fmt }} / {{ daily_goal_fmt }} pts {% if data.my_goal_met %}✅{% endif %}</span>
+      </div>
+      <div class="goal-bar-track">
+        <div class="goal-bar-fill {% if data.my_goal_met %}done{% endif %}" style="width: {{ data.my_goal_pct }}%;"></div>
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="streak-strip">
+      {% for s in data.streaks %}
+      <span class="streak-chip {% if s.goal_met %}done{% endif %}">
+        <span class="dot"></span>
+        <span>{{ s.display_name }}</span>
+        <span>{{ s.live_streak }}🔥</span>
+      </span>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+<div class="grid-2">
+  <figure class="table-card" style="margin: 0;">
+    <figcaption class="table-header">
+      <span>Leaderboard ({{ data.date }})</span>
+      <span>{{ data.leaderboard.len() }} active</span>
+    </figcaption>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Athlete</th>
+            <th class="num">Points</th>
+            <th class="num">Goal</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% if data.leaderboard.is_empty() %}
+          <tr>
+            <td colspan="4" style="color: var(--fg-muted);">No points logged on {{ data.date }} yet.</td>
+          </tr>
+          {% else %}
+            {% for row in data.leaderboard %}
+            <tr>
+              <td class="mono">{{ row.rank }}</td>
+              <td>{{ row.display_name }}</td>
+              <td class="num"><strong>{{ row.points_fmt }}</strong></td>
+              <td class="num">{% if row.goal_met %}<span class="badge badge-ok">Done</span>{% else %}<span class="badge">Pending</span>{% endif %}</td>
+            </tr>
+            {% endfor %}
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+  </figure>
+
+  <figure class="table-card" style="margin: 0;">
+    <figcaption class="table-header">
+      <span>Reps / Claims Breakdown</span>
+      <span>{{ data.pivot_rows.len() }} items</span>
+    </figcaption>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Exercise / Quest</th>
+            {% for name in data.pivot_athletes %}
+            <th class="num">{{ name }}</th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% if data.pivot_rows.is_empty() %}
+          <tr>
+            <td colspan="2" style="color: var(--fg-muted);">No logs on {{ data.date }} yet.</td>
+          </tr>
+          {% else %}
+            {% for row in data.pivot_rows %}
+            <tr>
+              <td>{{ row.item_name }}</td>
+              {% for cell in row.cells %}
+              <td class="num">{{ cell }}</td>
+              {% endfor %}
+            </tr>
+            {% endfor %}
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+  </figure>
+</div>

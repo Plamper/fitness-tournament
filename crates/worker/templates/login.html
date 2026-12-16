@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Sign In — Fitness Tournament{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h1>Fitness Tournament</h1>
+  <p class="page-meta">Private group tracker — authentication required.</p>
+</div>
+
+<div class="terminal">
+  <div class="terminal-body">
+    <div class="terminal-line">
+      <span class="t-prompt">~ $</span>
+      <span class="t-cmd"><span class="bash-cmd">kanidm</span> <span class="bash-flag">login</span> <span class="bash-arg">--oidc fitness.plamper.org</span></span>
+    </div>
+    <div class="t-total">status: authentication required (fitness_tournament_players)</div>
+  </div>
+</div>
+
+{% match error_msg %}
+  {% when Some with (msg) %}
+  <div class="notice notice-error">{{ msg }}</div>
+  {% when None %}{% endmatch %}
+
+<div class="card">
+  <div class="card-title">Kanidm Sign In</div>
+  <p style="margin-bottom: 1rem; color: var(--fg-muted);">
+    Sign in with your Kanidm account to log sets, claim daily quests, view the live leaderboard, and track streaks.
+  </p>
+  <a class="btn" href="/auth/login">Sign in with Kanidm</a>
+</div>
+
+{% if is_dev_mode %}
+<div class="card" style="border-color: var(--accent);">
+  <div class="card-title">Local Dev Switcher (localhost only)</div>
+  <p style="margin-bottom: 0.75rem; color: var(--fg-muted); font-size: 0.9rem;">
+    <code>AUTH_MODE=dev</code> is active on localhost. Pick any athlete profile to impersonate locally:
+  </p>
+  <form method="post" action="/auth/dev-login" class="form-grid">
+    <div class="field">
+      <label for="dev_athlete">Athlete</label>
+      <select id="dev_athlete" name="athlete_id">
+        {% for a in athletes %}
+        <option value="{{ a.id }}">{{ a.display_name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="dev_role">Role</label>
+      <select id="dev_role" name="role">
+        <option value="organizer">Organizer (admin + player)</option>
+        <option value="player">Player only</option>
+      </select>
+    </div>
+    <div class="field">
+      <button type="submit" class="btn">Dev Sign In</button>
+    </div>
+  </form>
+</div>
+{% endif %}
+{% endblock %}

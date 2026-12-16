@@ -1,12 +1,12 @@
 {
   "name": "fitness-tournament",
-  "main": "build/worker/shim.mjs",
+  "main": "crates/worker/build/worker/shim.mjs",
   "compatibility_date": "2026-12-16",
   "observability": {
     "enabled": true
   },
   "build": {
-    "command": "worker-build --release"
+    "command": "worker-build --release crates/worker"
   },
   "assets": {
     "directory": "./public",

@@ -1,0 +1,13 @@
+<div class="preview-box">
+  <span>
+    Effective Reps: <strong>{{ eff_reps_fmt }}</strong>
+    {% if high_rep_bonus %}<span class="badge badge-ok" style="margin-left: 0.4rem;">high-rep bonus</span>{% endif %}
+  </span>
+  <span>
+    {% if has_max %}
+      Per set: <strong>{{ per_set_fmt }} pts</strong> · Total ({{ sets }}×): <strong>{{ total_pts_fmt }} pts</strong>
+    {% else %}
+      <span style="color: var(--danger);">Set your core max in <a href="/profiles">Profiles</a> to earn points</span>
+    {% endif %}
+  </span>
+</div>

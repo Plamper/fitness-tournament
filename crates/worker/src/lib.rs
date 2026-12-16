@@ -1,0 +1,125 @@
+mod auth;
+mod cron;
+mod db;
+mod routes;
+
+use crate::auth::{
+    handle_dev_login, handle_logout, handle_oidc_callback, handle_oidc_login, is_local_dev,
+    resolve_session_user, unauthenticated_response,
+};
+use crate::db::list_athletes;
+use crate::routes::{render_error, render_html, NavContext};
+use askama::Template;
+use url::Url;
+use worker::{event, Context, Env, Request, Response, Result, ScheduleContext, ScheduledEvent};
+
+#[derive(Template)]
+#[template(path = "login.html")]
+struct LoginTemplate {
+    nav: NavContext,
+    is_dev_mode: bool,
+    athletes: Vec<db::AthleteRow>,
+    error_msg: Option<String>,
+}
+
+fn is_public_asset(path: &str) -> bool {
+    path.starts_with("/assets/css/") || path == "/assets/js/htmx.min.js"
+}
+
+async fn handle_request(req: Request, env: Env) -> Result<Response> {
+    let path = req.path();
+
+    // 1. Public static assets (CSS + vendored HTMX only)
+    if is_public_asset(&path) {
+        return env.assets("ASSETS")?.fetch_request(req).await;
+    }
+
+    // 2. Auth endpoints (always accessible)
+    let db = env.d1("DB")?;
+    match (req.method(), path.as_str()) {
+        (worker::Method::Get, "/auth/login") => return handle_oidc_login(req, env).await,
+        (worker::Method::Get, "/auth/callback") => return handle_oidc_callback(req, env, &db).await,
+        (worker::Method::Post, "/auth/logout") => return handle_logout(req, &db).await,
+        (worker::Method::Post, "/auth/dev-login") => return handle_dev_login(req, env, &db).await,
+        (worker::Method::Get, "/login") => {
+            if let Some(user) = resolve_session_user(&req, &env, &db).await? {
+                if user.is_player {
+                    let u = req.url()?;
+                    let home = Url::parse(&format!(
+                        "{}://{}/",
+                        u.scheme(),
+                        u.host_str().unwrap_or("fitness.plamper.org")
+                    ))
+                    .map_err(|e| worker::Error::RustError(e.to_string()))?;
+                    return Response::redirect(home);
+                }
+            }
+            let dev = is_local_dev(&req, &env);
+            let athletes = if dev {
+                list_athletes(&db, true).await.unwrap_or_default()
+            } else {
+                vec![]
+            };
+            let tpl = LoginTemplate {
+                nav: NavContext::unauthenticated(),
+                is_dev_mode: dev,
+                athletes,
+                error_msg: None,
+            };
+            return render_html(&tpl, 200);
+        }
+        _ => {}
+    }
+
+    // 3. Everything else requires an authenticated Kanidm session in players/organizers group
+    let Some(user) = resolve_session_user(&req, &env, &db).await? else {
+        return unauthenticated_response(&req);
+    };
+
+    if !user.is_player {
+        return render_error(
+            Some(&user),
+            403,
+            "Access Denied",
+            "Your Kanidm account is not in the fitness_tournament_players group. Ask an organizer to add you.",
+        );
+    }
+
+    // 4. Authenticated route dispatch
+    match (req.method(), path.as_str()) {
+        (worker::Method::Get, "/") => routes::dashboard::get_dashboard(req, &db, &user).await,
+        (worker::Method::Post, "/partials/preview") => {
+            routes::dashboard::post_preview(req, &db, &user).await
+        }
+        (worker::Method::Post, "/sets") => routes::dashboard::post_log_set(req, &db, &user).await,
+        (worker::Method::Get, "/rules") | (worker::Method::Get, "/rules/") => {
+            routes::rules::get_rules(&db, &user).await
+        }
+        _ => render_error(
+            Some(&user),
+            404,
+            "404 — Page not found",
+            "The requested page does not exist.",
+        ),
+    }
+}
+
+#[event(fetch)]
+async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
+    match handle_request(req, env).await {
+        Ok(resp) => Ok(resp),
+        Err(err) => {
+            worker::console_error!("Unhandled worker error: {:?}", err);
+            Response::error(format!("Internal server error: {err}"), 500)
+        }
+    }
+}
+
+#[event(scheduled)]
+async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
+    if let Ok(db) = env.d1("DB") {
+        if let Err(err) = cron::run_scheduled_rollover(&db).await {
+            worker::console_error!("Scheduled rollover failed: {:?}", err);
+        }
+    }
+}

@@ -1,0 +1,24 @@
+[package]
+name = "fitness-worker"
+version = "0.1.0"
+edition = "2021"
+description = "Cloudflare Worker backend & Askama/HTMX UI for Fitness Tournament"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+fitness-scoring = { path = "../scoring" }
+worker = { version = "0.9", features = ["d1"] }
+askama = "0.16"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+chrono-tz = "0.10"
+sha2 = "0.10"
+hmac = "0.12"
+base64 = "0.22"
+hex = "0.4"
+url = "2.5"
+getrandom = { version = "0.2", features = ["js"] }
+wasm-bindgen = "=0.2.130"

@@ -1,7 +1,7 @@
 *.xlsx
 data/seed.sql
 /target/
-/build/
+build/
 .wrangler/
 .dev.vars
 result*
