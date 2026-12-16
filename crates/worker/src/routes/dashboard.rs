@@ -2,15 +2,16 @@ use crate::auth::AuthUser;
 use crate::db::{
     build_dashboard_data, compute_day_points_by_athlete, compute_preview, fmt_num,
     get_athlete_maxes, get_logs_for_date, is_valid_ymd, list_athletes, load_quick_repeat_pills,
-    now_utc_iso, today_berlin, AthleteRow, DashboardData, QuickRepeatPill,
+    now_utc_iso, opt_f64_js, today_berlin, ActivityLogRow, AthleteRow, DashboardData,
+    QuickRepeatPill,
 };
 use crate::routes::{render_error, render_html, NavContext};
 use askama::Template;
 use fitness_scoring::{
     high_rep_bonus_threshold, parse_modifiers, reps_needed_for_points, resolve_exercise_spec,
-    CORE_EXERCISE_NAMES, DAILY_GOAL_POINTS, MODIFIERS, VARIATION_EXERCISES,
+    AthleteMaxes, CORE_EXERCISE_NAMES, DAILY_GOAL_POINTS, MODIFIERS, VARIATION_EXERCISES,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use url::Url;
 use wasm_bindgen::JsValue;
@@ -46,23 +47,74 @@ pub struct RepPreset {
     pub query_string: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct SetPreviewView {
+    pub eff_reps_fmt: String,
+    pub per_set_fmt: String,
+    pub total_pts_fmt: String,
+    pub sets: i64,
+    pub high_rep_bonus: bool,
+    pub has_max: bool,
+    pub cur_today_fmt: String,
+    pub proj_today_fmt: String,
+    pub daily_goal_fmt: String,
+    pub proj_goal_met: bool,
+    pub already_goal_met: bool,
+    pub reps_to_goal: Option<u32>,
+    pub bonus_threshold: Option<u32>,
+    pub exercise: String,
+    pub presets: Vec<RepPreset>,
+    pub beats_max_prev: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PrBannerView {
+    pub athlete_id: i64,
+    pub athlete_name: String,
+    pub exercise: String,
+    pub prev_max_fmt: String,
+    pub new_max_fmt: String,
+    pub delta_fmt: String,
+    pub motivation: &'static str,
+    pub beat_max_quest_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UndoPayload {
+    pub ids: String,
+    pub revert_athlete_id: Option<i64>,
+    pub revert_exercise: Option<String>,
+    pub revert_prev_max: Option<String>,
+    pub revert_max_log_id: Option<i64>,
+}
+
+impl UndoPayload {
+    pub fn hx_vals_json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_else(|_| format!("{{\"ids\":\"{}\"}}", self.ids))
+    }
+}
+
 #[derive(Template)]
 #[template(path = "dashboard.html")]
 struct DashboardTemplate {
     nav: NavContext,
     data: DashboardData,
     form: LogFormView,
+    preview: SetPreviewView,
     daily_goal_fmt: String,
     my_today_fmt: String,
     flash_msg: Option<String>,
     flash_kind: String,
-    undo_ids: Option<String>,
+    pr_banner: Option<PrBannerView>,
+    goal_celebration: Option<String>,
+    undo: Option<UndoPayload>,
 }
 
 #[derive(Template)]
 #[template(path = "partials/log_form.html")]
 struct LogFormPartial {
     form: LogFormView,
+    preview: SetPreviewView,
 }
 
 #[derive(Template)]
@@ -73,27 +125,15 @@ struct DashboardBodyPartial {
     my_today_fmt: String,
     flash_msg: Option<String>,
     flash_kind: String,
-    undo_ids: Option<String>,
+    pr_banner: Option<PrBannerView>,
+    goal_celebration: Option<String>,
+    undo: Option<UndoPayload>,
 }
 
 #[derive(Template)]
 #[template(path = "partials/set_preview.html")]
 struct SetPreviewPartial {
-    eff_reps_fmt: String,
-    per_set_fmt: String,
-    total_pts_fmt: String,
-    sets: i64,
-    high_rep_bonus: bool,
-    has_max: bool,
-    cur_today_fmt: String,
-    proj_today_fmt: String,
-    daily_goal_fmt: String,
-    proj_goal_met: bool,
-    already_goal_met: bool,
-    reps_to_goal: Option<u32>,
-    bonus_threshold: Option<u32>,
-    exercise: String,
-    presets: Vec<RepPreset>,
+    preview: SetPreviewView,
 }
 
 fn parse_form_pairs(body: &str) -> (HashMap<String, String>, Vec<String>) {
@@ -164,6 +204,122 @@ fn build_log_form_view(
     }
 }
 
+const PR_MOTIVATIONS: [&str; 5] = [
+    "New ceiling unlocked — your profile max and progression chart updated automatically.",
+    "Stronger than yesterday! Your core max just leveled up.",
+    "New personal best locked in — keep riding the momentum!",
+    "Limit broken! Your max has been bumped automatically.",
+    "Beast mode! That PR is now recorded in your max history.",
+];
+
+#[allow(clippy::too_many_arguments)]
+async fn build_set_preview(
+    db: &D1Database,
+    athlete_id: i64,
+    exercise: &str,
+    sets: i64,
+    reps: f64,
+    load_pct_int: i64,
+    modifiers: &[String],
+    athlete_maxes: &[AthleteMaxes],
+    logs_today_opt: Option<&[ActivityLogRow]>,
+) -> Result<SetPreviewView> {
+    let added_load_pct = (load_pct_int.max(0) as f64) / 100.0;
+    let (eff_reps, per_set, total, high_rep_bonus) = compute_preview(
+        athlete_id,
+        exercise,
+        reps,
+        sets,
+        modifiers,
+        added_load_pct,
+        athlete_maxes,
+    );
+
+    let owned_logs;
+    let logs_today = match logs_today_opt {
+        Some(l) => l,
+        None => {
+            let today = today_berlin();
+            owned_logs = get_logs_for_date(db, &today).await?;
+            &owned_logs
+        }
+    };
+    let day_points = compute_day_points_by_athlete(logs_today, athlete_maxes);
+    let cur_today = day_points.get(&athlete_id).copied().unwrap_or(0.0);
+    let proj_today = cur_today + total.unwrap_or(0.0);
+    let already_goal_met = cur_today >= DAILY_GOAL_POINTS;
+    let proj_goal_met = proj_today >= DAILY_GOAL_POINTS;
+
+    let reps_to_goal = if !already_goal_met {
+        reps_needed_for_points(
+            athlete_id,
+            exercise,
+            modifiers,
+            added_load_pct,
+            DAILY_GOAL_POINTS - cur_today,
+            athlete_maxes,
+        )
+    } else {
+        None
+    };
+
+    let (base_ex, _, _) = resolve_exercise_spec(exercise);
+    let athlete_base_max = athlete_maxes
+        .iter()
+        .find(|a| a.athlete_id == athlete_id)
+        .and_then(|a| a.maxes.get(base_ex).copied().flatten());
+    let bonus_threshold =
+        high_rep_bonus_threshold(exercise, modifiers, added_load_pct, athlete_base_max);
+
+    let beats_max_prev = if CORE_EXERCISE_NAMES.contains(&exercise) && reps > 0.0 {
+        athlete_base_max
+            .filter(|pm| reps > *pm + 1e-6)
+            .map(fmt_num)
+    } else {
+        None
+    };
+
+    let mods_csv = modifiers.join(",");
+    let mut presets = Vec::new();
+    if let Some(base_max) = athlete_base_max {
+        if base_max > 0.0 {
+            for (pct_label, mult) in [("50% max", 0.5), ("75% max", 0.75), ("Max", 1.0)] {
+                let target_r = (base_max * mult).round().max(1.0) as i64;
+                let mut qs = url::form_urlencoded::Serializer::new(String::new());
+                qs.append_pair("athlete_id", &athlete_id.to_string())
+                    .append_pair("exercise", exercise)
+                    .append_pair("sets", &sets.to_string())
+                    .append_pair("reps", &target_r.to_string())
+                    .append_pair("added_load_pct", &load_pct_int.to_string())
+                    .append_pair("modifiers", &mods_csv);
+                presets.push(RepPreset {
+                    label: format!("{pct_label} ({target_r})"),
+                    query_string: qs.finish(),
+                });
+            }
+        }
+    }
+
+    Ok(SetPreviewView {
+        eff_reps_fmt: fmt_num(eff_reps * (sets as f64)),
+        per_set_fmt: per_set.map(fmt_num).unwrap_or_else(|| "—".to_string()),
+        total_pts_fmt: total.map(fmt_num).unwrap_or_else(|| "—".to_string()),
+        sets,
+        high_rep_bonus,
+        has_max: per_set.is_some(),
+        cur_today_fmt: fmt_num(cur_today),
+        proj_today_fmt: fmt_num(proj_today),
+        daily_goal_fmt: fmt_num(DAILY_GOAL_POINTS),
+        proj_goal_met,
+        already_goal_met,
+        reps_to_goal,
+        bonus_threshold,
+        exercise: exercise.to_string(),
+        presets,
+        beats_max_prev,
+    })
+}
+
 pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Result<Response> {
     let url: Url = req.url()?;
     let requested_date = url
@@ -181,6 +337,19 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
 
     let athlete_maxes = get_athlete_maxes(db, &data.active_athletes).await?;
     let quick_repeats = load_quick_repeat_pills(db, default_athlete_id, &athlete_maxes).await?;
+    let default_mods = vec!["Standard".to_string()];
+    let preview = build_set_preview(
+        db,
+        default_athlete_id,
+        "Push-ups",
+        1,
+        10.0,
+        0,
+        &default_mods,
+        &athlete_maxes,
+        None,
+    )
+    .await?;
 
     let form = build_log_form_view(
         data.active_athletes.clone(),
@@ -190,7 +359,7 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
         1,
         "10".to_string(),
         0,
-        vec!["Standard".to_string()],
+        default_mods,
         quick_repeats,
     );
 
@@ -200,9 +369,12 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
         daily_goal_fmt: fmt_num(DAILY_GOAL_POINTS),
         data,
         form,
+        preview,
         flash_msg: None,
         flash_kind: "ok".to_string(),
-        undo_ids: None,
+        pr_banner: None,
+        goal_celebration: None,
+        undo: None,
     };
     render_html(&tpl, 200)
 }
@@ -248,6 +420,19 @@ pub async fn get_log_form_partial(
 
     let athlete_maxes = get_athlete_maxes(db, &active_athletes).await?;
     let quick_repeats = load_quick_repeat_pills(db, athlete_id, &athlete_maxes).await?;
+    let reps_val = reps.parse::<f64>().unwrap_or(0.0).max(0.0);
+    let preview = build_set_preview(
+        db,
+        athlete_id,
+        &selected_exercise,
+        sets,
+        reps_val,
+        added_load_pct,
+        &selected_modifiers,
+        &athlete_maxes,
+        None,
+    )
+    .await?;
 
     let tpl = LogFormPartial {
         form: build_log_form_view(
@@ -261,6 +446,7 @@ pub async fn get_log_form_partial(
             selected_modifiers,
             quick_repeats,
         ),
+        preview,
     };
     render_html(&tpl, 200)
 }
@@ -299,86 +485,22 @@ pub async fn post_preview(mut req: Request, db: &D1Database, user: &AuthUser) ->
         .and_then(|s| s.parse::<i64>().ok())
         .unwrap_or(0)
         .max(0);
-    let added_load_pct: f64 = (load_pct_int as f64) / 100.0;
 
     let athlete_maxes = get_athlete_maxes(db, &athletes_rows).await?;
-    let (eff_reps, per_set, total, high_rep_bonus) = compute_preview(
+    let preview = build_set_preview(
+        db,
         athlete_id,
         exercise,
+        sets,
         reps,
-        sets,
+        load_pct_int,
         &modifiers,
-        added_load_pct,
         &athlete_maxes,
-    );
+        None,
+    )
+    .await?;
 
-    let today = today_berlin();
-    let logs_today = get_logs_for_date(db, &today).await?;
-    let day_points = compute_day_points_by_athlete(&logs_today, &athlete_maxes);
-    let cur_today = day_points.get(&athlete_id).copied().unwrap_or(0.0);
-    let proj_today = cur_today + total.unwrap_or(0.0);
-    let already_goal_met = cur_today >= DAILY_GOAL_POINTS;
-    let proj_goal_met = proj_today >= DAILY_GOAL_POINTS;
-
-    let reps_to_goal = if !already_goal_met {
-        reps_needed_for_points(
-            athlete_id,
-            exercise,
-            &modifiers,
-            added_load_pct,
-            DAILY_GOAL_POINTS - cur_today,
-            &athlete_maxes,
-        )
-    } else {
-        None
-    };
-
-    let (base_ex, _, _) = resolve_exercise_spec(exercise);
-    let athlete_base_max = athlete_maxes
-        .iter()
-        .find(|a| a.athlete_id == athlete_id)
-        .and_then(|a| a.maxes.get(base_ex).copied().flatten());
-    let bonus_threshold =
-        high_rep_bonus_threshold(exercise, &modifiers, added_load_pct, athlete_base_max);
-
-    let mods_csv = modifiers.join(",");
-    let mut presets = Vec::new();
-    if let Some(base_max) = athlete_base_max {
-        if base_max > 0.0 {
-            for (pct_label, mult) in [("50% max", 0.5), ("75% max", 0.75), ("Max", 1.0)] {
-                let target_r = (base_max * mult).round().max(1.0) as i64;
-                let mut qs = url::form_urlencoded::Serializer::new(String::new());
-                qs.append_pair("athlete_id", &athlete_id.to_string())
-                    .append_pair("exercise", exercise)
-                    .append_pair("sets", &sets.to_string())
-                    .append_pair("reps", &target_r.to_string())
-                    .append_pair("added_load_pct", &load_pct_int.to_string())
-                    .append_pair("modifiers", &mods_csv);
-                presets.push(RepPreset {
-                    label: format!("{pct_label} ({target_r})"),
-                    query_string: qs.finish(),
-                });
-            }
-        }
-    }
-
-    let tpl = SetPreviewPartial {
-        eff_reps_fmt: fmt_num(eff_reps * (sets as f64)),
-        per_set_fmt: per_set.map(fmt_num).unwrap_or_else(|| "—".to_string()),
-        total_pts_fmt: total.map(fmt_num).unwrap_or_else(|| "—".to_string()),
-        sets,
-        high_rep_bonus,
-        has_max: per_set.is_some(),
-        cur_today_fmt: fmt_num(cur_today),
-        proj_today_fmt: fmt_num(proj_today),
-        daily_goal_fmt: fmt_num(DAILY_GOAL_POINTS),
-        proj_goal_met,
-        already_goal_met,
-        reps_to_goal,
-        bonus_threshold,
-        exercise: exercise.to_string(),
-        presets,
-    };
+    let tpl = SetPreviewPartial { preview };
     render_html(&tpl, 200)
 }
 
@@ -421,7 +543,9 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
             data,
             flash_msg: Some("Reps must be greater than 0.".to_string()),
             flash_kind: "error".to_string(),
-            undo_ids: None,
+            pr_banner: None,
+            goal_celebration: None,
+            undo: None,
         };
         return render_html(&tpl, 200);
     }
@@ -433,7 +557,137 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
         .max(0.0)
         / 100.0;
 
-    let athlete_maxes = get_athlete_maxes(db, &athletes_rows).await?;
+    let now_iso = now_utc_iso();
+    let today = today_berlin();
+    let mut athlete_maxes = get_athlete_maxes(db, &athletes_rows).await?;
+
+    // Snapshot athlete's pre-set daily points so we can detect crossing the 500-pt goal
+    let pre_logs = get_logs_for_date(db, &today).await?;
+    let pre_day_pts = compute_day_points_by_athlete(&pre_logs, &athlete_maxes);
+    let cur_today_pts = pre_day_pts.get(&athlete_id).copied().unwrap_or(0.0);
+
+    let athlete_name = athletes_rows
+        .iter()
+        .find(|a| a.id == athlete_id)
+        .map(|a| a.display_name.as_str())
+        .unwrap_or("Athlete");
+
+    // Auto-increase core max when logging higher reps than current personal max
+    let mut revert_athlete_id: Option<i64> = None;
+    let mut revert_exercise: Option<String> = None;
+    let mut revert_prev_max: Option<String> = None;
+    let mut revert_max_log_id: Option<i64> = None;
+    let mut pr_banner: Option<PrBannerView> = None;
+    let mut initial_max_note: Option<String> = None;
+
+    if CORE_EXERCISE_NAMES.contains(&exercise) {
+        let prev_max = athlete_maxes
+            .iter()
+            .find(|a| a.athlete_id == athlete_id)
+            .and_then(|a| a.maxes.get(exercise).copied().flatten());
+        let should_bump = prev_max.map(|pm| reps > pm + 1e-6).unwrap_or(true);
+        if should_bump {
+            #[derive(Deserialize)]
+            struct MaxLogIdRow {
+                id: i64,
+            }
+            db.prepare(
+                "INSERT INTO athlete_maxes (athlete_id, exercise, max_reps, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4) \
+                 ON CONFLICT(athlete_id, exercise) DO UPDATE SET max_reps = ?3, updated_at = ?4",
+            )
+            .bind(&[
+                JsValue::from_f64(athlete_id as f64),
+                JsValue::from_str(exercise),
+                JsValue::from_f64(reps),
+                JsValue::from_str(&now_iso),
+            ])?
+            .run()
+            .await?;
+
+            let max_log_rows = db
+                .prepare(
+                    "INSERT INTO max_logs (athlete_id, exercise, max_reps, logged_at) \
+                     VALUES (?1, ?2, ?3, ?4) RETURNING id",
+                )
+                .bind(&[
+                    JsValue::from_f64(athlete_id as f64),
+                    JsValue::from_str(exercise),
+                    JsValue::from_f64(reps),
+                    JsValue::from_str(&now_iso),
+                ])?
+                .all()
+                .await?
+                .results::<MaxLogIdRow>()?;
+
+            revert_athlete_id = Some(athlete_id);
+            revert_exercise = Some(exercise.to_string());
+            revert_prev_max = Some(match prev_max {
+                Some(pm) => pm.to_string(),
+                None => String::new(),
+            });
+            revert_max_log_id = max_log_rows.first().map(|r| r.id);
+
+            athlete_maxes = get_athlete_maxes(db, &athletes_rows).await?;
+
+            if let Some(pm) = prev_max {
+                #[derive(Deserialize)]
+                struct QuestIdName {
+                    id: i64,
+                    name: String,
+                }
+                #[derive(Deserialize)]
+                struct CountRow {
+                    cnt: i64,
+                }
+                let qrows = db
+                    .prepare(
+                        "SELECT id, name FROM quests WHERE is_active = 1 AND LOWER(name) LIKE '%beat%max%' LIMIT 1",
+                    )
+                    .all()
+                    .await?
+                    .results::<QuestIdName>()?;
+                let mut beat_max_quest_id = None;
+                if let Some(q) = qrows.into_iter().next() {
+                    let claimed = db
+                        .prepare(
+                            "SELECT COUNT(*) AS cnt FROM activity_logs \
+                             WHERE tournament_date = ?1 AND athlete_id = ?2 AND entry_type = 'quest' AND item_name = ?3 AND deleted_at IS NULL",
+                        )
+                        .bind(&[
+                            JsValue::from_str(&today),
+                            JsValue::from_f64(athlete_id as f64),
+                            JsValue::from_str(&q.name),
+                        ])?
+                        .all()
+                        .await?
+                        .results::<CountRow>()?;
+                    if claimed.first().map(|r| r.cnt).unwrap_or(0) == 0 {
+                        beat_max_quest_id = Some(q.id);
+                    }
+                }
+
+                let m_idx = (reps.round() as usize + athlete_id as usize) % PR_MOTIVATIONS.len();
+                pr_banner = Some(PrBannerView {
+                    athlete_id,
+                    athlete_name: athlete_name.to_string(),
+                    exercise: exercise.to_string(),
+                    prev_max_fmt: fmt_num(pm),
+                    new_max_fmt: fmt_num(reps),
+                    delta_fmt: fmt_num(reps - pm),
+                    motivation: PR_MOTIVATIONS[m_idx],
+                    beat_max_quest_id,
+                });
+            } else {
+                initial_max_note = Some(format!(
+                    " · Initial {} max auto-set to {}",
+                    exercise,
+                    fmt_num(reps)
+                ));
+            }
+        }
+    }
+
     let (eff_reps_per_set, per_set_pts, total_pts, _) = compute_preview(
         athlete_id,
         exercise,
@@ -445,8 +699,6 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
     );
 
     let modifiers_str = modifiers.join(", ");
-    let now_iso = now_utc_iso();
-    let today = today_berlin();
 
     let mut stmts: Vec<D1PreparedStatement> = Vec::with_capacity(sets as usize);
     for _ in 0..sets {
@@ -481,38 +733,56 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
             }
         }
     }
-    let undo_ids = if inserted_ids.is_empty() {
+    let undo = if inserted_ids.is_empty() {
         None
     } else {
-        Some(inserted_ids.join(","))
+        Some(UndoPayload {
+            ids: inserted_ids.join(","),
+            revert_athlete_id,
+            revert_exercise,
+            revert_prev_max,
+            revert_max_log_id,
+        })
     };
 
-    let athlete_name = athletes_rows
-        .iter()
-        .find(|a| a.id == athlete_id)
-        .map(|a| a.display_name.as_str())
-        .unwrap_or("Athlete");
     let pts_note = match (per_set_pts, total_pts) {
         (Some(_), Some(t)) => format!(" (+{} pts)", fmt_num(t)),
         _ => " (set your core max in Profiles for points)".to_string(),
     };
     let flash = format!(
-        "Logged {} × {} {} for {}{}",
+        "Logged {} × {} {} for {}{}{}",
         sets,
         fmt_num(reps),
         exercise,
         athlete_name,
-        pts_note
+        pts_note,
+        initial_max_note.unwrap_or_default()
     );
 
     let data = build_dashboard_data(db, &today, user.athlete.as_ref().map(|a| a.id)).await?;
+    let post_logs = get_logs_for_date(db, &today).await?;
+    let post_day_pts = compute_day_points_by_athlete(&post_logs, &athlete_maxes);
+    let new_today_pts = post_day_pts.get(&athlete_id).copied().unwrap_or(0.0);
+    let goal_celebration = if cur_today_pts < DAILY_GOAL_POINTS && new_today_pts >= DAILY_GOAL_POINTS
+    {
+        Some(format!(
+            "🔥 {} crushed the 500-point daily goal ({} pts today) — streak protected!",
+            athlete_name,
+            fmt_num(new_today_pts)
+        ))
+    } else {
+        None
+    };
+
     let tpl = DashboardBodyPartial {
         my_today_fmt: fmt_num(data.my_today_points),
         daily_goal_fmt: fmt_num(DAILY_GOAL_POINTS),
         data,
         flash_msg: Some(flash),
         flash_kind: "ok".to_string(),
-        undo_ids,
+        pr_banner,
+        goal_celebration,
+        undo,
     };
     render_html(&tpl, 200)
 }
@@ -565,14 +835,63 @@ pub async fn post_undo_sets(mut req: Request, db: &D1Database, user: &AuthUser) 
         }
     }
 
+    let mut max_reverted = false;
+    let revert_athlete_id = form
+        .get("revert_athlete_id")
+        .and_then(|s| s.trim().parse::<i64>().ok());
+    let revert_exercise = form
+        .get("revert_exercise")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && CORE_EXERCISE_NAMES.contains(s));
+    if let (Some(aid), Some(ex)) = (revert_athlete_id, revert_exercise) {
+        let authorized = user.is_organizer || my_aid == Some(aid);
+        if authorized {
+            let prev_max = form
+                .get("revert_prev_max")
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .and_then(|s| s.parse::<f64>().ok());
+            db.prepare(
+                "UPDATE athlete_maxes SET max_reps = ?1, updated_at = ?2 WHERE athlete_id = ?3 AND exercise = ?4",
+            )
+            .bind(&[
+                opt_f64_js(prev_max),
+                JsValue::from_str(&now_iso),
+                JsValue::from_f64(aid as f64),
+                JsValue::from_str(ex),
+            ])?
+            .run()
+            .await?;
+
+            if let Some(ml_id) = form
+                .get("revert_max_log_id")
+                .and_then(|s| s.trim().parse::<i64>().ok())
+            {
+                db.prepare("DELETE FROM max_logs WHERE id = ?1 AND athlete_id = ?2")
+                    .bind(&[JsValue::from_f64(ml_id as f64), JsValue::from_f64(aid as f64)])?
+                    .run()
+                    .await?;
+            }
+            max_reverted = true;
+        }
+    }
+
+    let flash_msg = if max_reverted {
+        format!("Undid {undone} logged set(s) and restored previous max.")
+    } else {
+        format!("Undid {undone} logged set(s).")
+    };
+
     let data = build_dashboard_data(db, &today, my_aid).await?;
     let tpl = DashboardBodyPartial {
         my_today_fmt: fmt_num(data.my_today_points),
         daily_goal_fmt: fmt_num(DAILY_GOAL_POINTS),
         data,
-        flash_msg: Some(format!("Undid {undone} logged set(s).")),
+        flash_msg: Some(flash_msg),
         flash_kind: "accent".to_string(),
-        undo_ids: None,
+        pr_banner: None,
+        goal_celebration: None,
+        undo: None,
     };
     render_html(&tpl, 200)
 }

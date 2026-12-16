@@ -26,7 +26,7 @@
     <div id="beat-max-claim">
       <button type="button" class="btn btn-sm"
               hx-post="/quests/{{ qid }}/claim"
-              hx-vals='{"athlete_id": "{{ athlete.id }}"}'
+              hx-vals='{"athlete_id": "{{ athlete.id }}", "compact": "1"}'
               hx-target="#beat-max-claim"
               hx-swap="innerHTML">
         Claim "Beat a Max" (+1000 pts)

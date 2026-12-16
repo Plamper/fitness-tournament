@@ -14,9 +14,9 @@
 {% endif %}
 
 <form hx-post="/sets" hx-target="#dashboard-body" hx-swap="innerHTML" hx-indicator="#log-spinner">
-  <div class="form-grid">
+  <div class="form-grid log-form-grid">
     {% if form.can_select_any_athlete %}
-    <div class="field">
+    <div class="field field-wide">
       <label for="athlete_id">Athlete</label>
       <select id="athlete_id" name="athlete_id"
               hx-get="/partials/log-form" hx-trigger="change" hx-target="#log-set-form-wrap" hx-include="closest form">
@@ -29,7 +29,7 @@
     <input type="hidden" name="athlete_id" value="{{ form.default_athlete_id }}">
     {% endif %}
 
-    <div class="field">
+    <div class="field field-wide">
       <label for="exercise">Exercise</label>
       <select id="exercise" name="exercise"
               hx-post="/partials/preview" hx-trigger="change" hx-target="#set-preview" hx-include="closest form">
@@ -48,23 +48,23 @@
 
     <div class="field">
       <label for="sets">Sets</label>
-      <input id="sets" name="sets" type="number" min="1" max="20" value="{{ form.sets }}"
+      <input id="sets" name="sets" type="number" inputmode="numeric" min="1" max="20" value="{{ form.sets }}"
              hx-post="/partials/preview" hx-trigger="input changed delay:150ms" hx-target="#set-preview" hx-include="closest form">
     </div>
 
     <div class="field">
       <label for="reps">Reps (or sec)</label>
-      <input id="reps" name="reps" type="number" step="1" min="1" value="{{ form.reps }}" required
+      <input id="reps" name="reps" type="number" inputmode="numeric" step="1" min="1" value="{{ form.reps }}" required
              hx-post="/partials/preview" hx-trigger="input changed delay:150ms" hx-target="#set-preview" hx-include="closest form">
     </div>
 
     <div class="field">
-      <label for="added_load_pct">Added Load (% BW)</label>
-      <input id="added_load_pct" name="added_load_pct" type="number" step="1" min="0" value="{{ form.added_load_pct }}"
+      <label for="added_load_pct">Load (% BW)</label>
+      <input id="added_load_pct" name="added_load_pct" type="number" inputmode="numeric" step="1" min="0" value="{{ form.added_load_pct }}"
              hx-post="/partials/preview" hx-trigger="input changed delay:150ms" hx-target="#set-preview" hx-include="closest form">
     </div>
 
-    <div class="field">
+    <div class="field field-submit">
       <button type="submit" class="btn">
         Log Set <span id="log-spinner" class="htmx-indicator">...</span>
       </button>
@@ -84,7 +84,7 @@
     {% endfor %}
   </div>
 
-  <div id="set-preview" hx-post="/partials/preview" hx-trigger="load" hx-include="closest form">
-    <div class="preview-box"><span>Calculating preview...</span></div>
+  <div id="set-preview">
+    {% include "partials/set_preview.html" %}
   </div>
 </form>

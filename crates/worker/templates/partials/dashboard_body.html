@@ -2,17 +2,51 @@
   {% when Some with (msg) %}
   <div class="notice notice-{{ flash_kind }} notice-row">
     <span>{{ msg }}</span>
-    {% match undo_ids %}
-      {% when Some with (ids) %}
+    {% match undo %}
+      {% when Some with (u) %}
       <button type="button" class="btn btn-sm btn-danger"
               hx-post="/sets/undo"
-              hx-vals='{"ids": "{{ ids }}"}'
+              hx-vals='{{ u.hx_vals_json() }}'
               hx-target="#dashboard-body"
               hx-swap="innerHTML">
         Undo
       </button>
       {% when None %}{% endmatch %}
   </div>
+  {% when None %}{% endmatch %}
+
+{% match pr_banner %}
+  {% when Some with (pr) %}
+  <div class="pr-banner" role="status">
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.65rem;">
+      <div>
+        <div class="pr-kicker">🏆 NEW PERSONAL RECORD</div>
+        <div class="pr-headline">
+          <strong>{{ pr.athlete_name }}</strong> pushed <strong>{{ pr.exercise }}</strong> from
+          <span class="mono">{{ pr.prev_max_fmt }}</span> → <span class="mono" style="color: var(--ok);">{{ pr.new_max_fmt }}</span>
+          <span class="badge badge-pr">+{{ pr.delta_fmt }}</span>
+        </div>
+        <p class="pr-quote">{{ pr.motivation }}</p>
+      </div>
+      {% match pr.beat_max_quest_id %}
+        {% when Some with (qid) %}
+        <div id="pr-beat-max-claim">
+          <button type="button" class="btn btn-sm"
+                  hx-post="/quests/{{ qid }}/claim"
+                  hx-vals='{"athlete_id": "{{ pr.athlete_id }}", "compact": "1"}'
+                  hx-target="#pr-beat-max-claim"
+                  hx-swap="innerHTML">
+            Claim "Beat a Max" (+1000 pts)
+          </button>
+        </div>
+        {% when None %}{% endmatch %}
+    </div>
+  </div>
+  {% when None %}{% endmatch %}
+
+{% match goal_celebration %}
+  {% when Some with (msg) %}
+  <div class="goal-celebration" role="status">{{ msg }}</div>
   {% when None %}{% endmatch %}
 
 <div class="card">
