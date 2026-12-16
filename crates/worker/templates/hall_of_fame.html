@@ -42,7 +42,7 @@
     {% for r in g.entries %}
     <div class="trophy-item">
       <span class="trophy-who">
-        {% if r.is_top %}<span title="Record">👑</span>{% endif %}
+        {% if r.is_top %}<span class="icon-crown" title="Record"><svg class="icon" aria-hidden="true"><use href="#icon-crown"/></svg></span>{% endif %}
         <span>{{ r.athlete_name }}</span>
         <span class="trophy-date">{{ r.achieved_date }}</span>
       </span>
@@ -73,7 +73,7 @@
     {% for r in g.entries %}
     <div class="trophy-item">
       <span class="trophy-who">
-        {% if r.is_top %}<span title="Top result">👑</span>{% endif %}
+        {% if r.is_top %}<span class="icon-crown" title="Top result"><svg class="icon" aria-hidden="true"><use href="#icon-crown"/></svg></span>{% endif %}
         <span>{{ r.athlete_name }}</span>
         <span class="trophy-date">{{ r.achieved_date }}</span>
       </span>

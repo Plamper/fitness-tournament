@@ -4,7 +4,7 @@
       Eff. Reps: <strong>{{ preview.eff_reps_fmt }}</strong>
       {% if preview.high_rep_bonus %}<span class="badge badge-ok">fatigue bonus</span>{% endif %}
       {% match preview.beats_max_prev %}
-        {% when Some with (prev) %}<span class="badge badge-pr">🏆 PR! (&gt;{{ prev }})</span>{% when None %}{% endmatch %}
+        {% when Some with (prev) %}<span class="badge badge-pr inline-icon"><svg class="icon" aria-hidden="true"><use href="#icon-trophy"/></svg> PR! (&gt;{{ prev }})</span>{% when None %}{% endmatch %}
     </span>
     <span class="preview-pts">
       {% if preview.has_max %}

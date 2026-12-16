@@ -11,9 +11,9 @@
     {% match q.ppl_progress %}
       {% when Some with (ppl) %}
       <div class="ppl-pills" aria-label="Full Body Athlete progress">
-        <span class="badge {% if ppl.push >= 3 %}badge-ok{% endif %}">Push {{ ppl.push }}/3 {% if ppl.push >= 3 %}✅{% endif %}</span>
-        <span class="badge {% if ppl.pull >= 3 %}badge-ok{% endif %}">Pull {{ ppl.pull }}/3 {% if ppl.pull >= 3 %}✅{% endif %}</span>
-        <span class="badge {% if ppl.legs >= 3 %}badge-ok{% endif %}">Legs {{ ppl.legs }}/3 {% if ppl.legs >= 3 %}✅{% endif %}</span>
+        <span class="badge inline-icon {% if ppl.push >= 3 %}badge-ok{% endif %}">Push {{ ppl.push }}/3{% if ppl.push >= 3 %} <svg class="icon" aria-hidden="true"><use href="#icon-check"/></svg>{% endif %}</span>
+        <span class="badge inline-icon {% if ppl.pull >= 3 %}badge-ok{% endif %}">Pull {{ ppl.pull }}/3{% if ppl.pull >= 3 %} <svg class="icon" aria-hidden="true"><use href="#icon-check"/></svg>{% endif %}</span>
+        <span class="badge inline-icon {% if ppl.legs >= 3 %}badge-ok{% endif %}">Legs {{ ppl.legs }}/3{% if ppl.legs >= 3 %} <svg class="icon" aria-hidden="true"><use href="#icon-check"/></svg>{% endif %}</span>
       </div>
       {% when None %}{% endmatch %}
 
@@ -50,7 +50,7 @@
             {% if q.repeatable && q.already_claimed_by_me %}Claim again (+{{ q.points }}){% else %}Claim +{{ q.points }}{% endif %}
           </button>
           {% else %}
-          <span class="badge badge-ok">✓ Claimed</span>
+          <span class="badge badge-ok inline-icon"><svg class="icon" aria-hidden="true"><use href="#icon-check"/></svg> Claimed</span>
           {% endif %}
         </form>
 

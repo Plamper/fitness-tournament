@@ -13,6 +13,33 @@
   <script src="/assets/js/ui.js" defer></script>
 </head>
 <body>
+  <svg class="icon-sprite" aria-hidden="true" focusable="false">
+    <symbol id="icon-flame" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>
+    </symbol>
+    <symbol id="icon-trophy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/>
+      <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/>
+      <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/>
+      <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>
+    </symbol>
+    <symbol id="icon-crown" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z"/>
+      <path d="M5 21h14"/>
+    </symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M20 6 9 17l-5-5"/>
+    </symbol>
+    <symbol id="icon-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <polygon points="6 3 20 12 6 21 6 3"/>
+    </symbol>
+    <symbol id="icon-stop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="5" y="5" width="14" height="14" rx="2"/>
+    </symbol>
+    <symbol id="icon-reset" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>
+    </symbol>
+  </svg>
   {% if nav.is_authenticated %}
   <header class="top-bar" role="banner">
     <div class="top-bar-inner">
@@ -22,12 +49,12 @@
           <a href="/" class="status-bar-link" aria-label="Today's daily goal progress">
             <div class="status-bar-top">
               <span class="status-pts {% if st.goal_met %}is-done{% endif %}">
-                {% if st.goal_met %}<span class="status-check" aria-hidden="true">✓</span>{% endif %}
+                {% if st.goal_met %}<svg class="icon status-check" aria-hidden="true"><use href="#icon-check"/></svg>{% endif %}
                 <strong>{{ st.today_points_fmt }}</strong><span class="status-denom"> / {{ st.daily_goal_fmt }} pts</span>
               </span>
               <span class="status-meta">
                 {% if !st.goal_met %}<span class="status-rem">{{ st.remaining_fmt }} left</span>{% endif %}
-                <span class="status-streak {% if st.goal_met %}is-done{% endif %}">{{ st.live_streak }}🔥</span>
+                <span class="status-streak {% if st.goal_met %}is-done{% endif %}">{{ st.live_streak }}<svg class="icon icon-streak" aria-hidden="true"><use href="#icon-flame"/></svg></span>
               </span>
             </div>
             <div class="status-bar-track" aria-hidden="true">

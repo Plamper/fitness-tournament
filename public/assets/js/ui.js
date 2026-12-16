@@ -164,15 +164,20 @@
     return hangElapsedBase + Math.floor((Date.now() - hangStartedAt) / 1000);
   }
 
+  function setHangButton(toggleBtn, iconId, label, running) {
+    if (!toggleBtn) return;
+    toggleBtn.innerHTML =
+      '<svg class="icon" aria-hidden="true"><use href="#' + iconId + '"/></svg>' +
+      "<span>" + label + "</span>";
+    toggleBtn.classList.toggle("is-running", running);
+  }
+
   function startHangTimer() {
     if (hangRunning) return;
     hangRunning = true;
     hangStartedAt = Date.now();
     var toggleBtn = document.querySelector("[data-hang-toggle]");
-    if (toggleBtn) {
-      toggleBtn.textContent = "⏹ Stop & Fill";
-      toggleBtn.classList.add("is-running");
-    }
+    setHangButton(toggleBtn, "icon-stop", "Stop & Fill", true);
     renderHangDisplay(currentHangSeconds());
     hangInterval = setInterval(function () {
       var sec = currentHangSeconds();
@@ -189,10 +194,7 @@
       hangInterval = null;
     }
     var toggleBtn = document.querySelector("[data-hang-toggle]");
-    if (toggleBtn) {
-      toggleBtn.textContent = sec > 0 ? "▶ Resume" : "▶ Start Timer";
-      toggleBtn.classList.remove("is-running");
-    }
+    setHangButton(toggleBtn, "icon-play", sec > 0 ? "Resume" : "Start Timer", false);
     renderHangDisplay(sec);
     if (fillReps && sec >= 1) {
       var repsInput = document.getElementById("reps");
@@ -213,10 +215,7 @@
     hangElapsedBase = 0;
     hangStartedAt = 0;
     var toggleBtn = document.querySelector("[data-hang-toggle]");
-    if (toggleBtn) {
-      toggleBtn.textContent = "▶ Start Timer";
-      toggleBtn.classList.remove("is-running");
-    }
+    setHangButton(toggleBtn, "icon-play", "Start Timer", false);
     renderHangDisplay(0);
   }
 

@@ -4,12 +4,12 @@
     <a href="/" class="status-bar-link" aria-label="Today's daily goal progress">
       <div class="status-bar-top">
         <span class="status-pts {% if st.goal_met %}is-done{% endif %}">
-          {% if st.goal_met %}<span class="status-check" aria-hidden="true">✓</span>{% endif %}
+          {% if st.goal_met %}<svg class="icon status-check" aria-hidden="true"><use href="#icon-check"/></svg>{% endif %}
           <strong>{{ st.today_points_fmt }}</strong><span class="status-denom"> / {{ st.daily_goal_fmt }} pts</span>
         </span>
         <span class="status-meta">
           {% if !st.goal_met %}<span class="status-rem">{{ st.remaining_fmt }} left</span>{% endif %}
-          <span class="status-streak {% if st.goal_met %}is-done{% endif %}">{{ st.live_streak }}🔥</span>
+          <span class="status-streak {% if st.goal_met %}is-done{% endif %}">{{ st.live_streak }}<svg class="icon icon-streak" aria-hidden="true"><use href="#icon-flame"/></svg></span>
         </span>
       </div>
       <div class="status-bar-track" aria-hidden="true">

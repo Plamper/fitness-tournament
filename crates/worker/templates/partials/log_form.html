@@ -62,9 +62,14 @@
                 aria-label="Increase reps">{% if form.is_hang %}+10{% else %}+5{% endif %}</button>
       </div>
       <div id="hang-timer-bar" class="hang-timer-bar" {% if !form.is_hang %}hidden{% endif %}>
-        <button type="button" class="btn btn-sm hang-timer-btn" data-hang-toggle>▶ Start Timer</button>
+        <button type="button" class="btn btn-sm hang-timer-btn" data-hang-toggle>
+          <svg class="icon" aria-hidden="true"><use href="#icon-play"/></svg>
+          <span>Start Timer</span>
+        </button>
         <span class="hang-timer-display mono" data-hang-display>0s</span>
-        <button type="button" class="btn btn-sm btn-ghost" data-hang-reset aria-label="Reset hang timer">↺</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-hang-reset aria-label="Reset hang timer">
+          <svg class="icon" aria-hidden="true"><use href="#icon-reset"/></svg>
+        </button>
       </div>
     </div>
 

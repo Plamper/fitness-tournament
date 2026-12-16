@@ -140,7 +140,48 @@ a:hover {
   font-size: 0.72rem;
 }
 
+/* ── Monochrome Inline SVG Icons ──────────────────────── */
+.icon-sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.icon {
+  display: inline-block;
+  width: 0.95em;
+  height: 0.95em;
+  vertical-align: -0.14em;
+  flex-shrink: 0;
+}
+
+.inline-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+}
+
+.icon-streak {
+  color: var(--accent);
+}
+
+.status-streak.is-done .icon-streak,
+.streak-chip.done .icon-streak {
+  color: var(--ok);
+}
+
+.icon-crown {
+  display: inline-flex;
+  align-items: center;
+  color: #e6c384;
+}
+
 .status-streak {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.18rem;
   color: var(--fg-muted);
   font-size: 0.74rem;
 }

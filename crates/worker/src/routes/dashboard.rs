@@ -861,7 +861,7 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
     let daily_goal_fmt = fmt_num(daily_goal);
     let goal_celebration = if cur_today_pts < daily_goal && new_today_pts >= daily_goal {
         Some(format!(
-            "🔥 {} crushed the {}-point daily goal ({} pts today) — streak protected!",
+            "{} crushed the {}-point daily goal ({} pts today) — streak protected!",
             athlete_name,
             daily_goal_fmt,
             fmt_num(new_today_pts)

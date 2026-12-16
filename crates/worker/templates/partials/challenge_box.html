@@ -10,7 +10,7 @@
         {% if c.can_log_today %}
         <button type="submit" class="btn challenge-log-btn">Log Day {{ c.my_next_day }} (+{{ c.my_next_points_fmt }} pts)</button>
         {% else %}
-        <span class="badge badge-ok">✓ Logged today</span>
+        <span class="badge badge-ok inline-icon"><svg class="icon" aria-hidden="true"><use href="#icon-check"/></svg> Logged today</span>
         {% endif %}
       </form>
 
@@ -37,7 +37,7 @@
     <div class="burpee-row">
       <span style="font-weight: 500; font-size: 0.9rem;">
         {{ p.display_name }}
-        {% if p.logged_today %}<span title="Logged today" style="color: var(--ok);">✓</span>{% endif %}
+        {% if p.logged_today %}<span title="Logged today" style="color: var(--ok);"><svg class="icon" aria-hidden="true"><use href="#icon-check"/></svg></span>{% endif %}
       </span>
       <div class="burpee-track" title="Day {{ p.current_day }} / 100 (Next: +{{ p.next_points_fmt }} pts)">
         <div class="burpee-fill" style="width: {{ p.current_day }}%;"></div>

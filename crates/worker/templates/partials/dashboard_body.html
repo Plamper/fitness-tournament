@@ -33,7 +33,7 @@
   <div class="pr-banner" role="status">
     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.65rem;">
       <div>
-        <div class="pr-kicker">🏆 NEW PERSONAL RECORD</div>
+        <div class="pr-kicker"><svg class="icon" aria-hidden="true"><use href="#icon-trophy"/></svg> NEW PERSONAL RECORD</div>
         <div class="pr-headline">
           <strong>{{ pr.athlete_name }}</strong> pushed <strong>{{ pr.exercise }}</strong> from
           <span class="mono">{{ pr.prev_max_fmt }}</span> → <span class="mono" style="color: var(--ok);">{{ pr.new_max_fmt }}</span>
@@ -59,7 +59,7 @@
 
 {% match goal_celebration %}
   {% when Some with (msg) %}
-  <div class="goal-celebration" role="status">{{ msg }}</div>
+  <div class="goal-celebration" role="status"><svg class="icon" aria-hidden="true"><use href="#icon-flame"/></svg> {{ msg }}</div>
   {% when None %}{% endmatch %}
 
 <div class="date-nav date-nav--dash">
@@ -89,7 +89,7 @@
     <a href="/profiles/{{ s.athlete_id }}" class="streak-chip {% if s.goal_met %}done{% endif %}" style="text-decoration: none;">
       <span class="dot"></span>
       <span>{{ s.display_name }}</span>
-      <span>{{ s.live_streak }}🔥</span>
+      <span class="inline-icon">{{ s.live_streak }}<svg class="icon icon-streak" aria-hidden="true"><use href="#icon-flame"/></svg></span>
     </a>
     {% endfor %}
   </div>
@@ -108,13 +108,13 @@
       <span class="race-athlete">
         <span class="race-rank">#{{ row.rank }}</span>
         <a href="/profiles/{{ row.athlete_id }}">{{ row.display_name }}</a>
-        {% if row.is_winner %}<span title="Day Winner">👑</span>{% endif %}
+        {% if row.is_winner %}<span class="icon-crown" title="Day Winner"><svg class="icon" aria-hidden="true"><use href="#icon-crown"/></svg></span>{% endif %}
         {% if row.goal_met %}<span class="badge badge-ok">{{ daily_goal_fmt }}+</span>{% endif %}
       </span>
       <span class="race-meta">
         <span class="race-gap">{{ row.gap_label }}</span>
         <strong style="color: {% if row.goal_met %}var(--ok){% else %}var(--accent){% endif %};">{{ row.points_fmt }} pts</strong>
-        <span class="badge">{{ row.live_streak }}🔥</span>
+        <span class="badge inline-icon">{{ row.live_streak }}<svg class="icon icon-streak" aria-hidden="true"><use href="#icon-flame"/></svg></span>
       </span>
     </div>
 
