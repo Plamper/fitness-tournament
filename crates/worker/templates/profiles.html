@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% block title %}Profiles &amp; Maxes — Fitness Tournament{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h1>Profiles &amp; Max Reps</h1>
+  <p class="page-meta">Personal maxes scale your points fairly. Beat a max to earn +1,000 bonus points!</p>
+</div>
+
+{% match flash_msg %}
+  {% when Some with (msg) %}
+  <div class="notice notice-{{ flash_kind }}">{{ msg }}</div>
+  {% when None %}{% endmatch %}
+
+{% if !beaten_exercises.is_empty() %}
+<div class="notice notice-accent" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
+  <span>
+    New personal record(s): <strong>{% for b in beaten_exercises %}{{ b }}{% if !loop.last %}, {% endif %}{% endfor %}</strong>!
+  </span>
+  {% match beat_max_quest_id %}
+    {% when Some with (qid) %}
+    <div id="beat-max-claim">
+      <button type="button" class="btn btn-sm"
+              hx-post="/quests/{{ qid }}/claim"
+              hx-vals='{"athlete_id": "{{ edit_athlete_id }}"}'
+              hx-target="#beat-max-claim"
+              hx-swap="innerHTML">
+        Claim "Beat a Max" (+1000 pts)
+      </button>
+    </div>
+    {% when None %}{% endmatch %}
+</div>
+{% endif %}
+
+<figure class="table-card">
+  <figcaption class="table-header">
+    <span>Athlete Profiles</span>
+    <span>{{ profiles.len() }} athletes</span>
+  </figcaption>
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr>
+          <th>Athlete</th>
+          <th class="num">Wins</th>
+          <th class="num">Goals Met</th>
+          <th class="num">Streak</th>
+          {% for ex in core_exercises %}
+          <th class="num">{{ ex }}</th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in profiles %}
+        <tr>
+          <td><strong>{{ p.display_name }}</strong></td>
+          <td class="num">{{ p.wins }}</td>
+          <td class="num">{{ p.daily_goals_met }}</td>
+          <td class="num">{{ p.current_streak }}🔥</td>
+          {% for cell in p.max_cells %}
+          <td class="num">{{ cell }}</td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</figure>
+
+{% if edit_athlete_id > 0 %}
+<div class="card">
+  <div class="card-title" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
+    <span>Update Core Maxes — {{ edit_athlete_name }}</span>
+    {% if can_edit_any %}
+    <form method="get" action="/profiles" style="display: flex; gap: 0.45rem; align-items: center;">
+      <select name="athlete_id" aria-label="Select athlete to edit" style="width: auto;">
+        {% for a in editable_athletes %}
+        <option value="{{ a.id }}" {% if a.id == edit_athlete_id %}selected{% endif %}>{{ a.display_name }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" class="btn btn-sm btn-ghost">Switch</button>
+    </form>
+    {% endif %}
+  </div>
+
+  <form method="post" action="/profiles/maxes">
+    <input type="hidden" name="athlete_id" value="{{ edit_athlete_id }}">
+    <div class="form-grid">
+      {% for f in edit_fields %}
+      <div class="field">
+        <label for="max_{{ loop.index0 }}">{{ f.exercise }}</label>
+        <input id="max_{{ loop.index0 }}" name="max_{{ loop.index0 }}" type="number" step="1" min="1" placeholder="unset" value="{{ f.value }}">
+      </div>
+      {% endfor %}
+    </div>
+    <div style="margin-top: 1rem;">
+      <button type="submit" class="btn">Save Maxes</button>
+    </div>
+  </form>
+</div>
+{% endif %}
+
+<figure class="table-card">
+  <figcaption class="table-header">
+    <span>Recent Max Log</span>
+    <span>latest {{ max_logs.len() }} updates</span>
+  </figcaption>
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Athlete</th>
+          <th>Exercise</th>
+          <th class="num">New Max</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for m in max_logs %}
+        <tr>
+          <td class="mono">{{ m.logged_at_short }}</td>
+          <td>{{ m.display_name }}</td>
+          <td>{{ m.exercise }}</td>
+          <td class="num"><strong>{{ m.max_reps_fmt }}</strong></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</figure>
+{% endblock %}

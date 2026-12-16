@@ -1,4 +1,9 @@
+pub mod admin;
 pub mod dashboard;
+pub mod hall_of_fame;
+pub mod logs;
+pub mod profiles;
+pub mod quests;
 pub mod rules;
 
 use crate::auth::AuthUser;

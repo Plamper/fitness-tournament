@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Quests &amp; Challenges — Fitness Tournament{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h1>Quests &amp; Challenges</h1>
+  <p class="page-meta">Fixed dailies, 4 deterministic random dailies for {{ today }}, and progressive challenges.</p>
+</div>
+
+{% match challenge %}
+  {% when Some with (c) %}
+  {% include "partials/challenge_box.html" %}
+  {% when None %}{% endmatch %}
+
+<h2 class="section-title">Random Dailies ({{ today }})</h2>
+<div class="grid-2">
+  {% for q in variable_quests %}
+  {% include "partials/quest_card.html" %}
+  {% endfor %}
+</div>
+
+<h2 class="section-title">Fixed Dailies</h2>
+<div class="grid-2">
+  {% for q in fixed_quests %}
+  {% include "partials/quest_card.html" %}
+  {% endfor %}
+</div>
+{% endblock %}

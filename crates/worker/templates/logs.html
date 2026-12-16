@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Activity Logs — Fitness Tournament{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h1>Activity Logs</h1>
+  <p class="page-meta">Searchable history of sets, quests, and challenges. Players can undo their own logs from today.</p>
+</div>
+
+<div class="card">
+  <form hx-get="/partials/logs" hx-target="#logs-table-wrap" hx-swap="innerHTML" class="form-grid">
+    <div class="field">
+      <label for="f_athlete">Athlete</label>
+      <select id="f_athlete" name="athlete_id">
+        <option value="0">All athletes</option>
+        {% for a in athletes %}
+        <option value="{{ a.id }}" {% if a.id == filters.athlete_id %}selected{% endif %}>{{ a.display_name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="f_type">Type</label>
+      <select id="f_type" name="entry_type">
+        <option value="">All</option>
+        <option value="exercise" {% if filters.entry_type == "exercise" %}selected{% endif %}>Exercise</option>
+        <option value="quest" {% if filters.entry_type == "quest" %}selected{% endif %}>Quest</option>
+        <option value="challenge" {% if filters.entry_type == "challenge" %}selected{% endif %}>Challenge</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="f_q">Item filter</label>
+      <input id="f_q" name="q" type="text" placeholder="e.g. Pull-ups" value="{{ filters.query }}">
+    </div>
+    <div class="field">
+      <label for="f_from">From</label>
+      <input id="f_from" name="from" type="date" value="{{ filters.from }}">
+    </div>
+    <div class="field">
+      <label for="f_to">To</label>
+      <input id="f_to" name="to" type="date" value="{{ filters.to }}">
+    </div>
+    <div class="field">
+      <button type="submit" class="btn">Filter</button>
+    </div>
+  </form>
+</div>
+
+<div id="logs-table-wrap">
+  {% include "partials/logs_table.html" %}
+</div>
+{% endblock %}

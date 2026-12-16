@@ -1,0 +1,195 @@
+{% extends "base.html" %}
+{% block title %}Admin Console — Fitness Tournament{% endblock %}
+
+{% block content %}
+<div class="page-header" style="display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 1rem;">
+  <div>
+    <h1>Organizer Console</h1>
+    <p class="page-meta">Kanidm identity linking, athlete onboarding, quests, and daily rollovers.</p>
+  </div>
+  <a class="btn btn-ghost" href="/admin/export.json">Export JSON Backup</a>
+</div>
+
+{% match flash_msg %}
+  {% when Some with (msg) %}
+  <div class="notice notice-{{ flash_kind }}">{{ msg }}</div>
+  {% when None %}{% endmatch %}
+
+<div class="card">
+  <div class="card-title">Add Athlete</div>
+  <form method="post" action="/admin/athletes" class="form-grid">
+    <div class="field">
+      <label for="add_name">Display Name</label>
+      <input id="add_name" name="display_name" type="text" required placeholder="e.g. Max">
+    </div>
+    <div class="field">
+      <label for="add_kanidm">Pre-assign Kanidm Username (optional)</label>
+      <input id="add_kanidm" name="kanidm_username" type="text" placeholder="e.g. max">
+    </div>
+    <div class="field">
+      <button type="submit" class="btn">Add Athlete</button>
+    </div>
+  </form>
+</div>
+
+<figure class="table-card">
+  <figcaption class="table-header">
+    <span>Athletes &amp; Kanidm Linking</span>
+    <span>{{ athletes.len() }} total</span>
+  </figcaption>
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Athlete</th>
+          <th>Kanidm Username (pre-link)</th>
+          <th>Linked Sub</th>
+          <th>Active</th>
+          <th>Clear Sub</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for a in athletes %}
+        <tr>
+          <td class="mono">{{ a.id }}</td>
+          <td><strong>{{ a.display_name }}</strong></td>
+          <td>
+            <form id="ath-form-{{ a.id }}" method="post" action="/admin/athletes/{{ a.id }}/update" style="display: contents;">
+              <input type="text" name="kanidm_username" aria-label="Kanidm username for {{ a.display_name }}"
+                     value="{% match a.kanidm_username %}{% when Some with (u) %}{{ u }}{% when None %}{% endmatch %}"
+                     placeholder="username">
+            </form>
+          </td>
+          <td class="mono" style="font-size: 0.74rem; color: var(--fg-muted);">
+            {% match a.kanidm_sub %}{% when Some with (s) %}{{ s }}{% when None %}<em>not linked</em>{% endmatch %}
+          </td>
+          <td>
+            <input form="ath-form-{{ a.id }}" type="checkbox" name="is_active" value="1" {% if a.is_active == 1 %}checked{% endif %}>
+          </td>
+          <td>
+            <input form="ath-form-{{ a.id }}" type="checkbox" name="clear_sub" value="1">
+          </td>
+          <td class="num">
+            <button form="ath-form-{{ a.id }}" type="submit" class="btn btn-sm">Save</button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</figure>
+
+<div class="grid-2">
+  <div class="card" style="margin: 0;">
+    <div class="card-title">Add Quest</div>
+    <form method="post" action="/admin/quests" style="display: flex; flex-direction: column; gap: 0.75rem;">
+      <div class="field">
+        <label for="q_name">Name</label>
+        <input id="q_name" name="name" type="text" required>
+      </div>
+      <div class="field">
+        <label for="q_desc">Description</label>
+        <textarea id="q_desc" name="description" rows="2" required></textarea>
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label for="q_pts">Points</label>
+          <input id="q_pts" name="points" type="number" min="1" value="200" required>
+        </div>
+        <div class="field">
+          <label for="q_type">Type</label>
+          <select id="q_type" name="quest_type">
+            <option value="fixed">Fixed Daily</option>
+            <option value="variable">Variable Daily</option>
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label for="q_url">Guide URL (optional)</label>
+        <input id="q_url" name="guide_url" type="url" placeholder="https://...">
+      </div>
+      <label class="mod-pill" style="width: fit-content;">
+        <input type="checkbox" name="repeatable" value="1">
+        <span>Repeatable within same day</span>
+      </label>
+      <div>
+        <button type="submit" class="btn">Create Quest</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card" style="margin: 0;">
+    <div class="card-title">Daily Midnight Rollover</div>
+    <p style="font-size: 0.9rem; color: var(--fg-muted); margin-bottom: 0.85rem;">
+      Cloudflare Cron runs hourly and idempotently settles yesterday (<code>Europe/Berlin</code>). You can trigger a missed date manually below.
+    </p>
+    <form method="post" action="/admin/rollover" class="form-grid" style="margin-bottom: 1rem;">
+      <div class="field">
+        <label for="roll_date">Tournament Date</label>
+        <input id="roll_date" name="tournament_date" type="date" value="{{ default_rollover_date }}">
+      </div>
+      <div class="field">
+        <button type="submit" class="btn">Run Rollover</button>
+      </div>
+    </form>
+
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Winner(s)</th>
+            <th class="num">Pts</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in rollovers %}
+          <tr>
+            <td class="mono">{{ r.tournament_date }}</td>
+            <td>{{ r.winner_names }}</td>
+            <td class="num">{{ r.winner_points_fmt }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<figure class="table-card" style="margin-top: 1.5rem;">
+  <figcaption class="table-header">
+    <span>Manage Quests</span>
+    <span>{{ quests.len() }} quests</span>
+  </figcaption>
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th class="num">Points</th>
+          <th>Status</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for q in quests %}
+        <tr>
+          <td>{{ q.name }}</td>
+          <td><span class="badge">{{ q.quest_type }}</span></td>
+          <td class="num">{{ q.points }}</td>
+          <td>{% if q.is_active == 1 %}<span class="badge badge-ok">active</span>{% else %}<span class="badge badge-danger">disabled</span>{% endif %}</td>
+          <td class="num">
+            <form method="post" action="/admin/quests/{{ q.id }}/toggle">
+              <button type="submit" class="btn btn-sm btn-ghost">toggle</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</figure>
+{% endblock %}

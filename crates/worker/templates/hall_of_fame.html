@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+{% block title %}Hall of Fame — Fitness Tournament{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h1>Hall of Fame</h1>
+  <p class="page-meta">Tournament milestones, endurance challenges, and skill unlocks.</p>
+</div>
+
+{% match flash_msg %}
+  {% when Some with (msg) %}
+  <div class="notice notice-ok">{{ msg }}</div>
+  {% when None %}{% endmatch %}
+
+<div class="grid-4">
+  <div class="stat-card">
+    <div class="stat-label">Challenges Logged</div>
+    <div class="stat-val">{{ challenges_logged }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Challenge Types</div>
+    <div class="stat-val">{{ challenge_types }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Skill Unlocks</div>
+    <div class="stat-val">{{ skill_unlocks }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Record Holders</div>
+    <div class="stat-val">{{ record_holders }}</div>
+  </div>
+</div>
+
+<div class="grid-2">
+  <figure class="table-card" style="margin: 0;">
+    <figcaption class="table-header">
+      <span>Tournament Challenges</span>
+      <span>{{ challenges.len() }}</span>
+    </figcaption>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Challenge</th>
+            <th>Athlete</th>
+            <th>Date</th>
+            <th class="num">Result</th>
+            {% if is_organizer %}<th></th>{% endif %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in challenges %}
+          <tr>
+            <td>{{ r.title }}</td>
+            <td>{{ r.athlete_name }}</td>
+            <td class="mono">{{ r.achieved_date }}</td>
+            <td class="num"><strong>{{ r.result_text }}</strong></td>
+            {% if is_organizer %}
+            <td class="num">
+              <button type="button" class="btn btn-sm btn-danger"
+                      hx-delete="/hall-of-fame/{{ r.id }}"
+                      hx-confirm="Delete Hall of Fame entry?"
+                      hx-target="body"
+                      hx-swap="outerHTML">×</button>
+            </td>
+            {% endif %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </figure>
+
+  <figure class="table-card" style="margin: 0;">
+    <figcaption class="table-header">
+      <span>Skills &amp; Mastery</span>
+      <span>{{ skills.len() }}</span>
+    </figcaption>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Skill</th>
+            <th>Athlete</th>
+            <th>Date</th>
+            <th class="num">Reps / Level</th>
+            {% if is_organizer %}<th></th>{% endif %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in skills %}
+          <tr>
+            <td>{{ r.title }}</td>
+            <td>{{ r.athlete_name }}</td>
+            <td class="mono">{{ r.achieved_date }}</td>
+            <td class="num"><strong>{{ r.result_text }}</strong></td>
+            {% if is_organizer %}
+            <td class="num">
+              <button type="button" class="btn btn-sm btn-danger"
+                      hx-delete="/hall-of-fame/{{ r.id }}"
+                      hx-confirm="Delete Hall of Fame entry?"
+                      hx-target="body"
+                      hx-swap="outerHTML">×</button>
+            </td>
+            {% endif %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </figure>
+</div>
+
+{% if is_organizer %}
+<div class="card" style="margin-top: 1.5rem;">
+  <div class="card-title">Add Hall of Fame Record (Organizer)</div>
+  <form method="post" action="/hall-of-fame" class="form-grid">
+    <div class="field">
+      <label for="hof_cat">Category</label>
+      <select id="hof_cat" name="category">
+        <option value="challenge">Challenge</option>
+        <option value="skill">Skill / Mastery</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="hof_title">Title</label>
+      <input id="hof_title" name="title" type="text" required placeholder="e.g. Muscle-Up">
+    </div>
+    <div class="field">
+      <label for="hof_ath">Athlete</label>
+      <select id="hof_ath" name="athlete_id">
+        {% for a in athletes %}
+        <option value="{{ a.id }}">{{ a.display_name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="hof_date">Date</label>
+      <input id="hof_date" name="achieved_date" type="date" value="{{ today }}">
+    </div>
+    <div class="field">
+      <label for="hof_res">Result</label>
+      <input id="hof_res" name="result_text" type="text" required placeholder="e.g. 01:46:51 or 5">
+    </div>
+    <div class="field">
+      <button type="submit" class="btn">Add Record</button>
+    </div>
+  </form>
+</div>
+{% endif %}
+{% endblock %}

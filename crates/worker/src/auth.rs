@@ -189,10 +189,12 @@ pub fn unauthenticated_response(req: &Request) -> Result<Response> {
         return Response::error("Unauthorized", 401);
     }
     let origin_url = req.url()?;
+    let port = origin_url.port().map(|p| format!(":{p}")).unwrap_or_default();
     let login_url = Url::parse(&format!(
-        "{}://{}/login",
+        "{}://{}{}/login",
         origin_url.scheme(),
-        origin_url.host_str().unwrap_or("fitness.plamper.org")
+        origin_url.host_str().unwrap_or("fitness.plamper.org"),
+        port
     ))
     .map_err(|e| worker::Error::RustError(e.to_string()))?;
     Response::redirect(login_url)

@@ -1,0 +1,55 @@
+<div class="card" id="challenge-box-{{ c.slug }}">
+  <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.75rem;">
+    <div>
+      <div class="card-title" style="margin-bottom: 0.25rem;">Challenge: {{ c.name }}</div>
+      <p style="color: var(--fg-muted); font-size: 0.92rem;">{{ c.description }}</p>
+    </div>
+    <form hx-post="/challenges/{{ c.slug }}/log-day" hx-target="#challenge-box-{{ c.slug }}" hx-swap="outerHTML" style="display: flex; gap: 0.45rem; align-items: center;">
+      {% if can_select_any_athlete %}
+      <select name="athlete_id" aria-label="Participant" style="width: auto;">
+        {% for a in athletes %}
+        <option value="{{ a.id }}" {% if a.id == default_athlete_id %}selected{% endif %}>{{ a.display_name }}</option>
+        {% endfor %}
+      </select>
+      {% else %}
+      <input type="hidden" name="athlete_id" value="{{ default_athlete_id }}">
+      {% endif %}
+
+      {% if c.can_log_today || can_select_any_athlete %}
+      <button type="submit" class="btn">Log Day {{ c.my_next_day }} (+{{ c.my_next_points_fmt }} pts)</button>
+      {% else %}
+      <span class="badge badge-ok">Logged today</span>
+      {% endif %}
+    </form>
+  </div>
+
+  {% match c.flash_msg %}
+    {% when Some with (msg) %}
+    <div class="notice notice-ok">{{ msg }}</div>
+    {% when None %}{% endmatch %}
+
+  <figure class="table-card" style="margin: 0;">
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Participant</th>
+            <th class="num">Current Day</th>
+            <th class="num">Next Day Pts</th>
+            <th class="num">Today</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in c.participants %}
+          <tr>
+            <td>{{ p.display_name }}</td>
+            <td class="num"><strong>{{ p.current_day }} / 100</strong></td>
+            <td class="num">{{ p.next_points_fmt }}</td>
+            <td class="num">{% if p.logged_today %}<span class="badge badge-ok">Done</span>{% else %}<span class="badge">Pending</span>{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </figure>
+</div>
