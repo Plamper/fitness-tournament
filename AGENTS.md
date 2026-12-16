@@ -9,9 +9,9 @@ Architectural notes, invariants, and developer workflows for future sessions and
 - **Target Host**: Cloudflare Workers Free Tier at `https://fitness.plamper.org`.
 - **Single-Origin Rust Worker (`crates/worker`)**:
   - Uses `cloudflare/workers-rs` (`worker 0.9`) compiled to `wasm32-unknown-unknown` via `worker-build --release crates/worker`.
-  - Serves server-rendered HTML via compile-time **Askama (`0.16`)** templates + vendored **HTMX (`2.0.4`)** (`public/assets/js/htmx.min.js`) + pure-Rust inline SVGs (`crates/worker/src/charts.rs` for 16-week heatmaps and max-progression sparklines) — **zero custom JavaScript**.
-  - Key interactive UX endpoints: `GET /partials/log-form` (quick-repeat & preset form prefill), `POST /partials/preview` (goal-aware live points + reps-to-goal), `POST /sets/undo` (instant inline undo), and `GET /profiles/:id` (athlete heatmaps, sparklines, personal cheat sheet).
-  - Static assets (`public/assets/css/style.css`, `public/assets/js/htmx.min.js`) are served via Cloudflare Workers Static Assets with `"run_worker_first": true` so authentication runs before everything except `/login`, `/auth/*`, `/assets/css/*`, and `/assets/js/htmx.min.js`.
+  - Serves server-rendered HTML via compile-time **Askama (`0.16`)** templates + vendored **HTMX (`2.0.4`)** (`public/assets/js/htmx.min.js`) + a tiny progressive-enhancement helper (`public/assets/js/ui.js` for 0ms `+/-` steppers, preset chips, quest filters, and inline Hang stopwatch) + pure-Rust inline SVGs (`crates/worker/src/charts.rs` for 16-week heatmaps and max-progression sparklines).
+  - Key interactive UX endpoints: `GET /partials/log-form` (quick-repeat & preset form prefill), `POST /partials/preview` (goal-aware live points, rep presets, and CTA label via OOB), `POST /sets/undo` (instant inline undo), and `GET /profiles/:id` (athlete heatmaps, sparklines, personal cheat sheet).
+  - Static assets (`public/assets/css/style.css`, `public/assets/js/htmx.min.js`, `public/assets/js/ui.js`) are served via Cloudflare Workers Static Assets with `"run_worker_first": true` so authentication runs before everything except `/login`, `/auth/*`, `/assets/css/*`, `/assets/js/htmx.min.js`, and `/assets/js/ui.js`.
   - Why `workers-rs` + Askama + HTMX instead of `tola-ssg` or a WASM SPA: 100% of pages are behind authentication and backed by live D1 state; HTMX + Askama keeps the codebase pure Rust + HTML/CSS (~540 KB gzipped WASM, well below Cloudflare Free Tier's 3 MB compressed Worker limit).
 - **Database**: **Cloudflare D1** (`DB` binding, SQLite). Schema in `migrations/0001_init.sql`.
 - **Design System**: Kanagawa Dragon palette ported from `~/Projects/blog/static/web-assets/css/style.css` (`#0d0c0c`, `#181616`, `#1d1c19`, `#c5c9c5`, `#a6a69c`, `#c4b28a`, `#87a987`, `#c4746e`; fonts `Alegreya`, `Alegreya Sans`, `Inconsolata`; `.table-card`, `.card`, and pure-Rust inline SVGs).
@@ -78,6 +78,7 @@ Important formula rules preserved from `Fitness Tournament.xlsx`:
 
 ## 5. Git Hygiene & Data Files
 
+- **Per-Feature Commits**: Commit each logical feature or milestone separately (using clear conventional commit messages like `feat(nav): ...`, `feat(logger): ...`) after verifying it compiles/passes tests, rather than bundling multiple unrelated features into one giant oneshot commit.
 - **Excluded from git (`.gitignore`)**:
   - `*.xlsx` (original spreadsheet export)
   - `data/seed.sql` (generated one-time historical seed)

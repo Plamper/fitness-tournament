@@ -25,7 +25,9 @@ struct LoginTemplate {
 }
 
 fn is_public_asset(path: &str) -> bool {
-    path.starts_with("/assets/css/") || path == "/assets/js/htmx.min.js"
+    path.starts_with("/assets/css/")
+        || path == "/assets/js/htmx.min.js"
+        || path == "/assets/js/ui.js"
 }
 
 async fn handle_request(req: Request, env: Env) -> Result<Response> {
