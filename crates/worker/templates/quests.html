@@ -2,23 +2,48 @@
 {% block title %}Quests &amp; Challenges — Fitness Tournament{% endblock %}
 
 {% block content %}
-<div class="page-header">
-  <h1>Quests &amp; Challenges</h1>
-  <p class="page-meta">Fixed dailies, 4 deterministic random dailies for {{ today }}, and progressive challenges.</p>
+<div class="page-header quests-header">
+  <div>
+    <h1>Quests &amp; Challenges</h1>
+    <p class="page-meta">
+      {{ today }} · Random {{ random_done }}/{{ random_total }} · Fixed {{ fixed_done }}/{{ fixed_total }}
+    </p>
+  </div>
+
+  <div class="quests-toolbar">
+    <div class="quest-filters" role="group" aria-label="Filter quests">
+      <button type="button" class="quest-filter-btn is-selected" data-quest-filter="all" aria-pressed="true">All</button>
+      <button type="button" class="quest-filter-btn" data-quest-filter="todo" aria-pressed="false">To Do</button>
+      <button type="button" class="quest-filter-btn" data-quest-filter="done" aria-pressed="false">Done</button>
+    </div>
+
+    {% if can_select_any_athlete %}
+    <form method="get" action="/quests" class="quests-athlete-switch">
+      <label for="quests_athlete_id">As:</label>
+      <select id="quests_athlete_id" name="athlete_id" data-autosubmit>
+        {% for a in athletes %}
+        <option value="{{ a.id }}" {% if a.id == default_athlete_id %}selected{% endif %}>{{ a.display_name }}</option>
+        {% endfor %}
+      </select>
+    </form>
+    {% endif %}
+  </div>
 </div>
 
-<h2 class="section-title">Random Dailies ({{ today }})</h2>
-<div class="grid-2">
-  {% for q in variable_quests %}
-  {% include "partials/quest_card.html" %}
-  {% endfor %}
-</div>
+<div id="quests-scope" data-filter="all">
+  <h2 class="section-title" style="margin-top: 0.75rem;">Random Dailies ({{ today }})</h2>
+  <div class="grid-2">
+    {% for q in variable_quests %}
+    {% include "partials/quest_card.html" %}
+    {% endfor %}
+  </div>
 
-<h2 class="section-title">Fixed Dailies</h2>
-<div class="grid-2">
-  {% for q in fixed_quests %}
-  {% include "partials/quest_card.html" %}
-  {% endfor %}
+  <h2 class="section-title">Fixed Dailies</h2>
+  <div class="grid-2">
+    {% for q in fixed_quests %}
+    {% include "partials/quest_card.html" %}
+    {% endfor %}
+  </div>
 </div>
 
 {% match challenge %}

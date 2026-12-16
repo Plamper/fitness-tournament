@@ -1,25 +1,16 @@
 <div class="card" id="challenge-box-{{ c.slug }}">
-  <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.9rem;">
+  <div class="challenge-head">
     <div>
       <div class="card-title" style="margin-bottom: 0.25rem;">Challenge: {{ c.name }}</div>
       <p style="color: var(--fg-muted); font-size: 0.92rem;">{{ c.description }}</p>
     </div>
-    <div class="quest-actions">
-      <form hx-post="/challenges/{{ c.slug }}/log-day" hx-target="#challenge-box-{{ c.slug }}" hx-swap="outerHTML" style="display: flex; gap: 0.45rem; align-items: center;">
-        {% if can_select_any_athlete %}
-        <select name="athlete_id" aria-label="Participant" style="width: auto;">
-          {% for a in athletes %}
-          <option value="{{ a.id }}" {% if a.id == default_athlete_id %}selected{% endif %}>{{ a.display_name }}</option>
-          {% endfor %}
-        </select>
-        {% else %}
+    <div class="quest-actions challenge-actions">
+      <form hx-post="/challenges/{{ c.slug }}/log-day" hx-target="#challenge-box-{{ c.slug }}" hx-swap="outerHTML">
         <input type="hidden" name="athlete_id" value="{{ default_athlete_id }}">
-        {% endif %}
-
-        {% if c.can_log_today || can_select_any_athlete %}
-        <button type="submit" class="btn">Log Day {{ c.my_next_day }} (+{{ c.my_next_points_fmt }} pts)</button>
+        {% if c.can_log_today %}
+        <button type="submit" class="btn challenge-log-btn">Log Day {{ c.my_next_day }} (+{{ c.my_next_points_fmt }} pts)</button>
         {% else %}
-        <span class="badge badge-ok">Logged today</span>
+        <span class="badge badge-ok">✓ Logged today</span>
         {% endif %}
       </form>
 

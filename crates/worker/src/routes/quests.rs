@@ -1,9 +1,11 @@
 use crate::auth::AuthUser;
 use crate::db::{
-    date_to_excel_serial, fmt_num, get_logs_for_date, list_athletes, load_scoring_config,
-    now_utc_iso, today_berlin, AthleteRow, QuestRow,
+    date_to_excel_serial, fmt_num, get_logs_for_date, list_athletes, load_nav_daily_status,
+    load_scoring_config, now_utc_iso, today_berlin, AthleteRow, QuestRow,
 };
-use crate::routes::{render_error, render_html, NavContext};
+use crate::routes::{
+    render_daily_status_oob, render_error, render_html, render_html_with_oob, NavContext,
+};
 use askama::Template;
 use fitness_scoring::{
     compute_challenge_day_points, exercise_categories, select_daily_variable_quests,
@@ -84,6 +86,10 @@ struct QuestsTemplate {
     today: String,
     fixed_quests: Vec<QuestCardView>,
     variable_quests: Vec<QuestCardView>,
+    random_done: usize,
+    random_total: usize,
+    fixed_done: usize,
+    fixed_total: usize,
     challenge: Option<ChallengeView>,
     athletes: Vec<AthleteRow>,
     default_athlete_id: i64,
@@ -94,8 +100,6 @@ struct QuestsTemplate {
 #[template(path = "partials/quest_card.html")]
 struct QuestCardPartial {
     q: QuestCardView,
-    can_select_any_athlete: bool,
-    athletes: Vec<AthleteRow>,
     default_athlete_id: i64,
 }
 
@@ -103,8 +107,6 @@ struct QuestCardPartial {
 #[template(path = "partials/challenge_box.html")]
 struct ChallengeBoxPartial {
     c: ChallengeView,
-    can_select_any_athlete: bool,
-    athletes: Vec<AthleteRow>,
     default_athlete_id: i64,
 }
 
@@ -303,7 +305,7 @@ async fn load_challenge_view(
     }))
 }
 
-pub async fn get_quests(db: &D1Database, user: &AuthUser) -> Result<Response> {
+pub async fn get_quests(req: Request, db: &D1Database, user: &AuthUser) -> Result<Response> {
     let scoring = load_scoring_config(db).await?;
     let today = today_berlin();
     let athletes = list_athletes(db, true).await?;
@@ -316,10 +318,27 @@ pub async fn get_quests(db: &D1Database, user: &AuthUser) -> Result<Response> {
         .await?
         .results::<QuestRow>()?;
 
+    let requested_id = req
+        .url()
+        .ok()
+        .and_then(|u| {
+            u.query_pairs()
+                .find(|(k, _)| k == "athlete_id")
+                .and_then(|(_, v)| v.parse::<i64>().ok())
+        });
     let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
+    let view_athlete_id = if user.is_organizer {
+        requested_id
+            .filter(|id| athletes.iter().any(|a| a.id == *id))
+            .or(my_athlete_id)
+    } else {
+        my_athlete_id
+    };
     let (completions, my_ppl, my_latest_logs) =
-        load_completions_and_ppl(db, &today, &athletes, my_athlete_id, &scoring).await?;
-    let my_name = user.athlete.as_ref().map(|a| a.display_name.as_str());
+        load_completions_and_ppl(db, &today, &athletes, view_athlete_id, &scoring).await?;
+    let view_name = view_athlete_id
+        .and_then(|id| athletes.iter().find(|a| a.id == id))
+        .map(|a| a.display_name.as_str());
 
     let fixed_quests: Vec<QuestCardView> = all_quests
         .iter()
@@ -328,7 +347,7 @@ pub async fn get_quests(db: &D1Database, user: &AuthUser) -> Result<Response> {
             build_quest_card(
                 q,
                 &completions,
-                my_name,
+                view_name,
                 my_ppl.as_ref(),
                 my_latest_logs.get(&q.name).copied(),
                 None,
@@ -362,7 +381,7 @@ pub async fn get_quests(db: &D1Database, user: &AuthUser) -> Result<Response> {
             build_quest_card(
                 q,
                 &completions,
-                my_name,
+                view_name,
                 my_ppl.as_ref(),
                 my_latest_logs.get(&q.name).copied(),
                 None,
@@ -371,12 +390,23 @@ pub async fn get_quests(db: &D1Database, user: &AuthUser) -> Result<Response> {
         })
         .collect();
 
+    let random_total = variable_quests.len();
+    let random_done = variable_quests
+        .iter()
+        .filter(|q| q.already_claimed_by_me)
+        .count();
+    let fixed_total = fixed_quests.len();
+    let fixed_done = fixed_quests
+        .iter()
+        .filter(|q| q.already_claimed_by_me)
+        .count();
+
     let challenge = load_challenge_view(
         db,
         "100-days-of-burpees",
         &today,
         &athletes,
-        my_athlete_id,
+        view_athlete_id,
         None,
         None,
         "ok",
@@ -384,7 +414,7 @@ pub async fn get_quests(db: &D1Database, user: &AuthUser) -> Result<Response> {
     )
     .await?;
 
-    let default_athlete_id = my_athlete_id
+    let default_athlete_id = view_athlete_id
         .or_else(|| athletes.first().map(|a| a.id))
         .unwrap_or(1);
 
@@ -394,6 +424,10 @@ pub async fn get_quests(db: &D1Database, user: &AuthUser) -> Result<Response> {
         today,
         fixed_quests,
         variable_quests,
+        random_done,
+        random_total,
+        fixed_done,
+        fixed_total,
         challenge,
         athletes,
         default_athlete_id,
@@ -509,8 +543,12 @@ pub async fn post_claim_quest(
         flash_msg = Some(format!("Claimed +{} pts for {}", quest.points, athlete_name));
     }
 
+    let scoring = load_scoring_config(db).await?;
+    let nav_status = load_nav_daily_status(db, user.athlete.as_ref(), Some(&scoring)).await?;
+    let status_oob = render_daily_status_oob(nav_status)?;
+
     if is_compact {
-        let html = if already_claimed {
+        let mut html = if already_claimed {
             "<span class=\"badge\">Already claimed today</span>".to_string()
         } else {
             format!(
@@ -518,36 +556,34 @@ pub async fn post_claim_quest(
                 quest.points
             )
         };
+        html.push('\n');
+        html.push_str(&status_oob);
         return Response::from_html(html);
     }
 
-    let scoring = load_scoring_config(db).await?;
-    let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
     let (completions, my_ppl, my_latest_logs) =
-        load_completions_and_ppl(db, &today, &athletes, my_athlete_id, &scoring).await?;
-    let my_name = user.athlete.as_ref().map(|a| a.display_name.as_str());
+        load_completions_and_ppl(db, &today, &athletes, Some(athlete_id), &scoring).await?;
+    let target_name = athletes
+        .iter()
+        .find(|a| a.id == athlete_id)
+        .map(|a| a.display_name.as_str());
     let undo_log_id = inserted_id.or_else(|| my_latest_logs.get(&quest.name).copied());
     let flash_kind = if already_claimed { "accent" } else { "ok" };
     let card = build_quest_card(
         &quest,
         &completions,
-        my_name,
+        target_name,
         my_ppl.as_ref(),
         undo_log_id,
         flash_msg,
         flash_kind,
     );
-    let default_athlete_id = my_athlete_id
-        .or_else(|| athletes.first().map(|a| a.id))
-        .unwrap_or(1);
 
     let tpl = QuestCardPartial {
         q: card,
-        can_select_any_athlete: user.is_organizer,
-        athletes,
-        default_athlete_id,
+        default_athlete_id: athlete_id,
     };
-    render_html(&tpl, 200)
+    render_html_with_oob(&tpl, &status_oob, 200)
 }
 
 pub async fn post_undo_quest(
@@ -637,29 +673,40 @@ pub async fn post_undo_quest(
     }
 
     let scoring = load_scoring_config(db).await?;
+    let requested_view_id = form.get("athlete_id").and_then(|s| s.parse::<i64>().ok());
+    let view_athlete_id = if user.is_organizer {
+        requested_view_id
+            .filter(|id| athletes.iter().any(|a| a.id == *id))
+            .or(my_athlete_id)
+    } else {
+        my_athlete_id
+    };
     let (completions, my_ppl, my_latest_logs) =
-        load_completions_and_ppl(db, &today, &athletes, my_athlete_id, &scoring).await?;
-    let my_name = user.athlete.as_ref().map(|a| a.display_name.as_str());
+        load_completions_and_ppl(db, &today, &athletes, view_athlete_id, &scoring).await?;
+    let view_name = view_athlete_id
+        .and_then(|id| athletes.iter().find(|a| a.id == id))
+        .map(|a| a.display_name.as_str());
     let card = build_quest_card(
         &quest,
         &completions,
-        my_name,
+        view_name,
         my_ppl.as_ref(),
         my_latest_logs.get(&quest.name).copied(),
         flash_msg,
         "accent",
     );
-    let default_athlete_id = my_athlete_id
+    let default_athlete_id = view_athlete_id
         .or_else(|| athletes.first().map(|a| a.id))
         .unwrap_or(1);
 
+    let nav_status = load_nav_daily_status(db, user.athlete.as_ref(), Some(&scoring)).await?;
+    let status_oob = render_daily_status_oob(nav_status)?;
+
     let tpl = QuestCardPartial {
         q: card,
-        can_select_any_athlete: user.is_organizer,
-        athletes,
         default_athlete_id,
     };
-    render_html(&tpl, 200)
+    render_html_with_oob(&tpl, &status_oob, 200)
 }
 
 pub async fn post_log_challenge_day(
@@ -763,13 +810,12 @@ pub async fn post_log_challenge_day(
         ))
     };
 
-    let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
     let view = load_challenge_view(
         db,
         slug,
         &today,
         &athletes,
-        my_athlete_id,
+        Some(athlete_id),
         Some(athlete_id),
         flash_msg,
         "ok",
@@ -777,17 +823,15 @@ pub async fn post_log_challenge_day(
     )
     .await?
     .ok_or_else(|| worker::Error::RustError("Challenge missing".into()))?;
-    let default_athlete_id = my_athlete_id
-        .or_else(|| athletes.first().map(|a| a.id))
-        .unwrap_or(1);
+
+    let nav_status = load_nav_daily_status(db, user.athlete.as_ref(), Some(&scoring)).await?;
+    let status_oob = render_daily_status_oob(nav_status)?;
 
     let tpl = ChallengeBoxPartial {
         c: view,
-        can_select_any_athlete: user.is_organizer,
-        athletes,
-        default_athlete_id,
+        default_athlete_id: athlete_id,
     };
-    render_html(&tpl, 200)
+    render_html_with_oob(&tpl, &status_oob, 200)
 }
 
 pub async fn post_undo_challenge_day(
@@ -901,13 +945,12 @@ pub async fn post_undo_challenge_day(
     };
 
     let scoring = load_scoring_config(db).await?;
-    let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
     let view = load_challenge_view(
         db,
         slug,
         &today,
         &athletes,
-        my_athlete_id,
+        Some(athlete_id),
         None,
         flash_msg,
         "accent",
@@ -915,15 +958,13 @@ pub async fn post_undo_challenge_day(
     )
     .await?
     .ok_or_else(|| worker::Error::RustError("Challenge missing".into()))?;
-    let default_athlete_id = my_athlete_id
-        .or_else(|| athletes.first().map(|a| a.id))
-        .unwrap_or(1);
+
+    let nav_status = load_nav_daily_status(db, user.athlete.as_ref(), Some(&scoring)).await?;
+    let status_oob = render_daily_status_oob(nav_status)?;
 
     let tpl = ChallengeBoxPartial {
         c: view,
-        can_select_any_athlete: user.is_organizer,
-        athletes,
-        default_athlete_id,
+        default_athlete_id: athlete_id,
     };
-    render_html(&tpl, 200)
+    render_html_with_oob(&tpl, &status_oob, 200)
 }

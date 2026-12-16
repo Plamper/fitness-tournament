@@ -1,10 +1,12 @@
-<div class="quest-card {% if q.already_claimed_by_me %}quest-card--done{% endif %}" id="quest-card-{{ q.id }}">
+<div class="quest-card {% if q.already_claimed_by_me %}quest-card--done{% endif %}"
+     id="quest-card-{{ q.id }}"
+     data-quest-done="{% if q.already_claimed_by_me %}true{% else %}false{% endif %}">
   <div>
     <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem;">
       <h3>{{ q.name }}</h3>
-      <span class="badge badge-accent">{{ q.points }} pts</span>
+      <span class="badge {% if q.already_claimed_by_me %}badge-ok{% else %}badge-accent{% endif %}">+{{ q.points }} pts</span>
     </div>
-    <p style="margin-top: 0.45rem;">{{ q.description }}</p>
+    <p class="quest-desc">{{ q.description }}</p>
 
     {% match q.ppl_progress %}
       {% when Some with (ppl) %}
@@ -17,7 +19,7 @@
 
     {% match q.guide_url %}
       {% when Some with (url) %}
-      <p style="margin-top: 0.4rem; font-size: 0.85rem;">
+      <p style="margin-top: 0.35rem; font-size: 0.85rem;">
         <a href="{{ url }}" target="_blank" rel="noopener noreferrer">Guide ↗</a>
       </p>
       {% when None %}{% endmatch %}
@@ -30,9 +32,9 @@
       {% when None %}{% endmatch %}
 
     <div class="quest-footer">
-      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem;">
+      <div class="quest-badges">
         {% if q.completed_today_badges.is_empty() %}
-        <span style="font-family: var(--font-mono); font-size: 0.72rem; color: var(--fg-muted);">Today: none yet</span>
+        <span class="quest-none">Today: none yet</span>
         {% else %}
           {% for b in q.completed_today_badges %}
           <span class="badge badge-ok">{{ b }}</span>
@@ -41,23 +43,14 @@
       </div>
 
       <div class="quest-actions">
-        <form hx-post="/quests/{{ q.id }}/claim" hx-target="#quest-card-{{ q.id }}" hx-swap="outerHTML" style="display: flex; gap: 0.4rem; align-items: center;">
-          {% if can_select_any_athlete %}
-          <select name="athlete_id" aria-label="Claimant" style="width: auto; padding: 0.2rem 0.4rem; font-size: 0.78rem;">
-            {% for a in athletes %}
-            <option value="{{ a.id }}" {% if a.id == default_athlete_id %}selected{% endif %}>{{ a.display_name }}</option>
-            {% endfor %}
-          </select>
-          {% else %}
+        <form hx-post="/quests/{{ q.id }}/claim" hx-target="#quest-card-{{ q.id }}" hx-swap="outerHTML">
           <input type="hidden" name="athlete_id" value="{{ default_athlete_id }}">
-          {% endif %}
-
-          {% if q.can_claim || can_select_any_athlete %}
-          <button type="submit" class="btn btn-sm">
-            {% if q.repeatable %}Claim (+{{ q.points }}){% else %}Claim{% endif %}
+          {% if q.can_claim %}
+          <button type="submit" class="btn btn-sm quest-claim-btn">
+            {% if q.repeatable && q.already_claimed_by_me %}Claim again (+{{ q.points }}){% else %}Claim +{{ q.points }}{% endif %}
           </button>
           {% else %}
-          <span class="badge badge-ok">Claimed</span>
+          <span class="badge badge-ok">✓ Claimed</span>
           {% endif %}
         </form>
 
@@ -65,7 +58,7 @@
           {% when Some with (log_id) %}
           <button type="button" class="btn btn-sm btn-danger"
                   hx-post="/quests/{{ q.id }}/undo"
-                  hx-vals='{"log_id": "{{ log_id }}"}'
+                  hx-vals='{"log_id": "{{ log_id }}", "athlete_id": "{{ default_athlete_id }}"}'
                   hx-target="#quest-card-{{ q.id }}"
                   hx-swap="outerHTML">
             Undo

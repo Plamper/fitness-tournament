@@ -107,7 +107,7 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
             routes::dashboard::post_undo_sets(req, &db, &user).await
         }
 
-        (worker::Method::Get, "/quests") => routes::quests::get_quests(&db, &user).await,
+        (worker::Method::Get, "/quests") => routes::quests::get_quests(req, &db, &user).await,
         (worker::Method::Post, p)
             if p.starts_with("/quests/") && p.ends_with("/claim") =>
         {

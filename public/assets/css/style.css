@@ -1962,6 +1962,137 @@ label {
   }
 }
 
+/* ── Quests Toolbar, Filters & Mobile Polish ──────────── */
+.quests-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 0.75rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.quests-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+}
+
+.quest-filters {
+  display: inline-flex;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--bg-code);
+  padding: 2px;
+  gap: 2px;
+}
+
+.quest-filter-btn {
+  min-height: 32px;
+  padding: 0.2rem 0.65rem;
+  border-radius: 4px;
+  border: none;
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: var(--font-ui);
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.quest-filter-btn:hover {
+  color: var(--fg);
+}
+
+.quest-filter-btn.is-selected {
+  background: rgba(196, 178, 138, 0.18);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.quests-athlete-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-family: var(--font-ui);
+  font-size: 0.82rem;
+  color: var(--fg-muted);
+}
+
+.quests-athlete-switch select {
+  width: auto;
+  min-height: 34px;
+  padding: 0.22rem 0.5rem;
+  font-size: 0.84rem;
+}
+
+#quests-scope[data-filter="todo"] .quest-card[data-quest-done="true"],
+#quests-scope[data-filter="done"] .quest-card[data-quest-done="false"] {
+  display: none;
+}
+
+.quest-desc {
+  margin-top: 0.4rem;
+}
+
+.quest-card--done .quest-desc {
+  opacity: 0.75;
+}
+
+.quest-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.quest-none {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--fg-muted);
+}
+
+.challenge-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 0.9rem;
+}
+
+@media (max-width: 680px) {
+  .quests-toolbar {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .quest-card {
+    padding: 0.8rem 0.9rem;
+  }
+
+  .quest-footer {
+    align-items: center;
+  }
+
+  .quest-claim-btn {
+    min-height: 38px;
+    padding: 0.3rem 0.75rem;
+  }
+
+  .challenge-actions {
+    width: 100%;
+  }
+
+  .challenge-actions form {
+    flex: 1 1 auto;
+  }
+
+  .challenge-log-btn {
+    width: 100%;
+  }
+}
+
 @media (max-width: 680px) {
   .logger-grid {
     grid-template-columns: 1fr;
