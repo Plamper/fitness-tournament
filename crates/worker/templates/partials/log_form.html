@@ -61,6 +61,11 @@
                 data-step="{% if form.is_hang %}10{% else %}5{% endif %}"
                 aria-label="Increase reps">{% if form.is_hang %}+10{% else %}+5{% endif %}</button>
       </div>
+      <div id="hang-timer-bar" class="hang-timer-bar" {% if !form.is_hang %}hidden{% endif %}>
+        <button type="button" class="btn btn-sm hang-timer-btn" data-hang-toggle>▶ Start Timer</button>
+        <span class="hang-timer-display mono" data-hang-display>0s</span>
+        <button type="button" class="btn btn-sm btn-ghost" data-hang-reset aria-label="Reset hang timer">↺</button>
+      </div>
     </div>
 
     <div class="field logger-sets">
@@ -90,12 +95,6 @@
         <span id="log-spinner" class="htmx-indicator">…</span>
       </button>
     </div>
-  </div>
-
-  <div id="hang-timer-bar" class="hang-timer-bar" {% if !form.is_hang %}hidden{% endif %}>
-    <button type="button" class="btn btn-sm hang-timer-btn" data-hang-toggle>▶ Start Timer</button>
-    <span class="hang-timer-display mono" data-hang-display>0s</span>
-    <button type="button" class="btn btn-sm btn-ghost" data-hang-reset aria-label="Reset hang timer">↺</button>
   </div>
 
   <div class="mod-pills" aria-label="Exercise Modifiers and Added Load">
