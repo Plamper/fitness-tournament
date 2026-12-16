@@ -1,7 +1,7 @@
 use crate::auth::{env_str, is_local_dev, AuthUser};
 use crate::cron::run_rollover_for_date;
 use crate::db::{
-    fmt_num, is_valid_ymd, list_athletes, load_scoring_config, now_utc_iso, opt_str_js,
+    fmt_rounded, is_valid_ymd, list_athletes, load_scoring_config, now_utc_iso, opt_str_js,
     yesterday_berlin, AthleteRow, QuestRow,
 };
 use crate::kanidm_admin::{
@@ -147,7 +147,7 @@ async fn render_admin(
             RolloverView {
                 tournament_date: r.tournament_date,
                 winner_names,
-                winner_points_fmt: fmt_num(r.winner_points),
+                winner_points_fmt: fmt_rounded(r.winner_points),
             }
         })
         .collect();
@@ -722,7 +722,7 @@ pub async fn post_manual_rollover(
             "Processed rollover for {}: winner(s) {} ({} pts), {} goal(s) met.",
             date,
             summary.winner_names.join(", "),
-            fmt_num(summary.winner_points),
+            fmt_rounded(summary.winner_points),
             summary.goals_met_count
         )
     };

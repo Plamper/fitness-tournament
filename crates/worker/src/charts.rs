@@ -1,4 +1,4 @@
-use crate::db::fmt_num;
+use crate::db::fmt_rounded;
 use chrono::{Datelike, Duration, NaiveDate};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -80,7 +80,7 @@ pub fn render_activity_heatmap_svg(
             let _ = write!(
                 svg,
                 "<rect x=\"{x}\" y=\"{y}\" width=\"{cell}\" height=\"{cell}\" rx=\"2.5\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"{sw}\"><title>{ymd}: {} pts{win_note}</title></rect>",
-                fmt_num(pts)
+                fmt_rounded(pts)
             );
         }
     }
@@ -104,7 +104,7 @@ pub fn render_sparkline_svg(points: &[(String, f64)]) -> String {
         return format!(
             "<svg viewBox=\"0 0 180 44\" width=\"180\" height=\"44\" style=\"max-width:100%;height:auto;display:block;\"><line x1=\"6\" y1=\"22\" x2=\"174\" y2=\"22\" stroke=\"#c4b28a\" stroke-width=\"1.8\"/><circle cx=\"174\" cy=\"22\" r=\"3.2\" fill=\"#c4b28a\"><title>{}: {}</title></circle></svg>",
             points[0].0,
-            fmt_num(*val)
+            fmt_rounded(*val)
         );
     }
 
@@ -153,7 +153,7 @@ pub fn render_sparkline_svg(points: &[(String, f64)]) -> String {
         svg,
         "<circle cx=\"{lx:.1}\" cy=\"{ly:.1}\" r=\"3.2\" fill=\"{stroke}\"><title>{}: {}</title></circle>",
         points.last().map(|p| p.0.as_str()).unwrap_or(""),
-        fmt_num(last_val)
+        fmt_rounded(last_val)
     );
     svg.push_str("</svg>");
     svg

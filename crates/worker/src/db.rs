@@ -121,10 +121,15 @@ impl NavDailyStatus {
             100.0
         };
         let remaining = (daily_goal - today_points).max(0.0);
+        let remaining_display = if goal_met {
+            0.0
+        } else {
+            remaining.round().max(1.0)
+        };
         Self {
-            today_points_fmt: fmt_num(today_points),
-            daily_goal_fmt: fmt_num(daily_goal),
-            remaining_fmt: fmt_num(remaining),
+            today_points_fmt: fmt_rounded(today_points),
+            daily_goal_fmt: fmt_rounded(daily_goal),
+            remaining_fmt: fmt_rounded(remaining_display),
             goal_pct,
             goal_met,
             live_streak,
@@ -232,6 +237,10 @@ pub fn fmt_num(v: f64) -> String {
     } else {
         format!("{v:.2}")
     }
+}
+
+pub fn fmt_rounded(v: f64) -> String {
+    format!("{}", v.round() as i64)
 }
 
 pub fn opt_str_js(val: Option<&str>) -> JsValue {
@@ -705,7 +714,7 @@ pub async fn build_dashboard_data(
             let gap_label = if idx == 0 {
                 "Leader".to_string()
             } else {
-                format!("-{} pts", fmt_num(gap))
+                format!("-{} pts", fmt_rounded(gap))
             };
             let chips = chips_by_aid
                 .get(&a.id)
@@ -715,7 +724,7 @@ pub async fn build_dashboard_data(
                             if k.starts_with("Q: ") || k == "Burpees" {
                                 k.clone()
                             } else {
-                                format!("{k} {}", fmt_num(*v))
+                                format!("{k} {}", fmt_rounded(*v))
                             }
                         })
                         .collect()
@@ -726,7 +735,7 @@ pub async fn build_dashboard_data(
                 rank: idx + 1,
                 athlete_id: a.id,
                 display_name: a.display_name.clone(),
-                points_fmt: fmt_num(*pts),
+                points_fmt: fmt_rounded(*pts),
                 goal_met: *pts >= daily_goal,
                 is_me: my_athlete_id == Some(a.id),
                 is_winner: !is_today && idx == 0 && *pts > 0.0,
@@ -772,11 +781,11 @@ pub async fn build_dashboard_data(
                         String::new()
                     };
                     let load_note = if log.added_load_pct > 0.0 {
-                        format!(" +{}%", fmt_num(log.added_load_pct * 100.0))
+                        format!(" +{}%", fmt_rounded(log.added_load_pct * 100.0))
                     } else {
                         String::new()
                     };
-                    format!("{} {}{}{}", fmt_num(log.reps), log.item_name, mod_note, load_note)
+                    format!("{} {}{}{}", fmt_rounded(log.reps), log.item_name, mod_note, load_note)
                 }
             };
             FeedItem {
@@ -787,7 +796,7 @@ pub async fn build_dashboard_data(
                     .unwrap_or("Athlete")
                     .to_string(),
                 summary,
-                points_fmt: format!("+{}", fmt_num(pts)),
+                points_fmt: format!("+{}", fmt_rounded(pts)),
             }
         })
         .collect();

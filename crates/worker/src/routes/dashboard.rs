@@ -1,6 +1,6 @@
 use crate::auth::AuthUser;
 use crate::db::{
-    build_dashboard_data, compute_day_points_by_athlete, compute_preview, fmt_num,
+    build_dashboard_data, compute_day_points_by_athlete, compute_preview, fmt_num, fmt_rounded,
     get_athlete_maxes, get_logs_for_date, is_valid_ymd, list_athletes, load_quick_repeat_pills,
     load_scoring_config, now_utc_iso, opt_f64_js, today_berlin, ActivityLogRow, AthleteRow,
     DashboardData, NavDailyStatus, QuickRepeatPill,
@@ -319,33 +319,33 @@ async fn build_set_preview(
     let beats_max_prev = if scoring.is_core_exercise(exercise) && reps > 0.0 {
         athlete_base_max
             .filter(|pm| reps > *pm + 1e-6)
-            .map(fmt_num)
+            .map(fmt_rounded)
     } else {
         None
     };
 
     let reps_unit = if exercise == "Hang (sec)" { "s" } else { "" };
     let qty_prefix = if sets > 1 {
-        format!("{sets} × {}{reps_unit}", fmt_num(reps))
+        format!("{sets} × {}{reps_unit}", fmt_rounded(reps))
     } else {
-        format!("{}{reps_unit}", fmt_num(reps))
+        format!("{}{reps_unit}", fmt_rounded(reps))
     };
     let cta_label = match total {
-        Some(t) if reps > 0.0 => format!("Log {qty_prefix} {exercise} (+{} pts)", fmt_num(t)),
+        Some(t) if reps > 0.0 => format!("Log {qty_prefix} {exercise} (+{} pts)", fmt_rounded(t)),
         _ if reps > 0.0 => format!("Log {qty_prefix} {exercise}"),
         _ => format!("Log {exercise}"),
     };
 
     Ok(SetPreviewView {
-        eff_reps_fmt: fmt_num(eff_reps * (sets as f64)),
-        per_set_fmt: per_set.map(fmt_num).unwrap_or_else(|| "—".to_string()),
-        total_pts_fmt: total.map(fmt_num).unwrap_or_else(|| "—".to_string()),
+        eff_reps_fmt: fmt_rounded(eff_reps * (sets as f64)),
+        per_set_fmt: per_set.map(fmt_rounded).unwrap_or_else(|| "—".to_string()),
+        total_pts_fmt: total.map(fmt_rounded).unwrap_or_else(|| "—".to_string()),
         sets,
         high_rep_bonus,
         has_max: per_set.is_some(),
-        cur_today_fmt: fmt_num(cur_today),
-        proj_today_fmt: fmt_num(proj_today),
-        daily_goal_fmt: fmt_num(daily_goal),
+        cur_today_fmt: fmt_rounded(cur_today),
+        proj_today_fmt: fmt_rounded(proj_today),
+        daily_goal_fmt: fmt_rounded(daily_goal),
         proj_goal_met,
         already_goal_met,
         reps_to_goal,
@@ -447,7 +447,7 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
 
     let tpl = DashboardTemplate {
         nav: NavContext::from_user_with_status(user, "dashboard", nav_status),
-        daily_goal_fmt: fmt_num(scoring.settings.daily_goal_points),
+        daily_goal_fmt: fmt_rounded(scoring.settings.daily_goal_points),
         data,
         form,
         preview,
@@ -629,7 +629,7 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
             build_dashboard_data(db, &today, user.athlete.as_ref().map(|a| a.id), &scoring)
                 .await?;
         let tpl = DashboardBodyPartial {
-            daily_goal_fmt: fmt_num(scoring.settings.daily_goal_points),
+            daily_goal_fmt: fmt_rounded(scoring.settings.daily_goal_points),
             data,
             flash_msg: Some("Reps must be greater than 0.".to_string()),
             flash_kind: "error".to_string(),
@@ -763,9 +763,9 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
                     athlete_id,
                     athlete_name: athlete_name.to_string(),
                     exercise: exercise.to_string(),
-                    prev_max_fmt: fmt_num(pm),
-                    new_max_fmt: fmt_num(reps),
-                    delta_fmt: fmt_num(reps - pm),
+                    prev_max_fmt: fmt_rounded(pm),
+                    new_max_fmt: fmt_rounded(reps),
+                    delta_fmt: fmt_rounded(reps - pm),
                     motivation: PR_MOTIVATIONS[m_idx],
                     beat_max_quest_id,
                 });
@@ -773,7 +773,7 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
                 initial_max_note = Some(format!(
                     " · Initial {} max auto-set to {}",
                     exercise,
-                    fmt_num(reps)
+                    fmt_rounded(reps)
                 ));
             }
         }
@@ -838,13 +838,13 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
     };
 
     let pts_note = match (per_set_pts, total_pts) {
-        (Some(_), Some(t)) => format!(" (+{} pts)", fmt_num(t)),
+        (Some(_), Some(t)) => format!(" (+{} pts)", fmt_rounded(t)),
         _ => " (set your core max in Profiles for points)".to_string(),
     };
     let flash = format!(
         "Logged {} × {} {} for {}{}{}",
         sets,
-        fmt_num(reps),
+        fmt_rounded(reps),
         exercise,
         athlete_name,
         pts_note,
@@ -856,13 +856,13 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
     let post_day_pts = compute_day_points_by_athlete(&post_logs, &athlete_maxes, &scoring);
     let new_today_pts = post_day_pts.get(&athlete_id).copied().unwrap_or(0.0);
     let daily_goal = scoring.settings.daily_goal_points;
-    let daily_goal_fmt = fmt_num(daily_goal);
+    let daily_goal_fmt = fmt_rounded(daily_goal);
     let goal_celebration = if cur_today_pts < daily_goal && new_today_pts >= daily_goal {
         Some(format!(
             "{} crushed the {}-point daily goal ({} pts today) — streak protected!",
             athlete_name,
             daily_goal_fmt,
-            fmt_num(new_today_pts)
+            fmt_rounded(new_today_pts)
         ))
     } else {
         None
@@ -1099,7 +1099,7 @@ pub async fn post_undo_sets(mut req: Request, db: &D1Database, user: &AuthUser) 
     oob.push_str(&render_preview_oob_bundle(&updated_preview, true)?);
 
     let tpl = DashboardBodyPartial {
-        daily_goal_fmt: fmt_num(scoring.settings.daily_goal_points),
+        daily_goal_fmt: fmt_rounded(scoring.settings.daily_goal_points),
         data,
         flash_msg: Some(flash_msg),
         flash_kind: "accent".to_string(),

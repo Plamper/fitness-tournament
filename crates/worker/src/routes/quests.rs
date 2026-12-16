@@ -1,6 +1,6 @@
 use crate::auth::AuthUser;
 use crate::db::{
-    date_to_excel_serial, fmt_num, get_logs_for_date, list_athletes, load_nav_daily_status,
+    date_to_excel_serial, fmt_rounded, get_logs_for_date, list_athletes, load_nav_daily_status,
     load_scoring_config, now_utc_iso, today_berlin, AthleteRow, QuestRow,
 };
 use crate::routes::{
@@ -256,7 +256,7 @@ async fn load_challenge_view(
                 display_name: a.display_name.clone(),
                 current_day: cur,
                 next_day,
-                next_points_fmt: fmt_num(next_pts),
+                next_points_fmt: fmt_rounded(next_pts),
                 logged_today,
             }
         })
@@ -277,7 +277,7 @@ async fn load_challenge_view(
         ),
         None => (
             1,
-            fmt_num(compute_challenge_day_points(&scoring.settings, 1)),
+            fmt_rounded(compute_challenge_day_points(&scoring.settings, 1)),
             true,
             false,
         ),
@@ -884,7 +884,7 @@ pub async fn post_log_challenge_day(
             "Logged Day {} ({} burpees, +{} pts) for {}",
             new_day,
             new_day,
-            fmt_num(pts),
+            fmt_rounded(pts),
             athlete_name
         ))
     };

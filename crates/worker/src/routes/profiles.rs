@@ -1,8 +1,8 @@
 use crate::auth::AuthUser;
 use crate::charts::{render_activity_heatmap_svg, render_sparkline_svg};
 use crate::db::{
-    fmt_num, format_berlin_date, get_athlete_maxes, list_athletes, load_scoring_config,
-    now_utc_iso, opt_f64_js, today_berlin, AthleteRow,
+    fmt_num, fmt_rounded, format_berlin_date, get_athlete_maxes, list_athletes,
+    load_scoring_config, now_utc_iso, opt_f64_js, today_berlin, AthleteRow,
 };
 use crate::routes::{render_error, render_html, NavContext};
 use askama::Template;
@@ -222,7 +222,7 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
                 ribbon.push(RibbonDay {
                     date: d,
                     status,
-                    points_fmt: fmt_num(pts),
+                    points_fmt: fmt_rounded(pts),
                 });
             }
             RosterCardView {
@@ -232,7 +232,7 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
                 wins: a.wins,
                 daily_goals_met: a.daily_goals_met,
                 current_streak: a.current_streak,
-                pts_30d_fmt: fmt_num(total_30d_by_aid.get(&a.id).copied().unwrap_or(0.0)),
+                pts_30d_fmt: fmt_rounded(total_30d_by_aid.get(&a.id).copied().unwrap_or(0.0)),
                 ribbon,
             }
         })
@@ -257,7 +257,7 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
             let max_cells = active_core_names
                 .iter()
                 .map(|ex| match am.and_then(|m| m.get(ex.as_str()).copied().flatten()) {
-                    Some(v) => fmt_num(v),
+                    Some(v) => fmt_rounded(v),
                     None => "—".to_string(),
                 })
                 .collect();
@@ -286,7 +286,7 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
         .map(|r| MaxLogView {
             display_name: r.display_name,
             exercise: r.exercise,
-            max_reps_fmt: fmt_num(r.max_reps),
+            max_reps_fmt: fmt_rounded(r.max_reps),
             logged_at_short: format_berlin_date(&r.logged_at),
         })
         .collect();
@@ -454,11 +454,21 @@ async fn render_profile_detail(
                 let last = pts.last().unwrap().1;
                 let diff = last - first;
                 if diff > 0.0 {
-                    format!("{} → {} (+{})", fmt_num(first), fmt_num(last), fmt_num(diff))
+                    format!(
+                        "{} → {} (+{})",
+                        fmt_rounded(first),
+                        fmt_rounded(last),
+                        fmt_rounded(diff)
+                    )
                 } else if diff < 0.0 {
-                    format!("{} → {} ({})", fmt_num(first), fmt_num(last), fmt_num(diff))
+                    format!(
+                        "{} → {} ({})",
+                        fmt_rounded(first),
+                        fmt_rounded(last),
+                        fmt_rounded(diff)
+                    )
                 } else {
-                    format!("{} (steady)", fmt_num(last))
+                    format!("{} (steady)", fmt_rounded(last))
                 }
             } else {
                 String::new()
@@ -466,7 +476,7 @@ async fn render_profile_detail(
             SparkCardView {
                 exercise_id: ex.id,
                 exercise: ex.name.clone(),
-                current_fmt: current.map(fmt_num).unwrap_or_else(|| "unset".to_string()),
+                current_fmt: current.map(fmt_rounded).unwrap_or_else(|| "unset".to_string()),
                 input_value: current.map(fmt_num).unwrap_or_default(),
                 delta_label,
                 sparkline_svg: render_sparkline_svg(&pts),
@@ -528,12 +538,12 @@ async fn render_profile_detail(
         athlete,
         best_streak,
         total_sets,
-        pts_30d_fmt: fmt_num(pts_30d),
+        pts_30d_fmt: fmt_rounded(pts_30d),
         heatmap_svg,
-        daily_goal_fmt: fmt_num(daily_goal),
-        half_goal_fmt: fmt_num(half_goal),
-        below_half_fmt: fmt_num((half_goal - 1.0).max(1.0)),
-        below_goal_fmt: fmt_num((daily_goal - 1.0).max(1.0)),
+        daily_goal_fmt: fmt_rounded(daily_goal),
+        half_goal_fmt: fmt_rounded(half_goal),
+        below_half_fmt: fmt_rounded((half_goal - 1.0).max(1.0)),
+        below_goal_fmt: fmt_rounded((daily_goal - 1.0).max(1.0)),
         spark_cards,
         cheat_sheet,
         can_edit,
@@ -654,7 +664,12 @@ pub async fn post_update_maxes(
                     ])?,
                 );
                 if old_val.map(|ov| nv > ov).unwrap_or(false) {
-                    beaten.push(format!("{} ({} → {})", ex.name, fmt_num(old_val.unwrap()), fmt_num(nv)));
+                    beaten.push(format!(
+                        "{} ({} → {})",
+                        ex.name,
+                        fmt_rounded(old_val.unwrap()),
+                        fmt_rounded(nv)
+                    ));
                 }
             }
         }
