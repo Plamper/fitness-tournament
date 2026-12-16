@@ -588,6 +588,77 @@ pub fn compute_live_streak(stored_streak: i64, today_points: f64) -> (bool, i64)
     (goal_met, display_streak)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MovementCategory {
+    Push,
+    Pull,
+    Legs,
+    Core,
+}
+
+/// Classify any exercise into movement categories (used by the `Full Body Athlete` quest tracker).
+pub fn exercise_categories(exercise: &str) -> &'static [MovementCategory] {
+    match exercise {
+        "Push-ups" | "Dips" | "Pike Push-ups" | "Archer Push-ups" | "Pseudo Planch PU"
+        | "Wall Handstand PU" => &[MovementCategory::Push],
+        "Pull-ups" | "Chin-ups" | "Wide Inverted Row" | "Hang (sec)" => &[MovementCategory::Pull],
+        "Muscle-ups" => &[MovementCategory::Pull, MovementCategory::Push],
+        "Squats" | "Calf Raises" | "Cossack Squat" | "Pistol Squat" | "Single-Leg Bridge" => {
+            &[MovementCategory::Legs]
+        }
+        "Knee Raises" | "Leg Raises" => &[MovementCategory::Core],
+        _ => &[],
+    }
+}
+
+/// Compute the minimum integer reps in a single set required to trigger the high-rep fatigue bonus.
+pub fn high_rep_bonus_threshold(
+    exercise: &str,
+    modifiers: &[String],
+    added_load_pct_bw: f64,
+    athlete_base_max: Option<f64>,
+) -> Option<u32> {
+    let (_, variation_scaler, _, _, scaled_max, _) =
+        compute_effective_reps(exercise, 1.0, modifiers, added_load_pct_bw, athlete_base_max);
+    let _ = variation_scaler;
+    if scaled_max <= 0.0 {
+        return None;
+    }
+    let threshold = (HIGH_REP_MIN_MAX_RATIO * scaled_max)
+        .ceil()
+        .max(HIGH_REP_MIN_REPS);
+    Some(threshold as u32)
+}
+
+/// Find the smallest integer reps `r in 1..=500` in a single set that scores at least `target_points`.
+pub fn reps_needed_for_points(
+    athlete_id: i64,
+    exercise: &str,
+    modifiers: &[String],
+    added_load_pct_bw: f64,
+    target_points: f64,
+    athletes: &[AthleteMaxes],
+) -> Option<u32> {
+    if target_points <= 0.0 {
+        return Some(0);
+    }
+    for r in 1..=500 {
+        let b = score_set(
+            athlete_id,
+            exercise,
+            r as f64,
+            modifiers,
+            added_load_pct_bw,
+            athletes,
+        );
+        let pts = b.points?;
+        if pts >= target_points {
+            return Some(r);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -779,5 +850,47 @@ mod tests {
         assert_eq!(compute_challenge_day_points(10), 150.0);
         assert_eq!(compute_challenge_day_points(20), 200.0);
         assert_eq!(compute_challenge_day_points(33), 250.0);
+    }
+
+    #[test]
+    fn test_categories_threshold_and_reps_needed() {
+        let athletes = fixture_athletes();
+        assert_eq!(exercise_categories("Dips"), &[MovementCategory::Push]);
+        assert_eq!(
+            exercise_categories("Muscle-ups"),
+            &[MovementCategory::Pull, MovementCategory::Push]
+        );
+        assert_eq!(
+            exercise_categories("Pistol Squat"),
+            &[MovementCategory::Legs]
+        );
+        assert_eq!(exercise_categories("Leg Raises"), &[MovementCategory::Core]);
+
+        // Oliver has Dips max 32 -> 50% threshold = 16 reps
+        let t = high_rep_bonus_threshold("Dips", &["Standard".to_string()], 0.0, Some(32.0));
+        assert_eq!(t, Some(16));
+
+        // Oliver needs ~36 standard Dips (single set with high-rep bonus) to score >= 500 pts
+        let needed = reps_needed_for_points(
+            2,
+            "Dips",
+            &["Standard".to_string()],
+            0.0,
+            500.0,
+            &athletes,
+        );
+        assert!(needed.is_some());
+        let r = needed.unwrap();
+        let check = score_set(2, "Dips", r as f64, &["Standard".to_string()], 0.0, &athletes);
+        assert!(check.points.unwrap() >= 500.0);
+        let prev = score_set(
+            2,
+            "Dips",
+            (r - 1) as f64,
+            &["Standard".to_string()],
+            0.0,
+            &athletes,
+        );
+        assert!(prev.points.unwrap() < 500.0);
     }
 }
