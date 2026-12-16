@@ -9,6 +9,7 @@ pub fn render_activity_heatmap_svg(
     win_dates: &HashSet<String>,
     end_date: NaiveDate,
     weeks: usize,
+    daily_goal_points: f64,
 ) -> String {
     let weeks = weeks.max(4);
     // Align the rightmost column's Sunday/end or align Monday-top columns ending on `end_date`'s week
@@ -61,9 +62,9 @@ pub fn render_activity_heatmap_svg(
             let pts = daily_points.get(&ymd).copied().unwrap_or(0.0);
             let is_win = win_dates.contains(&ymd);
 
-            let fill = if pts >= 500.0 {
+            let fill = if pts >= daily_goal_points {
                 "#87a987"
-            } else if pts >= 250.0 {
+            } else if pts >= daily_goal_points * 0.5 {
                 "#c4b28a"
             } else if pts > 0.0 {
                 "#544d3c"

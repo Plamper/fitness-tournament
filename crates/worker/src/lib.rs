@@ -171,6 +171,66 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
         (worker::Method::Get, "/rules") => routes::rules::get_rules(&db, &user).await,
 
         (worker::Method::Get, "/admin") => routes::admin::get_admin(&req, &env, &db, &user).await,
+        (worker::Method::Get, "/admin/scoring") => {
+            routes::scoring_admin::get_scoring_admin(&db, &user).await
+        }
+        (worker::Method::Post, "/admin/scoring/settings") => {
+            routes::scoring_admin::post_update_settings(req, &db, &user).await
+        }
+        (worker::Method::Post, "/admin/scoring/exercises") => {
+            routes::scoring_admin::post_add_exercise(req, &db, &user).await
+        }
+        (worker::Method::Post, p)
+            if p.starts_with("/admin/scoring/exercises/") && p.ends_with("/update") =>
+        {
+            let id_str = p
+                .trim_start_matches("/admin/scoring/exercises/")
+                .trim_end_matches("/update");
+            routes::scoring_admin::post_update_exercise(req, &db, &user, id_str).await
+        }
+        (worker::Method::Post, p)
+            if p.starts_with("/admin/scoring/exercises/") && p.ends_with("/toggle") =>
+        {
+            let id_str = p
+                .trim_start_matches("/admin/scoring/exercises/")
+                .trim_end_matches("/toggle");
+            routes::scoring_admin::post_toggle_exercise(&db, &user, id_str).await
+        }
+        (worker::Method::Post, p)
+            if p.starts_with("/admin/scoring/exercises/") && p.ends_with("/delete") =>
+        {
+            let id_str = p
+                .trim_start_matches("/admin/scoring/exercises/")
+                .trim_end_matches("/delete");
+            routes::scoring_admin::post_delete_exercise(&db, &user, id_str).await
+        }
+        (worker::Method::Post, "/admin/scoring/modifiers") => {
+            routes::scoring_admin::post_add_modifier(req, &db, &user).await
+        }
+        (worker::Method::Post, p)
+            if p.starts_with("/admin/scoring/modifiers/") && p.ends_with("/update") =>
+        {
+            let id_str = p
+                .trim_start_matches("/admin/scoring/modifiers/")
+                .trim_end_matches("/update");
+            routes::scoring_admin::post_update_modifier(req, &db, &user, id_str).await
+        }
+        (worker::Method::Post, p)
+            if p.starts_with("/admin/scoring/modifiers/") && p.ends_with("/toggle") =>
+        {
+            let id_str = p
+                .trim_start_matches("/admin/scoring/modifiers/")
+                .trim_end_matches("/toggle");
+            routes::scoring_admin::post_toggle_modifier(&db, &user, id_str).await
+        }
+        (worker::Method::Post, p)
+            if p.starts_with("/admin/scoring/modifiers/") && p.ends_with("/delete") =>
+        {
+            let id_str = p
+                .trim_start_matches("/admin/scoring/modifiers/")
+                .trim_end_matches("/delete");
+            routes::scoring_admin::post_delete_modifier(&db, &user, id_str).await
+        }
         (worker::Method::Post, "/admin/onboard") => {
             routes::admin::post_onboard_athlete(req, &env, &db, &user).await
         }

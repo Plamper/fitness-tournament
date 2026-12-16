@@ -35,12 +35,12 @@
               hx-post="/partials/preview" hx-trigger="change" hx-target="#set-preview" hx-include="closest form">
         <optgroup label="Core Exercises">
           {% for ex in form.core_exercises %}
-          <option value="{{ ex }}" {% if *ex == form.selected_exercise %}selected{% endif %}>{{ ex }}</option>
+          <option value="{{ ex }}" {% if ex.as_str() == form.selected_exercise.as_str() %}selected{% endif %}>{{ ex }}</option>
           {% endfor %}
         </optgroup>
         <optgroup label="Variations">
           {% for ex in form.variation_exercises %}
-          <option value="{{ ex }}" {% if *ex == form.selected_exercise %}selected{% endif %}>{{ ex }}</option>
+          <option value="{{ ex }}" {% if ex.as_str() == form.selected_exercise.as_str() %}selected{% endif %}>{{ ex }}</option>
           {% endfor %}
         </optgroup>
       </select>
@@ -73,7 +73,7 @@
 
   <div class="mod-pills" aria-label="Exercise Modifiers">
     {% for (mod_name, mod_label) in form.modifiers %}
-      {% if *mod_name != "Standard" %}
+      {% if mod_name.as_str() != "Standard" %}
       <label class="mod-pill">
         <input type="checkbox" name="modifiers" value="{{ mod_name }}"
                {% if form.has_mod(mod_name) %}checked{% endif %}

@@ -1,8 +1,8 @@
 use crate::auth::{env_str, is_local_dev, AuthUser};
 use crate::cron::run_rollover_for_date;
 use crate::db::{
-    fmt_num, is_valid_ymd, list_athletes, now_utc_iso, opt_str_js, yesterday_berlin, AthleteRow,
-    QuestRow,
+    fmt_num, is_valid_ymd, list_athletes, load_scoring_config, now_utc_iso, opt_str_js,
+    yesterday_berlin, AthleteRow, QuestRow,
 };
 use crate::kanidm_admin::{
     derive_kanidm_username, is_provisioner_configured, is_valid_username, provision_player,
@@ -10,7 +10,6 @@ use crate::kanidm_admin::{
 };
 use crate::routes::{render_error, render_html, NavContext};
 use askama::Template;
-use fitness_scoring::CORE_EXERCISE_NAMES;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use wasm_bindgen::JsValue;
@@ -83,7 +82,7 @@ struct AdminTemplate {
     flash_kind: String,
 }
 
-fn require_organizer(user: &AuthUser) -> std::result::Result<(), Response> {
+pub(crate) fn require_organizer(user: &AuthUser) -> std::result::Result<(), Response> {
     if user.is_organizer {
         Ok(())
     } else {
@@ -202,20 +201,23 @@ async fn create_athlete_with_maxes(
         .unwrap_or(0);
 
     if aid > 0 {
+        let scoring = load_scoring_config(db).await?;
         let mut stmts: Vec<D1PreparedStatement> = Vec::new();
-        for ex in CORE_EXERCISE_NAMES {
+        for ex in scoring.active_core_exercises() {
             stmts.push(
                 db.prepare(
                     "INSERT OR IGNORE INTO athlete_maxes (athlete_id, exercise, max_reps, updated_at) VALUES (?1, ?2, NULL, ?3)",
                 )
                 .bind(&[
                     JsValue::from_f64(aid as f64),
-                    JsValue::from_str(ex),
+                    JsValue::from_str(&ex.name),
                     JsValue::from_str(&now_iso),
                 ])?,
             );
         }
-        db.batch(stmts).await?;
+        if !stmts.is_empty() {
+            db.batch(stmts).await?;
+        }
     }
 
     Ok(aid)
@@ -677,8 +679,10 @@ pub async fn get_export_json(db: &D1Database, user: &AuthUser) -> Result<Respons
         .await?
         .results::<ExportLog>()?;
 
+    let scoring_config = load_scoring_config(db).await?;
     let payload = serde_json::json!({
         "exported_at": now_utc_iso(),
+        "scoring_config": scoring_config,
         "athletes": athletes,
         "quests": quests,
         "rollovers": rollovers,

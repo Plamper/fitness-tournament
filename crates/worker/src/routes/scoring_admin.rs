@@ -1,0 +1,1084 @@
+use crate::auth::AuthUser;
+use crate::db::{
+    fmt_num, get_athlete_maxes, list_athletes, load_scoring_config, now_utc_iso, opt_f64_js,
+    opt_str_js,
+};
+use crate::routes::admin::require_organizer;
+use crate::routes::{render_html, NavContext};
+use askama::Template;
+use fitness_scoring::{
+    compute_base_points, BasePointsMode, ExerciseKind, MovementCategory, ScoringConfig,
+};
+use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
+use wasm_bindgen::JsValue;
+use worker::{D1Database, D1PreparedStatement, Request, Response, Result};
+
+#[derive(Debug, Clone)]
+pub struct SettingsFormView {
+    pub daily_goal_points: String,
+    pub base_points_round_step: String,
+    pub added_load_factor: String,
+    pub high_rep_min_reps: String,
+    pub high_rep_min_max_pct: String,
+    pub high_rep_slope: String,
+    pub high_rep_offset: String,
+    pub challenge_base_points: String,
+    pub challenge_step_days: i64,
+    pub challenge_step_points: String,
+    pub daily_variable_quests_count: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct CoreExerciseAdminView {
+    pub id: i64,
+    pub name: String,
+    pub is_fixed: bool,
+    pub fixed_base_points: String,
+    pub has_push: bool,
+    pub has_pull: bool,
+    pub has_legs: bool,
+    pub has_core: bool,
+    pub sort_order: i64,
+    pub live_base_pts_fmt: String,
+    pub is_active: bool,
+    pub can_delete: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct VariationExerciseAdminView {
+    pub id: i64,
+    pub name: String,
+    pub base_exercise: String,
+    pub variation_scaler: String,
+    pub secondary_base_exercise: String,
+    pub secondary_weight: String,
+    pub has_push: bool,
+    pub has_pull: bool,
+    pub has_legs: bool,
+    pub has_core: bool,
+    pub sort_order: i64,
+    pub live_base_pts_fmt: String,
+    pub is_active: bool,
+    pub can_delete: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ModifierAdminView {
+    pub id: i64,
+    pub name: String,
+    pub multiplier: String,
+    pub standalone_difficulty_cap: String,
+    pub sort_order: i64,
+    pub is_active: bool,
+    pub is_builtin_standard: bool,
+}
+
+#[derive(Template)]
+#[template(path = "admin_scoring.html")]
+struct AdminScoringTemplate {
+    nav: NavContext,
+    settings: SettingsFormView,
+    core_exercises: Vec<CoreExerciseAdminView>,
+    variation_exercises: Vec<VariationExerciseAdminView>,
+    core_names: Vec<String>,
+    modifiers: Vec<ModifierAdminView>,
+    next_core_sort_order: i64,
+    next_var_sort_order: i64,
+    next_mod_sort_order: i64,
+    flash_msg: Option<String>,
+    flash_kind: String,
+}
+
+fn parse_scoring_form(body: &str) -> (HashMap<String, String>, Vec<String>) {
+    let mut single = HashMap::new();
+    let mut categories = Vec::new();
+    for (k, v) in url::form_urlencoded::parse(body.as_bytes()).into_owned() {
+        if k == "categories" {
+            let trimmed = v.trim().to_ascii_lowercase();
+            if !trimmed.is_empty() && !categories.contains(&trimmed) {
+                categories.push(trimmed);
+            }
+        } else {
+            single.insert(k, v);
+        }
+    }
+    (single, categories)
+}
+
+fn parse_categories_csv(raw_cats: &[String]) -> String {
+    let joined = raw_cats.join(",");
+    MovementCategory::to_csv(&MovementCategory::parse_csv(&joined))
+}
+
+fn parse_pos_f64(form: &HashMap<String, String>, key: &str) -> std::result::Result<f64, String> {
+    let raw = form.get(key).map(|s| s.trim()).unwrap_or("");
+    match raw.parse::<f64>() {
+        Ok(v) if v.is_finite() && v > 0.0 => Ok(v),
+        _ => Err(format!("Field \"{key}\" must be a positive number.")),
+    }
+}
+
+fn parse_nonneg_f64(form: &HashMap<String, String>, key: &str) -> std::result::Result<f64, String> {
+    let raw = form.get(key).map(|s| s.trim()).unwrap_or("");
+    match raw.parse::<f64>() {
+        Ok(v) if v.is_finite() && v >= 0.0 => Ok(v),
+        _ => Err(format!("Field \"{key}\" must be zero or positive.")),
+    }
+}
+
+fn parse_opt_pos_f64(
+    form: &HashMap<String, String>,
+    key: &str,
+) -> std::result::Result<Option<f64>, String> {
+    let raw = form.get(key).map(|s| s.trim()).unwrap_or("");
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    match raw.parse::<f64>() {
+        Ok(v) if v.is_finite() && v > 0.0 => Ok(Some(v)),
+        _ => Err(format!(
+            "Field \"{key}\" must be blank or a positive number."
+        )),
+    }
+}
+
+fn fmt_input_f64(v: f64) -> String {
+    if (v - v.round()).abs() < 1e-6 {
+        format!("{}", v.round() as i64)
+    } else {
+        format!("{v}")
+    }
+}
+
+async fn load_referenced_exercise_names(
+    db: &D1Database,
+    scoring: &ScoringConfig,
+) -> Result<HashSet<String>> {
+    #[derive(Deserialize)]
+    struct NameRow {
+        name: String,
+    }
+    let mut blocked = HashSet::new();
+
+    // Dependent variations
+    for ex in &scoring.exercises {
+        if ex.kind == ExerciseKind::Variation {
+            if let Some(b) = &ex.base_exercise {
+                blocked.insert(b.clone());
+            }
+            if let Some(sb) = &ex.secondary_base_exercise {
+                if !sb.trim().is_empty() {
+                    blocked.insert(sb.clone());
+                }
+            }
+        }
+    }
+
+    let log_names = db
+        .prepare("SELECT DISTINCT item_name AS name FROM activity_logs WHERE entry_type = 'exercise'")
+        .all()
+        .await?
+        .results::<NameRow>()?;
+    for r in log_names {
+        blocked.insert(r.name);
+    }
+
+    let max_names = db
+        .prepare("SELECT DISTINCT exercise AS name FROM athlete_maxes WHERE max_reps IS NOT NULL")
+        .all()
+        .await?
+        .results::<NameRow>()?;
+    for r in max_names {
+        blocked.insert(r.name);
+    }
+
+    let mlog_names = db
+        .prepare("SELECT DISTINCT exercise AS name FROM max_logs")
+        .all()
+        .await?
+        .results::<NameRow>()?;
+    for r in mlog_names {
+        blocked.insert(r.name);
+    }
+
+    Ok(blocked)
+}
+
+async fn render_scoring_admin(
+    db: &D1Database,
+    user: &AuthUser,
+    flash_msg: Option<String>,
+    flash_kind: &str,
+) -> Result<Response> {
+    let scoring = load_scoring_config(db).await?;
+    let athletes = list_athletes(db, true).await?;
+    let athlete_maxes = get_athlete_maxes(db, &athletes, &scoring).await?;
+    let live_bp = compute_base_points(&scoring, &athlete_maxes);
+    let referenced = load_referenced_exercise_names(db, &scoring).await?;
+
+    let s = &scoring.settings;
+    let settings = SettingsFormView {
+        daily_goal_points: fmt_input_f64(s.daily_goal_points),
+        base_points_round_step: fmt_input_f64(s.base_points_round_step),
+        added_load_factor: fmt_input_f64(s.added_load_factor),
+        high_rep_min_reps: fmt_input_f64(s.high_rep_min_reps),
+        high_rep_min_max_pct: fmt_input_f64(s.high_rep_min_max_ratio * 100.0),
+        high_rep_slope: fmt_input_f64(s.high_rep_slope),
+        high_rep_offset: fmt_input_f64(s.high_rep_offset),
+        challenge_base_points: fmt_input_f64(s.challenge_base_points),
+        challenge_step_days: s.challenge_step_days,
+        challenge_step_points: fmt_input_f64(s.challenge_step_points),
+        daily_variable_quests_count: s.daily_variable_quests_count,
+    };
+
+    let core_list = scoring.core_exercises();
+    let core_names: Vec<String> = core_list.iter().map(|e| e.name.clone()).collect();
+    let next_core_sort_order = core_list.iter().map(|e| e.sort_order).max().unwrap_or(0) + 1;
+
+    let core_exercises: Vec<CoreExerciseAdminView> = core_list
+        .into_iter()
+        .map(|ex| CoreExerciseAdminView {
+            id: ex.id,
+            name: ex.name.clone(),
+            is_fixed: ex.base_points_mode == BasePointsMode::Fixed,
+            fixed_base_points: ex
+                .fixed_base_points
+                .map(fmt_input_f64)
+                .unwrap_or_default(),
+            has_push: ex.categories.contains(&MovementCategory::Push),
+            has_pull: ex.categories.contains(&MovementCategory::Pull),
+            has_legs: ex.categories.contains(&MovementCategory::Legs),
+            has_core: ex.categories.contains(&MovementCategory::Core),
+            sort_order: ex.sort_order,
+            live_base_pts_fmt: fmt_num(live_bp.get(&ex.name).copied().unwrap_or(0.0)),
+            is_active: ex.is_active,
+            can_delete: !referenced.contains(&ex.name),
+        })
+        .collect();
+
+    let mut var_list: Vec<&_> = scoring
+        .exercises
+        .iter()
+        .filter(|e| e.kind == ExerciseKind::Variation)
+        .collect();
+    var_list.sort_by_key(|e| (e.sort_order, e.id));
+    let next_var_sort_order = var_list.iter().map(|e| e.sort_order).max().unwrap_or(10) + 1;
+
+    let variation_exercises: Vec<VariationExerciseAdminView> = var_list
+        .into_iter()
+        .map(|ex| VariationExerciseAdminView {
+            id: ex.id,
+            name: ex.name.clone(),
+            base_exercise: ex.base_exercise.clone().unwrap_or_default(),
+            variation_scaler: fmt_input_f64(ex.variation_scaler),
+            secondary_base_exercise: ex.secondary_base_exercise.clone().unwrap_or_default(),
+            secondary_weight: ex
+                .secondary_weight
+                .map(fmt_input_f64)
+                .unwrap_or_default(),
+            has_push: ex.categories.contains(&MovementCategory::Push),
+            has_pull: ex.categories.contains(&MovementCategory::Pull),
+            has_legs: ex.categories.contains(&MovementCategory::Legs),
+            has_core: ex.categories.contains(&MovementCategory::Core),
+            sort_order: ex.sort_order,
+            live_base_pts_fmt: fmt_num(live_bp.get(&ex.name).copied().unwrap_or(0.0)),
+            is_active: ex.is_active,
+            can_delete: !referenced.contains(&ex.name),
+        })
+        .collect();
+
+    let mut mod_list: Vec<&_> = scoring.modifiers.iter().collect();
+    mod_list.sort_by_key(|m| (m.sort_order, m.id));
+    let next_mod_sort_order = mod_list.iter().map(|m| m.sort_order).max().unwrap_or(0) + 1;
+
+    let modifiers: Vec<ModifierAdminView> = mod_list
+        .into_iter()
+        .map(|m| ModifierAdminView {
+            id: m.id,
+            name: m.name.clone(),
+            multiplier: fmt_input_f64(m.multiplier),
+            standalone_difficulty_cap: m
+                .standalone_difficulty_cap
+                .map(fmt_input_f64)
+                .unwrap_or_default(),
+            sort_order: m.sort_order,
+            is_active: m.is_active,
+            is_builtin_standard: m.name.eq_ignore_ascii_case("Standard"),
+        })
+        .collect();
+
+    let tpl = AdminScoringTemplate {
+        nav: NavContext::from_user(user, "admin"),
+        settings,
+        core_exercises,
+        variation_exercises,
+        core_names,
+        modifiers,
+        next_core_sort_order,
+        next_var_sort_order,
+        next_mod_sort_order,
+        flash_msg,
+        flash_kind: flash_kind.to_string(),
+    };
+    render_html(&tpl, 200)
+}
+
+pub async fn get_scoring_admin(db: &D1Database, user: &AuthUser) -> Result<Response> {
+    if let Err(resp) = require_organizer(user) {
+        return Ok(resp);
+    }
+    render_scoring_admin(db, user, None, "ok").await
+}
+
+pub async fn post_update_settings(
+    mut req: Request,
+    db: &D1Database,
+    user: &AuthUser,
+) -> Result<Response> {
+    if let Err(resp) = require_organizer(user) {
+        return Ok(resp);
+    }
+    let body = req.text().await?;
+    let (form, _) = parse_scoring_form(&body);
+
+    let parsed = (|| -> std::result::Result<(), String> {
+        let _ = parse_pos_f64(&form, "daily_goal_points")?;
+        let _ = parse_pos_f64(&form, "base_points_round_step")?;
+        let _ = parse_nonneg_f64(&form, "added_load_factor")?;
+        let min_reps = parse_pos_f64(&form, "high_rep_min_reps")?;
+        if min_reps < 1.0 {
+            return Err("High-rep minimum reps must be at least 1.".to_string());
+        }
+        let min_max_pct = parse_pos_f64(&form, "high_rep_min_max_pct")?;
+        if min_max_pct > 200.0 {
+            return Err("High-rep min max % must be between 0 and 200.".to_string());
+        }
+        let _ = parse_nonneg_f64(&form, "high_rep_slope")?;
+        let offset = parse_nonneg_f64(&form, "high_rep_offset")?;
+        if offset >= 1.0 {
+            return Err("High-rep offset must be < 1.0.".to_string());
+        }
+        let _ = parse_nonneg_f64(&form, "challenge_base_points")?;
+        let step_days = form
+            .get("challenge_step_days")
+            .and_then(|s| s.trim().parse::<i64>().ok())
+            .unwrap_or(0);
+        if step_days < 1 {
+            return Err("Challenge step days must be at least 1.".to_string());
+        }
+        let _ = parse_nonneg_f64(&form, "challenge_step_points")?;
+        let vq_count = form
+            .get("daily_variable_quests_count")
+            .and_then(|s| s.trim().parse::<i64>().ok())
+            .unwrap_or(0);
+        if !(1..=20).contains(&vq_count) {
+            return Err("Daily variable quests count must be between 1 and 20.".to_string());
+        }
+        Ok(())
+    })();
+
+    if let Err(msg) = parsed {
+        return render_scoring_admin(db, user, Some(msg), "error").await;
+    }
+
+    let daily_goal = parse_pos_f64(&form, "daily_goal_points").unwrap();
+    let round_step = parse_pos_f64(&form, "base_points_round_step").unwrap();
+    let load_factor = parse_nonneg_f64(&form, "added_load_factor").unwrap();
+    let min_reps = parse_pos_f64(&form, "high_rep_min_reps").unwrap();
+    let min_max_ratio = parse_pos_f64(&form, "high_rep_min_max_pct").unwrap() / 100.0;
+    let slope = parse_nonneg_f64(&form, "high_rep_slope").unwrap();
+    let offset = parse_nonneg_f64(&form, "high_rep_offset").unwrap();
+    let ch_base = parse_nonneg_f64(&form, "challenge_base_points").unwrap();
+    let ch_step_days = form["challenge_step_days"].trim().parse::<i64>().unwrap();
+    let ch_step_pts = parse_nonneg_f64(&form, "challenge_step_points").unwrap();
+    let vq_count = form["daily_variable_quests_count"]
+        .trim()
+        .parse::<i64>()
+        .unwrap();
+    let now_iso = now_utc_iso();
+
+    db.prepare(
+        "INSERT INTO scoring_settings (
+            id, daily_goal_points, added_load_factor, high_rep_min_reps,
+            high_rep_min_max_ratio, high_rep_slope, high_rep_offset,
+            base_points_round_step, challenge_base_points, challenge_step_days,
+            challenge_step_points, daily_variable_quests_count, updated_at
+         ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+         ON CONFLICT(id) DO UPDATE SET
+            daily_goal_points = ?1,
+            added_load_factor = ?2,
+            high_rep_min_reps = ?3,
+            high_rep_min_max_ratio = ?4,
+            high_rep_slope = ?5,
+            high_rep_offset = ?6,
+            base_points_round_step = ?7,
+            challenge_base_points = ?8,
+            challenge_step_days = ?9,
+            challenge_step_points = ?10,
+            daily_variable_quests_count = ?11,
+            updated_at = ?12",
+    )
+    .bind(&[
+        JsValue::from_f64(daily_goal),
+        JsValue::from_f64(load_factor),
+        JsValue::from_f64(min_reps),
+        JsValue::from_f64(min_max_ratio),
+        JsValue::from_f64(slope),
+        JsValue::from_f64(offset),
+        JsValue::from_f64(round_step),
+        JsValue::from_f64(ch_base),
+        JsValue::from_f64(ch_step_days as f64),
+        JsValue::from_f64(ch_step_pts),
+        JsValue::from_f64(vq_count as f64),
+        JsValue::from_str(&now_iso),
+    ])?
+    .run()
+    .await?;
+
+    render_scoring_admin(
+        db,
+        user,
+        Some("Saved global scoring parameters.".to_string()),
+        "ok",
+    )
+    .await
+}
+
+pub async fn post_add_exercise(
+    mut req: Request,
+    db: &D1Database,
+    user: &AuthUser,
+) -> Result<Response> {
+    if let Err(resp) = require_organizer(user) {
+        return Ok(resp);
+    }
+    let body = req.text().await?;
+    let (form, cats) = parse_scoring_form(&body);
+    let scoring = load_scoring_config(db).await?;
+
+    let name = form.get("name").map(|s| s.trim()).unwrap_or("");
+    if name.is_empty() {
+        return render_scoring_admin(
+            db,
+            user,
+            Some("Exercise name is required.".to_string()),
+            "error",
+        )
+        .await;
+    }
+    if scoring
+        .exercises
+        .iter()
+        .any(|e| e.name.eq_ignore_ascii_case(name))
+    {
+        return render_scoring_admin(
+            db,
+            user,
+            Some(format!("Exercise \"{name}\" already exists.")),
+            "error",
+        )
+        .await;
+    }
+
+    let kind = match form.get("kind").map(String::as_str) {
+        Some("variation") => "variation",
+        _ => "core",
+    };
+    let sort_order = form
+        .get("sort_order")
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .unwrap_or(100);
+    let categories_csv = parse_categories_csv(&cats);
+
+    if kind == "core" {
+        let mode = match form.get("base_points_mode").map(String::as_str) {
+            Some("fixed") => "fixed",
+            _ => "dynamic",
+        };
+        let fixed_pts = match parse_opt_pos_f64(&form, "fixed_base_points") {
+            Ok(v) => v,
+            Err(msg) => return render_scoring_admin(db, user, Some(msg), "error").await,
+        };
+        if mode == "fixed" && fixed_pts.is_none() {
+            return render_scoring_admin(
+                db,
+                user,
+                Some("Fixed base points must be > 0 when mode is Fixed.".to_string()),
+                "error",
+            )
+            .await;
+        }
+        let now_iso = now_utc_iso();
+        db.batch(vec![
+            db.prepare(
+                "INSERT INTO exercises (name, kind, base_points_mode, fixed_base_points, base_exercise, variation_scaler, secondary_base_exercise, secondary_weight, categories, sort_order, is_active) \
+                 VALUES (?1, 'core', ?2, ?3, NULL, 1.0, NULL, NULL, ?4, ?5, 1)",
+            )
+            .bind(&[
+                JsValue::from_str(name),
+                JsValue::from_str(mode),
+                opt_f64_js(fixed_pts),
+                JsValue::from_str(&categories_csv),
+                JsValue::from_f64(sort_order as f64),
+            ])?,
+            db.prepare(
+                "INSERT OR IGNORE INTO athlete_maxes (athlete_id, exercise, max_reps, updated_at) \
+                 SELECT id, ?1, NULL, ?2 FROM athletes",
+            )
+            .bind(&[JsValue::from_str(name), JsValue::from_str(&now_iso)])?,
+        ])
+        .await?;
+    } else {
+        let base_ex = form.get("base_exercise").map(|s| s.trim()).unwrap_or("");
+        if !scoring.is_core_exercise(base_ex) {
+            return render_scoring_admin(
+                db,
+                user,
+                Some("Variation must reference a valid core exercise.".to_string()),
+                "error",
+            )
+            .await;
+        }
+        let scaler = match parse_pos_f64(&form, "variation_scaler") {
+            Ok(v) => v,
+            Err(msg) => return render_scoring_admin(db, user, Some(msg), "error").await,
+        };
+        let sec_raw = form
+            .get("secondary_base_exercise")
+            .map(|s| s.trim())
+            .unwrap_or("");
+        let sec_weight = match parse_opt_pos_f64(&form, "secondary_weight") {
+            Ok(v) => v,
+            Err(msg) => return render_scoring_admin(db, user, Some(msg), "error").await,
+        };
+        let (sec_ex, sec_w) = if sec_raw.is_empty() {
+            (None, None)
+        } else {
+            if !scoring.is_core_exercise(sec_raw) {
+                return render_scoring_admin(
+                    db,
+                    user,
+                    Some("Secondary base exercise must be a valid core exercise.".to_string()),
+                    "error",
+                )
+                .await;
+            }
+            let Some(w) = sec_weight else {
+                return render_scoring_admin(
+                    db,
+                    user,
+                    Some("Secondary weight must be > 0 when a secondary base exercise is selected.".to_string()),
+                    "error",
+                )
+                .await;
+            };
+            (Some(sec_raw), Some(w))
+        };
+
+        db.prepare(
+            "INSERT INTO exercises (name, kind, base_points_mode, fixed_base_points, base_exercise, variation_scaler, secondary_base_exercise, secondary_weight, categories, sort_order, is_active) \
+             VALUES (?1, 'variation', 'dynamic', NULL, ?2, ?3, ?4, ?5, ?6, ?7, 1)",
+        )
+        .bind(&[
+            JsValue::from_str(name),
+            JsValue::from_str(base_ex),
+            JsValue::from_f64(scaler),
+            opt_str_js(sec_ex),
+            opt_f64_js(sec_w),
+            JsValue::from_str(&categories_csv),
+            JsValue::from_f64(sort_order as f64),
+        ])?
+        .run()
+        .await?;
+    }
+
+    render_scoring_admin(db, user, Some(format!("Added exercise \"{name}\".")), "ok").await
+}
+
+pub async fn post_update_exercise(
+    mut req: Request,
+    db: &D1Database,
+    user: &AuthUser,
+    id_str: &str,
+) -> Result<Response> {
+    if let Err(resp) = require_organizer(user) {
+        return Ok(resp);
+    }
+    let exercise_id: i64 = id_str
+        .parse()
+        .map_err(|_| worker::Error::RustError("Invalid exercise id".into()))?;
+    let body = req.text().await?;
+    let (form, cats) = parse_scoring_form(&body);
+    let scoring = load_scoring_config(db).await?;
+
+    let Some(existing) = scoring.exercises.iter().find(|e| e.id == exercise_id) else {
+        return render_scoring_admin(
+            db,
+            user,
+            Some(format!("Exercise #{exercise_id} not found.")),
+            "error",
+        )
+        .await;
+    };
+
+    let new_name = form.get("name").map(|s| s.trim()).unwrap_or("");
+    if new_name.is_empty() {
+        return render_scoring_admin(
+            db,
+            user,
+            Some("Exercise name cannot be empty.".to_string()),
+            "error",
+        )
+        .await;
+    }
+    if scoring
+        .exercises
+        .iter()
+        .any(|e| e.id != exercise_id && e.name.eq_ignore_ascii_case(new_name))
+    {
+        return render_scoring_admin(
+            db,
+            user,
+            Some(format!("Another exercise named \"{new_name}\" already exists.")),
+            "error",
+        )
+        .await;
+    }
+
+    let sort_order = form
+        .get("sort_order")
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .unwrap_or(existing.sort_order);
+    let categories_csv = parse_categories_csv(&cats);
+    let renamed = existing.name != new_name;
+
+    let mut stmts: Vec<D1PreparedStatement> = Vec::new();
+    if existing.kind == ExerciseKind::Core {
+        let mode = match form.get("base_points_mode").map(String::as_str) {
+            Some("fixed") => "fixed",
+            _ => "dynamic",
+        };
+        let fixed_pts = match parse_opt_pos_f64(&form, "fixed_base_points") {
+            Ok(v) => v,
+            Err(msg) => return render_scoring_admin(db, user, Some(msg), "error").await,
+        };
+        if mode == "fixed" && fixed_pts.is_none() {
+            return render_scoring_admin(
+                db,
+                user,
+                Some("Fixed base points must be > 0 when mode is Fixed.".to_string()),
+                "error",
+            )
+            .await;
+        }
+        stmts.push(
+            db.prepare(
+                "UPDATE exercises SET name = ?1, base_points_mode = ?2, fixed_base_points = ?3, categories = ?4, sort_order = ?5 WHERE id = ?6",
+            )
+            .bind(&[
+                JsValue::from_str(new_name),
+                JsValue::from_str(mode),
+                opt_f64_js(fixed_pts),
+                JsValue::from_str(&categories_csv),
+                JsValue::from_f64(sort_order as f64),
+                JsValue::from_f64(exercise_id as f64),
+            ])?,
+        );
+    } else {
+        let base_ex = form.get("base_exercise").map(|s| s.trim()).unwrap_or("");
+        if !scoring.is_core_exercise(base_ex) {
+            return render_scoring_admin(
+                db,
+                user,
+                Some("Variation must reference a valid core exercise.".to_string()),
+                "error",
+            )
+            .await;
+        }
+        let scaler = match parse_pos_f64(&form, "variation_scaler") {
+            Ok(v) => v,
+            Err(msg) => return render_scoring_admin(db, user, Some(msg), "error").await,
+        };
+        let sec_raw = form
+            .get("secondary_base_exercise")
+            .map(|s| s.trim())
+            .unwrap_or("");
+        let sec_weight = match parse_opt_pos_f64(&form, "secondary_weight") {
+            Ok(v) => v,
+            Err(msg) => return render_scoring_admin(db, user, Some(msg), "error").await,
+        };
+        let (sec_ex, sec_w) = if sec_raw.is_empty() {
+            (None, None)
+        } else {
+            if !scoring.is_core_exercise(sec_raw) {
+                return render_scoring_admin(
+                    db,
+                    user,
+                    Some("Secondary base exercise must be a valid core exercise.".to_string()),
+                    "error",
+                )
+                .await;
+            }
+            let Some(w) = sec_weight else {
+                return render_scoring_admin(
+                    db,
+                    user,
+                    Some("Secondary weight must be > 0 when a secondary base exercise is selected.".to_string()),
+                    "error",
+                )
+                .await;
+            };
+            (Some(sec_raw), Some(w))
+        };
+
+        stmts.push(
+            db.prepare(
+                "UPDATE exercises SET name = ?1, base_exercise = ?2, variation_scaler = ?3, secondary_base_exercise = ?4, secondary_weight = ?5, categories = ?6, sort_order = ?7 WHERE id = ?8",
+            )
+            .bind(&[
+                JsValue::from_str(new_name),
+                JsValue::from_str(base_ex),
+                JsValue::from_f64(scaler),
+                opt_str_js(sec_ex),
+                opt_f64_js(sec_w),
+                JsValue::from_str(&categories_csv),
+                JsValue::from_f64(sort_order as f64),
+                JsValue::from_f64(exercise_id as f64),
+            ])?,
+        );
+    }
+
+    if renamed {
+        let old_name = &existing.name;
+        stmts.push(
+            db.prepare("UPDATE exercises SET base_exercise = ?1 WHERE base_exercise = ?2")
+                .bind(&[JsValue::from_str(new_name), JsValue::from_str(old_name)])?,
+        );
+        stmts.push(
+            db.prepare(
+                "UPDATE exercises SET secondary_base_exercise = ?1 WHERE secondary_base_exercise = ?2",
+            )
+            .bind(&[JsValue::from_str(new_name), JsValue::from_str(old_name)])?,
+        );
+        stmts.push(
+            db.prepare("UPDATE athlete_maxes SET exercise = ?1 WHERE exercise = ?2")
+                .bind(&[JsValue::from_str(new_name), JsValue::from_str(old_name)])?,
+        );
+        stmts.push(
+            db.prepare("UPDATE max_logs SET exercise = ?1 WHERE exercise = ?2")
+                .bind(&[JsValue::from_str(new_name), JsValue::from_str(old_name)])?,
+        );
+        stmts.push(
+            db.prepare(
+                "UPDATE activity_logs SET item_name = ?1 WHERE entry_type = 'exercise' AND item_name = ?2",
+            )
+            .bind(&[JsValue::from_str(new_name), JsValue::from_str(old_name)])?,
+        );
+    }
+
+    db.batch(stmts).await?;
+    render_scoring_admin(db, user, Some(format!("Updated \"{new_name}\".")), "ok").await
+}
+
+pub async fn post_toggle_exercise(
+    db: &D1Database,
+    user: &AuthUser,
+    id_str: &str,
+) -> Result<Response> {
+    if let Err(resp) = require_organizer(user) {
+        return Ok(resp);
+    }
+    let exercise_id: i64 = id_str
+        .parse()
+        .map_err(|_| worker::Error::RustError("Invalid exercise id".into()))?;
+    db.prepare("UPDATE exercises SET is_active = 1 - is_active WHERE id = ?1")
+        .bind(&[JsValue::from_f64(exercise_id as f64)])?
+        .run()
+        .await?;
+    render_scoring_admin(db, user, Some(format!("Toggled exercise #{exercise_id}.")), "ok").await
+}
+
+pub async fn post_delete_exercise(
+    db: &D1Database,
+    user: &AuthUser,
+    id_str: &str,
+) -> Result<Response> {
+    if let Err(resp) = require_organizer(user) {
+        return Ok(resp);
+    }
+    let exercise_id: i64 = id_str
+        .parse()
+        .map_err(|_| worker::Error::RustError("Invalid exercise id".into()))?;
+    let scoring = load_scoring_config(db).await?;
+    let Some(ex) = scoring.exercises.iter().find(|e| e.id == exercise_id) else {
+        return render_scoring_admin(
+            db,
+            user,
+            Some(format!("Exercise #{exercise_id} not found.")),
+            "error",
+        )
+        .await;
+    };
+
+    let referenced = load_referenced_exercise_names(db, &scoring).await?;
+    if referenced.contains(&ex.name) {
+        return render_scoring_admin(
+            db,
+            user,
+            Some(format!(
+                "Cannot delete \"{}\" because it is referenced by variations, logs, or personal maxes. Disable it instead.",
+                ex.name
+            )),
+            "error",
+        )
+        .await;
+    }
+
+    db.batch(vec![
+        db.prepare("DELETE FROM athlete_maxes WHERE exercise = ?1 AND max_reps IS NULL")
+            .bind(&[JsValue::from_str(&ex.name)])?,
+        db.prepare("DELETE FROM exercises WHERE id = ?1")
+            .bind(&[JsValue::from_f64(exercise_id as f64)])?,
+    ])
+    .await?;
+
+    render_scoring_admin(
+        db,
+        user,
+        Some(format!("Deleted exercise \"{}\".", ex.name)),
+        "ok",
+    )
+    .await
+}
+
+pub async fn post_add_modifier(
+    mut req: Request,
+    db: &D1Database,
+    user: &AuthUser,
+) -> Result<Response> {
+    if let Err(resp) = require_organizer(user) {
+        return Ok(resp);
+    }
+    let body = req.text().await?;
+    let (form, _) = parse_scoring_form(&body);
+    let scoring = load_scoring_config(db).await?;
+
+    let name = form.get("name").map(|s| s.trim()).unwrap_or("");
+    if name.is_empty() {
+        return render_scoring_admin(
+            db,
+            user,
+            Some("Modifier name is required.".to_string()),
+            "error",
+        )
+        .await;
+    }
+    if scoring
+        .modifiers
+        .iter()
+        .any(|m| m.name.eq_ignore_ascii_case(name))
+    {
+        return render_scoring_admin(
+            db,
+            user,
+            Some(format!("Modifier \"{name}\" already exists.")),
+            "error",
+        )
+        .await;
+    }
+
+    let mult = match parse_pos_f64(&form, "multiplier") {
+        Ok(v) => v,
+        Err(msg) => return render_scoring_admin(db, user, Some(msg), "error").await,
+    };
+    let cap = match parse_opt_pos_f64(&form, "standalone_difficulty_cap") {
+        Ok(v) => v,
+        Err(msg) => return render_scoring_admin(db, user, Some(msg), "error").await,
+    };
+    let sort_order = form
+        .get("sort_order")
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .unwrap_or(100);
+
+    db.prepare(
+        "INSERT INTO scoring_modifiers (name, multiplier, standalone_difficulty_cap, sort_order, is_active) \
+         VALUES (?1, ?2, ?3, ?4, 1)",
+    )
+    .bind(&[
+        JsValue::from_str(name),
+        JsValue::from_f64(mult),
+        opt_f64_js(cap),
+        JsValue::from_f64(sort_order as f64),
+    ])?
+    .run()
+    .await?;
+
+    render_scoring_admin(db, user, Some(format!("Added modifier \"{name}\".")), "ok").await
+}
+
+pub async fn post_update_modifier(
+    mut req: Request,
+    db: &D1Database,
+    user: &AuthUser,
+    id_str: &str,
+) -> Result<Response> {
+    if let Err(resp) = require_organizer(user) {
+        return Ok(resp);
+    }
+    let mod_id: i64 = id_str
+        .parse()
+        .map_err(|_| worker::Error::RustError("Invalid modifier id".into()))?;
+    let body = req.text().await?;
+    let (form, _) = parse_scoring_form(&body);
+    let scoring = load_scoring_config(db).await?;
+
+    let Some(existing) = scoring.modifiers.iter().find(|m| m.id == mod_id) else {
+        return render_scoring_admin(
+            db,
+            user,
+            Some(format!("Modifier #{mod_id} not found.")),
+            "error",
+        )
+        .await;
+    };
+
+    if existing.name.eq_ignore_ascii_case("Standard") {
+        return render_scoring_admin(
+            db,
+            user,
+            Some("The built-in \"Standard\" modifier cannot be edited.".to_string()),
+            "error",
+        )
+        .await;
+    }
+
+    let name = form.get("name").map(|s| s.trim()).unwrap_or("");
+    if name.is_empty() {
+        return render_scoring_admin(
+            db,
+            user,
+            Some("Modifier name cannot be empty.".to_string()),
+            "error",
+        )
+        .await;
+    }
+    if scoring
+        .modifiers
+        .iter()
+        .any(|m| m.id != mod_id && m.name.eq_ignore_ascii_case(name))
+    {
+        return render_scoring_admin(
+            db,
+            user,
+            Some(format!("Another modifier named \"{name}\" already exists.")),
+            "error",
+        )
+        .await;
+    }
+
+    let mult = match parse_pos_f64(&form, "multiplier") {
+        Ok(v) => v,
+        Err(msg) => return render_scoring_admin(db, user, Some(msg), "error").await,
+    };
+    let cap = match parse_opt_pos_f64(&form, "standalone_difficulty_cap") {
+        Ok(v) => v,
+        Err(msg) => return render_scoring_admin(db, user, Some(msg), "error").await,
+    };
+    let sort_order = form
+        .get("sort_order")
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .unwrap_or(existing.sort_order);
+
+    db.prepare(
+        "UPDATE scoring_modifiers SET name = ?1, multiplier = ?2, standalone_difficulty_cap = ?3, sort_order = ?4 WHERE id = ?5",
+    )
+    .bind(&[
+        JsValue::from_str(name),
+        JsValue::from_f64(mult),
+        opt_f64_js(cap),
+        JsValue::from_f64(sort_order as f64),
+        JsValue::from_f64(mod_id as f64),
+    ])?
+    .run()
+    .await?;
+
+    render_scoring_admin(db, user, Some(format!("Updated modifier \"{name}\".")), "ok").await
+}
+
+pub async fn post_toggle_modifier(
+    db: &D1Database,
+    user: &AuthUser,
+    id_str: &str,
+) -> Result<Response> {
+    if let Err(resp) = require_organizer(user) {
+        return Ok(resp);
+    }
+    let mod_id: i64 = id_str
+        .parse()
+        .map_err(|_| worker::Error::RustError("Invalid modifier id".into()))?;
+    let scoring = load_scoring_config(db).await?;
+    if scoring
+        .modifiers
+        .iter()
+        .any(|m| m.id == mod_id && m.name.eq_ignore_ascii_case("Standard"))
+    {
+        return render_scoring_admin(
+            db,
+            user,
+            Some("The built-in \"Standard\" modifier cannot be disabled.".to_string()),
+            "error",
+        )
+        .await;
+    }
+
+    db.prepare("UPDATE scoring_modifiers SET is_active = 1 - is_active WHERE id = ?1")
+        .bind(&[JsValue::from_f64(mod_id as f64)])?
+        .run()
+        .await?;
+    render_scoring_admin(db, user, Some(format!("Toggled modifier #{mod_id}.")), "ok").await
+}
+
+pub async fn post_delete_modifier(
+    db: &D1Database,
+    user: &AuthUser,
+    id_str: &str,
+) -> Result<Response> {
+    if let Err(resp) = require_organizer(user) {
+        return Ok(resp);
+    }
+    let mod_id: i64 = id_str
+        .parse()
+        .map_err(|_| worker::Error::RustError("Invalid modifier id".into()))?;
+    let scoring = load_scoring_config(db).await?;
+    let Some(m) = scoring.modifiers.iter().find(|m| m.id == mod_id) else {
+        return render_scoring_admin(
+            db,
+            user,
+            Some(format!("Modifier #{mod_id} not found.")),
+            "error",
+        )
+        .await;
+    };
+    if m.name.eq_ignore_ascii_case("Standard") {
+        return render_scoring_admin(
+            db,
+            user,
+            Some("The built-in \"Standard\" modifier cannot be deleted.".to_string()),
+            "error",
+        )
+        .await;
+    }
+
+    db.prepare("DELETE FROM scoring_modifiers WHERE id = ?1")
+        .bind(&[JsValue::from_f64(mod_id as f64)])?
+        .run()
+        .await?;
+    render_scoring_admin(
+        db,
+        user,
+        Some(format!("Deleted modifier \"{}\".", m.name)),
+        "ok",
+    )
+    .await
+}

@@ -1377,3 +1377,49 @@ details.collapsible > summary {
   color: var(--fg);
   font-weight: 500;
 }
+
+/* ── Admin Scoring Editor Table ───────────────────────── */
+.scoring-table td {
+  vertical-align: middle;
+}
+
+.scoring-table input[type="text"],
+.scoring-table input[type="number"],
+.scoring-table select {
+  padding: 0.32rem 0.45rem;
+  font-size: 0.82rem;
+}
+
+.cat-checks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.cat-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  font-size: 0.76rem;
+  color: var(--fg-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cat-check input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.row-actions {
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.row-actions form {
+  margin: 0;
+}

@@ -1,12 +1,10 @@
 use crate::auth::AuthUser;
-use crate::db::{build_points_matrix, fmt_num, get_athlete_maxes, list_athletes, MatrixRow};
+use crate::db::{
+    build_points_matrix, fmt_num, get_athlete_maxes, list_athletes, load_scoring_config, MatrixRow,
+};
 use crate::routes::{render_html, NavContext};
 use askama::Template;
-use fitness_scoring::{
-    compute_base_points, ADDED_LOAD_FACTOR, CORE_EXERCISES, DAILY_GOAL_POINTS,
-    HIGH_REP_MIN_MAX_RATIO, HIGH_REP_MIN_REPS, MODIFIERS, UNILATERAL_DIFFICULTY_CAP,
-    VARIATION_EXERCISES,
-};
+use fitness_scoring::{compute_base_points, BasePointsMode};
 use worker::{D1Database, Response, Result};
 
 struct RuleExerciseRow {
@@ -22,64 +20,130 @@ struct RuleExerciseRow {
 struct RulesTemplate {
     nav: NavContext,
     daily_goal_fmt: String,
+    round_step_fmt: String,
     added_load_factor: String,
-    unilateral_cap: String,
     high_rep_min_reps: String,
     high_rep_min_pct: String,
+    high_rep_slope: String,
+    high_rep_offset: String,
+    challenge_base_fmt: String,
+    challenge_step_days: i64,
+    challenge_step_pts_fmt: String,
+    variable_quests_count: usize,
+    fixed_core_summary: String,
+    dynamic_core_count: usize,
+    composite_summary: String,
+    cap_summary: String,
     exercises: Vec<RuleExerciseRow>,
-    modifiers: Vec<(&'static str, String)>,
+    modifiers: Vec<(String, String)>,
     matrix_athletes: Vec<String>,
     matrix_rows: Vec<MatrixRow>,
 }
 
 pub async fn get_rules(db: &D1Database, user: &AuthUser) -> Result<Response> {
+    let scoring = load_scoring_config(db).await?;
     let athletes = list_athletes(db, true).await?;
-    let maxes = get_athlete_maxes(db, &athletes).await?;
-    let bp = compute_base_points(&maxes);
-    let (matrix_athletes, matrix_rows) = build_points_matrix(&athletes, &maxes);
+    let maxes = get_athlete_maxes(db, &athletes, &scoring).await?;
+    let bp = compute_base_points(&scoring, &maxes);
+    let (matrix_athletes, matrix_rows) = build_points_matrix(&athletes, &maxes, &scoring);
 
     let mut exercises = Vec::new();
-    for c in CORE_EXERCISES {
-        let mode_label = match c.mode {
-            fitness_scoring::BasePointsMode::FixedTenths(_) => "Fixed core".to_string(),
-            fitness_scoring::BasePointsMode::DynamicRelativeToGroupAvg => {
+    let mut fixed_core_parts = Vec::new();
+    let mut dynamic_core_count = 0usize;
+    for c in scoring.active_core_exercises() {
+        let mode_label = match c.base_points_mode {
+            BasePointsMode::Fixed => {
+                let val = fmt_num(c.fixed_base_points.unwrap_or(1.0));
+                fixed_core_parts.push(format!("{} ({val})", c.name));
+                "Fixed core".to_string()
+            }
+            BasePointsMode::Dynamic => {
+                dynamic_core_count += 1;
                 "Dynamic (group avg)".to_string()
             }
         };
         exercises.push(RuleExerciseRow {
-            name: c.name.to_string(),
+            name: c.name.clone(),
             kind: "Core",
             base_source: mode_label,
             variation_scaler: "1x".to_string(),
-            current_base_points: fmt_num(bp.get(c.name).copied().unwrap_or(0.0)),
-        });
-    }
-    for v in VARIATION_EXERCISES {
-        let source = if v.is_muscle_up {
-            "2 × Pull-ups + Dips".to_string()
-        } else {
-            format!("Base: {}", v.base_exercise)
-        };
-        exercises.push(RuleExerciseRow {
-            name: v.name.to_string(),
-            kind: "Variation",
-            base_source: source,
-            variation_scaler: format!("{}x", fmt_num(v.variation_scaler)),
-            current_base_points: fmt_num(bp.get(v.name).copied().unwrap_or(0.0)),
+            current_base_points: fmt_num(bp.get(&c.name).copied().unwrap_or(0.0)),
         });
     }
 
+    let mut composite_parts = Vec::new();
+    for v in scoring.active_variation_exercises() {
+        let base_name = v.base_exercise.as_deref().unwrap_or("—");
+        let source = if v.is_composite() {
+            let sec_name = v.secondary_base_exercise.as_deref().unwrap_or("—");
+            let sec_w = v.secondary_weight.unwrap_or(0.0);
+            let w1_fmt = fmt_num(v.variation_scaler);
+            let w2_fmt = fmt_num(sec_w);
+            let w_sum_fmt = fmt_num(v.variation_scaler + sec_w);
+            composite_parts.push(format!(
+                "{}: base = {w1_fmt} × {base_name} + {w2_fmt} × {sec_name}, scaler = ({w1_fmt} × {base_name}_scaler + {w2_fmt} × {sec_name}_scaler) / {w_sum_fmt}",
+                v.name
+            ));
+            format!("{w1_fmt} × {base_name} + {w2_fmt} × {sec_name}")
+        } else {
+            format!("Base: {base_name}")
+        };
+        exercises.push(RuleExerciseRow {
+            name: v.name.clone(),
+            kind: "Variation",
+            base_source: source,
+            variation_scaler: format!("{}x", fmt_num(v.variation_scaler)),
+            current_base_points: fmt_num(bp.get(&v.name).copied().unwrap_or(0.0)),
+        });
+    }
+
+    let fixed_core_summary = if fixed_core_parts.is_empty() {
+        "All active core exercises compute base points dynamically".to_string()
+    } else {
+        format!("{} have fixed base points", fixed_core_parts.join(", "))
+    };
+    let composite_summary = if composite_parts.is_empty() {
+        "All variations inherit a single base core exercise".to_string()
+    } else {
+        composite_parts.join("; ")
+    };
+
+    let active_mods = scoring.active_modifiers();
+    let cap_parts: Vec<String> = active_mods
+        .iter()
+        .filter_map(|m| {
+            m.standalone_difficulty_cap
+                .map(|cap| format!("{} uses {}x when standalone", m.name, fmt_num(cap)))
+        })
+        .collect();
+    let cap_summary = if cap_parts.is_empty() {
+        "no standalone difficulty caps configured".to_string()
+    } else {
+        cap_parts.join("; ")
+    };
+
+    let s = &scoring.settings;
     let tpl = RulesTemplate {
         nav: NavContext::from_user(user, "rules"),
-        daily_goal_fmt: fmt_num(DAILY_GOAL_POINTS),
-        added_load_factor: fmt_num(ADDED_LOAD_FACTOR),
-        unilateral_cap: fmt_num(UNILATERAL_DIFFICULTY_CAP),
-        high_rep_min_reps: fmt_num(HIGH_REP_MIN_REPS),
-        high_rep_min_pct: fmt_num(HIGH_REP_MIN_MAX_RATIO * 100.0),
+        daily_goal_fmt: fmt_num(s.daily_goal_points),
+        round_step_fmt: fmt_num(s.base_points_round_step),
+        added_load_factor: fmt_num(s.added_load_factor),
+        high_rep_min_reps: fmt_num(s.high_rep_min_reps),
+        high_rep_min_pct: fmt_num(s.high_rep_min_max_ratio * 100.0),
+        high_rep_slope: fmt_num(s.high_rep_slope),
+        high_rep_offset: fmt_num(s.high_rep_offset),
+        challenge_base_fmt: fmt_num(s.challenge_base_points),
+        challenge_step_days: s.challenge_step_days,
+        challenge_step_pts_fmt: fmt_num(s.challenge_step_points),
+        variable_quests_count: s.daily_variable_quests_count,
+        fixed_core_summary,
+        dynamic_core_count,
+        composite_summary,
+        cap_summary,
         exercises,
-        modifiers: MODIFIERS
-            .iter()
-            .map(|m| (m.name, format!("{}x", fmt_num(m.multiplier))))
+        modifiers: active_mods
+            .into_iter()
+            .map(|m| (m.name.clone(), format!("{}x", fmt_num(m.multiplier))))
             .collect(),
         matrix_athletes,
         matrix_rows,

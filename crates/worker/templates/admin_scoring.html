@@ -1,0 +1,403 @@
+{% extends "base.html" %}
+{% block title %}Scoring Editor — Fitness Tournament{% endblock %}
+
+{% block content %}
+<div class="page-header" style="display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 1rem;">
+  <div>
+    <a href="/admin" style="font-family: var(--font-ui); font-size: 0.85rem; color: var(--fg-muted); text-decoration: none;">← back to admin</a>
+    <h1 style="margin-top: 0.25rem;">Scoring Rules &amp; Exercises</h1>
+    <p class="page-meta">Live scoring parameters, core &amp; variation exercises, and modifiers. Changes reflect immediately on previews, rankings, and future rollovers.</p>
+  </div>
+  <a class="btn btn-ghost" href="/rules">View Public Rules →</a>
+</div>
+
+{% match flash_msg %}
+  {% when Some with (msg) %}
+  <div class="notice notice-{{ flash_kind }}">{{ msg }}</div>
+  {% when None %}{% endmatch %}
+
+<div class="card">
+  <div class="card-title">Global Scoring Parameters</div>
+  <form method="post" action="/admin/scoring/settings" class="form-grid">
+    <div class="field">
+      <label for="s_goal">Daily Goal (pts)</label>
+      <input id="s_goal" name="daily_goal_points" type="number" step="any" min="1" value="{{ settings.daily_goal_points }}" required>
+    </div>
+    <div class="field">
+      <label for="s_step">Base Pts Round Step</label>
+      <input id="s_step" name="base_points_round_step" type="number" step="any" min="0.01" value="{{ settings.base_points_round_step }}" required>
+    </div>
+    <div class="field">
+      <label for="s_load">Added Load Factor</label>
+      <input id="s_load" name="added_load_factor" type="number" step="any" min="0" value="{{ settings.added_load_factor }}" required>
+    </div>
+    <div class="field">
+      <label for="s_min_reps">High-Rep Min Reps</label>
+      <input id="s_min_reps" name="high_rep_min_reps" type="number" step="any" min="1" value="{{ settings.high_rep_min_reps }}" required>
+    </div>
+    <div class="field">
+      <label for="s_min_pct">High-Rep Min Max (%)</label>
+      <input id="s_min_pct" name="high_rep_min_max_pct" type="number" step="any" min="1" max="200" value="{{ settings.high_rep_min_max_pct }}" required>
+    </div>
+    <div class="field">
+      <label for="s_slope">High-Rep Slope</label>
+      <input id="s_slope" name="high_rep_slope" type="number" step="any" min="0" value="{{ settings.high_rep_slope }}" required>
+    </div>
+    <div class="field">
+      <label for="s_offset">High-Rep Offset</label>
+      <input id="s_offset" name="high_rep_offset" type="number" step="any" min="0" max="0.99" value="{{ settings.high_rep_offset }}" required>
+    </div>
+    <div class="field">
+      <label for="s_ch_base">Challenge Base (pts)</label>
+      <input id="s_ch_base" name="challenge_base_points" type="number" step="any" min="0" value="{{ settings.challenge_base_points }}" required>
+    </div>
+    <div class="field">
+      <label for="s_ch_days">Challenge Step (days)</label>
+      <input id="s_ch_days" name="challenge_step_days" type="number" step="1" min="1" value="{{ settings.challenge_step_days }}" required>
+    </div>
+    <div class="field">
+      <label for="s_ch_pts">Challenge Step (pts)</label>
+      <input id="s_ch_pts" name="challenge_step_points" type="number" step="any" min="0" value="{{ settings.challenge_step_points }}" required>
+    </div>
+    <div class="field">
+      <label for="s_vq_cnt">Daily Variable Quests</label>
+      <input id="s_vq_cnt" name="daily_variable_quests_count" type="number" step="1" min="1" max="20" value="{{ settings.daily_variable_quests_count }}" required>
+    </div>
+    <div class="field" style="align-self: end;">
+      <button type="submit" class="btn">Save Parameters</button>
+    </div>
+  </form>
+</div>
+
+<figure class="table-card scoring-table">
+  <figcaption class="table-header">
+    <span>Core Exercises</span>
+    <span>{{ core_exercises.len() }} total</span>
+  </figcaption>
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Mode</th>
+          <th>Fixed Base</th>
+          <th>Categories</th>
+          <th>Order</th>
+          <th class="num">Live Base</th>
+          <th>Status</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ex in core_exercises %}
+        <tr>
+          <td>
+            <form id="core-ex-{{ ex.id }}" method="post" action="/admin/scoring/exercises/{{ ex.id }}/update" style="display: contents;">
+              <input type="text" name="name" value="{{ ex.name }}" required aria-label="Name for {{ ex.name }}" style="min-width: 125px;">
+            </form>
+          </td>
+          <td>
+            <select form="core-ex-{{ ex.id }}" name="base_points_mode" aria-label="Mode for {{ ex.name }}">
+              <option value="dynamic" {% if !ex.is_fixed %}selected{% endif %}>dynamic</option>
+              <option value="fixed" {% if ex.is_fixed %}selected{% endif %}>fixed</option>
+            </select>
+          </td>
+          <td>
+            <input form="core-ex-{{ ex.id }}" type="number" step="any" min="0.01" name="fixed_base_points" value="{{ ex.fixed_base_points }}" placeholder="auto" aria-label="Fixed base points for {{ ex.name }}" style="width: 78px;">
+          </td>
+          <td>
+            <div class="cat-checks">
+              <label class="cat-check"><input form="core-ex-{{ ex.id }}" type="checkbox" name="categories" value="push" {% if ex.has_push %}checked{% endif %}>Push</label>
+              <label class="cat-check"><input form="core-ex-{{ ex.id }}" type="checkbox" name="categories" value="pull" {% if ex.has_pull %}checked{% endif %}>Pull</label>
+              <label class="cat-check"><input form="core-ex-{{ ex.id }}" type="checkbox" name="categories" value="legs" {% if ex.has_legs %}checked{% endif %}>Legs</label>
+              <label class="cat-check"><input form="core-ex-{{ ex.id }}" type="checkbox" name="categories" value="core" {% if ex.has_core %}checked{% endif %}>Core</label>
+            </div>
+          </td>
+          <td>
+            <input form="core-ex-{{ ex.id }}" type="number" step="1" name="sort_order" value="{{ ex.sort_order }}" aria-label="Sort order for {{ ex.name }}" style="width: 60px;">
+          </td>
+          <td class="num mono"><strong>{{ ex.live_base_pts_fmt }}</strong></td>
+          <td>
+            {% if ex.is_active %}<span class="badge badge-ok">active</span>{% else %}<span class="badge badge-danger">disabled</span>{% endif %}
+          </td>
+          <td class="num">
+            <div class="row-actions">
+              <button form="core-ex-{{ ex.id }}" type="submit" class="btn btn-sm">Save</button>
+              <form method="post" action="/admin/scoring/exercises/{{ ex.id }}/toggle">
+                <button type="submit" class="btn btn-sm btn-ghost">Toggle</button>
+              </form>
+              {% if ex.can_delete %}
+              <form method="post" action="/admin/scoring/exercises/{{ ex.id }}/delete">
+                <button type="submit" class="btn btn-sm btn-danger">Del</button>
+              </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <details style="padding: 0.75rem 1rem; border-top: 1px solid var(--border-subtle);">
+    <summary style="cursor: pointer; font-size: 0.85rem; color: var(--fg-muted);">+ Add Core Exercise</summary>
+    <form method="post" action="/admin/scoring/exercises" class="form-grid" style="margin-top: 0.75rem;">
+      <input type="hidden" name="kind" value="core">
+      <div class="field">
+        <label for="nc_name">Name</label>
+        <input id="nc_name" name="name" type="text" required placeholder="e.g. Ring Rows">
+      </div>
+      <div class="field">
+        <label for="nc_mode">Base Mode</label>
+        <select id="nc_mode" name="base_points_mode">
+          <option value="dynamic">Dynamic (group avg)</option>
+          <option value="fixed">Fixed</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="nc_fixed">Fixed Base Pts (if fixed)</label>
+        <input id="nc_fixed" name="fixed_base_points" type="number" step="any" min="0.01" placeholder="optional">
+      </div>
+      <div class="field">
+        <label for="nc_order">Order</label>
+        <input id="nc_order" name="sort_order" type="number" step="1" value="{{ next_core_sort_order }}">
+      </div>
+      <div class="field">
+        <label>Categories</label>
+        <div class="cat-checks" style="padding-top: 0.35rem;">
+          <label class="cat-check"><input type="checkbox" name="categories" value="push">Push</label>
+          <label class="cat-check"><input type="checkbox" name="categories" value="pull">Pull</label>
+          <label class="cat-check"><input type="checkbox" name="categories" value="legs">Legs</label>
+          <label class="cat-check"><input type="checkbox" name="categories" value="core">Core</label>
+        </div>
+      </div>
+      <div class="field" style="align-self: end;">
+        <button type="submit" class="btn">Add Core Exercise</button>
+      </div>
+    </form>
+  </details>
+</figure>
+
+<figure class="table-card scoring-table">
+  <figcaption class="table-header">
+    <span>Variation Exercises</span>
+    <span>{{ variation_exercises.len() }} total</span>
+  </figcaption>
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Base Core</th>
+          <th>Scaler</th>
+          <th>2nd Base (opt)</th>
+          <th>2nd Wt</th>
+          <th>Categories</th>
+          <th>Order</th>
+          <th class="num">Live Base</th>
+          <th>Status</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ex in variation_exercises %}
+        <tr>
+          <td>
+            <form id="var-ex-{{ ex.id }}" method="post" action="/admin/scoring/exercises/{{ ex.id }}/update" style="display: contents;">
+              <input type="text" name="name" value="{{ ex.name }}" required aria-label="Name for {{ ex.name }}" style="min-width: 135px;">
+            </form>
+          </td>
+          <td>
+            <select form="var-ex-{{ ex.id }}" name="base_exercise" aria-label="Base exercise for {{ ex.name }}">
+              {% for cname in core_names %}
+              <option value="{{ cname }}" {% if cname.as_str() == ex.base_exercise.as_str() %}selected{% endif %}>{{ cname }}</option>
+              {% endfor %}
+            </select>
+          </td>
+          <td>
+            <input form="var-ex-{{ ex.id }}" type="number" step="any" min="0.01" name="variation_scaler" value="{{ ex.variation_scaler }}" required aria-label="Scaler for {{ ex.name }}" style="width: 72px;">
+          </td>
+          <td>
+            <select form="var-ex-{{ ex.id }}" name="secondary_base_exercise" aria-label="Secondary base for {{ ex.name }}">
+              <option value="">— none —</option>
+              {% for cname in core_names %}
+              <option value="{{ cname }}" {% if cname.as_str() == ex.secondary_base_exercise.as_str() %}selected{% endif %}>{{ cname }}</option>
+              {% endfor %}
+            </select>
+          </td>
+          <td>
+            <input form="var-ex-{{ ex.id }}" type="number" step="any" min="0.01" name="secondary_weight" value="{{ ex.secondary_weight }}" placeholder="—" aria-label="Secondary weight for {{ ex.name }}" style="width: 68px;">
+          </td>
+          <td>
+            <div class="cat-checks">
+              <label class="cat-check"><input form="var-ex-{{ ex.id }}" type="checkbox" name="categories" value="push" {% if ex.has_push %}checked{% endif %}>Push</label>
+              <label class="cat-check"><input form="var-ex-{{ ex.id }}" type="checkbox" name="categories" value="pull" {% if ex.has_pull %}checked{% endif %}>Pull</label>
+              <label class="cat-check"><input form="var-ex-{{ ex.id }}" type="checkbox" name="categories" value="legs" {% if ex.has_legs %}checked{% endif %}>Legs</label>
+              <label class="cat-check"><input form="var-ex-{{ ex.id }}" type="checkbox" name="categories" value="core" {% if ex.has_core %}checked{% endif %}>Core</label>
+            </div>
+          </td>
+          <td>
+            <input form="var-ex-{{ ex.id }}" type="number" step="1" name="sort_order" value="{{ ex.sort_order }}" aria-label="Sort order for {{ ex.name }}" style="width: 60px;">
+          </td>
+          <td class="num mono"><strong>{{ ex.live_base_pts_fmt }}</strong></td>
+          <td>
+            {% if ex.is_active %}<span class="badge badge-ok">active</span>{% else %}<span class="badge badge-danger">disabled</span>{% endif %}
+          </td>
+          <td class="num">
+            <div class="row-actions">
+              <button form="var-ex-{{ ex.id }}" type="submit" class="btn btn-sm">Save</button>
+              <form method="post" action="/admin/scoring/exercises/{{ ex.id }}/toggle">
+                <button type="submit" class="btn btn-sm btn-ghost">Toggle</button>
+              </form>
+              {% if ex.can_delete %}
+              <form method="post" action="/admin/scoring/exercises/{{ ex.id }}/delete">
+                <button type="submit" class="btn btn-sm btn-danger">Del</button>
+              </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <details style="padding: 0.75rem 1rem; border-top: 1px solid var(--border-subtle);">
+    <summary style="cursor: pointer; font-size: 0.85rem; color: var(--fg-muted);">+ Add Variation Exercise</summary>
+    <form method="post" action="/admin/scoring/exercises" class="form-grid" style="margin-top: 0.75rem;">
+      <input type="hidden" name="kind" value="variation">
+      <div class="field">
+        <label for="nv_name">Name</label>
+        <input id="nv_name" name="name" type="text" required placeholder="e.g. Diamond Push-ups">
+      </div>
+      <div class="field">
+        <label for="nv_base">Base Core</label>
+        <select id="nv_base" name="base_exercise">
+          {% for cname in core_names %}
+          <option value="{{ cname }}">{{ cname }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="nv_scaler">Variation Scaler</label>
+        <input id="nv_scaler" name="variation_scaler" type="number" step="any" min="0.01" value="1.5" required>
+      </div>
+      <div class="field">
+        <label for="nv_sec">2nd Base Core (opt)</label>
+        <select id="nv_sec" name="secondary_base_exercise">
+          <option value="">— none —</option>
+          {% for cname in core_names %}
+          <option value="{{ cname }}">{{ cname }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="nv_sec_w">2nd Weight (opt)</label>
+        <input id="nv_sec_w" name="secondary_weight" type="number" step="any" min="0.01" placeholder="optional">
+      </div>
+      <div class="field">
+        <label for="nv_order">Order</label>
+        <input id="nv_order" name="sort_order" type="number" step="1" value="{{ next_var_sort_order }}">
+      </div>
+      <div class="field">
+        <label>Categories</label>
+        <div class="cat-checks" style="padding-top: 0.35rem;">
+          <label class="cat-check"><input type="checkbox" name="categories" value="push">Push</label>
+          <label class="cat-check"><input type="checkbox" name="categories" value="pull">Pull</label>
+          <label class="cat-check"><input type="checkbox" name="categories" value="legs">Legs</label>
+          <label class="cat-check"><input type="checkbox" name="categories" value="core">Core</label>
+        </div>
+      </div>
+      <div class="field" style="align-self: end;">
+        <button type="submit" class="btn">Add Variation</button>
+      </div>
+    </form>
+  </details>
+</figure>
+
+<figure class="table-card scoring-table">
+  <figcaption class="table-header">
+    <span>Modifiers</span>
+    <span>{{ modifiers.len() }} total</span>
+  </figcaption>
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Multiplier (x)</th>
+          <th>Standalone Difficulty Cap</th>
+          <th>Order</th>
+          <th>Status</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for m in modifiers %}
+        <tr>
+          {% if m.is_builtin_standard %}
+          <td><strong>{{ m.name }}</strong> <span class="badge">built-in</span></td>
+          <td class="mono">{{ m.multiplier }}x</td>
+          <td class="mono">—</td>
+          <td class="mono">{{ m.sort_order }}</td>
+          <td><span class="badge badge-ok">active</span></td>
+          <td class="num" style="color: var(--fg-muted); font-size: 0.78rem;">locked</td>
+          {% else %}
+          <td>
+            <form id="mod-{{ m.id }}" method="post" action="/admin/scoring/modifiers/{{ m.id }}/update" style="display: contents;">
+              <input type="text" name="name" value="{{ m.name }}" required aria-label="Name for {{ m.name }}" style="min-width: 135px;">
+            </form>
+          </td>
+          <td>
+            <input form="mod-{{ m.id }}" type="number" step="any" min="0.01" name="multiplier" value="{{ m.multiplier }}" required aria-label="Multiplier for {{ m.name }}" style="width: 82px;">
+          </td>
+          <td>
+            <input form="mod-{{ m.id }}" type="number" step="any" min="0.01" name="standalone_difficulty_cap" value="{{ m.standalone_difficulty_cap }}" placeholder="none" aria-label="Standalone cap for {{ m.name }}" style="width: 90px;">
+          </td>
+          <td>
+            <input form="mod-{{ m.id }}" type="number" step="1" name="sort_order" value="{{ m.sort_order }}" aria-label="Sort order for {{ m.name }}" style="width: 60px;">
+          </td>
+          <td>
+            {% if m.is_active %}<span class="badge badge-ok">active</span>{% else %}<span class="badge badge-danger">disabled</span>{% endif %}
+          </td>
+          <td class="num">
+            <div class="row-actions">
+              <button form="mod-{{ m.id }}" type="submit" class="btn btn-sm">Save</button>
+              <form method="post" action="/admin/scoring/modifiers/{{ m.id }}/toggle">
+                <button type="submit" class="btn btn-sm btn-ghost">Toggle</button>
+              </form>
+              <form method="post" action="/admin/scoring/modifiers/{{ m.id }}/delete">
+                <button type="submit" class="btn btn-sm btn-danger">Del</button>
+              </form>
+            </div>
+          </td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <details style="padding: 0.75rem 1rem; border-top: 1px solid var(--border-subtle);">
+    <summary style="cursor: pointer; font-size: 0.85rem; color: var(--fg-muted);">+ Add Modifier</summary>
+    <form method="post" action="/admin/scoring/modifiers" class="form-grid" style="margin-top: 0.75rem;">
+      <div class="field">
+        <label for="nm_name">Name</label>
+        <input id="nm_name" name="name" type="text" required placeholder="e.g. Paused">
+      </div>
+      <div class="field">
+        <label for="nm_mult">Multiplier (x)</label>
+        <input id="nm_mult" name="multiplier" type="number" step="any" min="0.01" value="1.5" required>
+      </div>
+      <div class="field">
+        <label for="nm_cap">Standalone Cap (opt)</label>
+        <input id="nm_cap" name="standalone_difficulty_cap" type="number" step="any" min="0.01" placeholder="none">
+      </div>
+      <div class="field">
+        <label for="nm_order">Order</label>
+        <input id="nm_order" name="sort_order" type="number" step="1" value="{{ next_mod_sort_order }}">
+      </div>
+      <div class="field" style="align-self: end;">
+        <button type="submit" class="btn">Add Modifier</button>
+      </div>
+    </form>
+  </details>
+</figure>
+{% endblock %}

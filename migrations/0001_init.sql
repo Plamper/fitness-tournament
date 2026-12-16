@@ -112,3 +112,91 @@ CREATE TABLE IF NOT EXISTS sessions (
 
 CREATE INDEX IF NOT EXISTS idx_sessions_expires_at
   ON sessions (expires_at);
+
+CREATE TABLE IF NOT EXISTS scoring_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  daily_goal_points REAL NOT NULL DEFAULT 500.0,
+  added_load_factor REAL NOT NULL DEFAULT 2.0,
+  high_rep_min_reps REAL NOT NULL DEFAULT 10.0,
+  high_rep_min_max_ratio REAL NOT NULL DEFAULT 0.5,
+  high_rep_slope REAL NOT NULL DEFAULT 0.5,
+  high_rep_offset REAL NOT NULL DEFAULT 0.05,
+  base_points_round_step REAL NOT NULL DEFAULT 0.5,
+  challenge_base_points REAL NOT NULL DEFAULT 100.0,
+  challenge_step_days INTEGER NOT NULL DEFAULT 10,
+  challenge_step_points REAL NOT NULL DEFAULT 50.0,
+  daily_variable_quests_count INTEGER NOT NULL DEFAULT 4,
+  updated_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00Z'
+);
+
+INSERT OR IGNORE INTO scoring_settings (
+  id,
+  daily_goal_points,
+  added_load_factor,
+  high_rep_min_reps,
+  high_rep_min_max_ratio,
+  high_rep_slope,
+  high_rep_offset,
+  base_points_round_step,
+  challenge_base_points,
+  challenge_step_days,
+  challenge_step_points,
+  daily_variable_quests_count,
+  updated_at
+) VALUES (1, 500.0, 2.0, 10.0, 0.5, 0.5, 0.05, 0.5, 100.0, 10, 50.0, 4, '2026-01-01T00:00:00Z');
+
+CREATE TABLE IF NOT EXISTS exercises (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL CHECK (kind IN ('core', 'variation')),
+  base_points_mode TEXT NOT NULL DEFAULT 'dynamic' CHECK (base_points_mode IN ('fixed', 'dynamic')),
+  fixed_base_points REAL,
+  base_exercise TEXT,
+  variation_scaler REAL NOT NULL DEFAULT 1.0,
+  secondary_base_exercise TEXT,
+  secondary_weight REAL,
+  categories TEXT NOT NULL DEFAULT '',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  is_active INTEGER NOT NULL DEFAULT 1
+);
+
+INSERT OR IGNORE INTO exercises (
+  name, kind, base_points_mode, fixed_base_points, base_exercise, variation_scaler,
+  secondary_base_exercise, secondary_weight, categories, sort_order, is_active
+) VALUES
+  ('Push-ups', 'core', 'dynamic', NULL, NULL, 1.0, NULL, NULL, 'push', 1, 1),
+  ('Dips', 'core', 'fixed', 9.5, NULL, 1.0, NULL, NULL, 'push', 2, 1),
+  ('Pike Push-ups', 'core', 'fixed', 9.0, NULL, 1.0, NULL, NULL, 'push', 3, 1),
+  ('Pull-ups', 'core', 'dynamic', NULL, NULL, 1.0, NULL, NULL, 'pull', 4, 1),
+  ('Chin-ups', 'core', 'fixed', 8.0, NULL, 1.0, NULL, NULL, 'pull', 5, 1),
+  ('Squats', 'core', 'dynamic', NULL, NULL, 1.0, NULL, NULL, 'legs', 6, 1),
+  ('Knee Raises', 'core', 'dynamic', NULL, NULL, 1.0, NULL, NULL, 'core', 7, 1),
+  ('Hang (sec)', 'core', 'dynamic', NULL, NULL, 1.0, NULL, NULL, 'pull', 8, 1),
+  ('Archer Push-ups', 'variation', 'dynamic', NULL, 'Push-ups', 3.0, NULL, NULL, 'push', 11, 1),
+  ('Calf Raises', 'variation', 'dynamic', NULL, 'Squats', 0.4, NULL, NULL, 'legs', 12, 1),
+  ('Cossack Squat', 'variation', 'dynamic', NULL, 'Squats', 1.5, NULL, NULL, 'legs', 13, 1),
+  ('Leg Raises', 'variation', 'dynamic', NULL, 'Knee Raises', 2.2, NULL, NULL, 'core', 14, 1),
+  ('Muscle-ups', 'variation', 'dynamic', NULL, 'Pull-ups', 2.0, 'Dips', 1.0, 'pull,push', 15, 1),
+  ('Pistol Squat', 'variation', 'dynamic', NULL, 'Squats', 7.0, NULL, NULL, 'legs', 16, 1),
+  ('Pseudo Planch PU', 'variation', 'dynamic', NULL, 'Push-ups', 3.0, NULL, NULL, 'push', 17, 1),
+  ('Single-Leg Bridge', 'variation', 'dynamic', NULL, 'Squats', 2.0, NULL, NULL, 'legs', 18, 1),
+  ('Wall Handstand PU', 'variation', 'dynamic', NULL, 'Pike Push-ups', 3.0, NULL, NULL, 'push', 19, 1),
+  ('Wide Inverted Row', 'variation', 'dynamic', NULL, 'Pull-ups', 1.0, NULL, NULL, 'pull', 20, 1);
+
+CREATE TABLE IF NOT EXISTS scoring_modifiers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  multiplier REAL NOT NULL DEFAULT 1.0,
+  standalone_difficulty_cap REAL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  is_active INTEGER NOT NULL DEFAULT 1
+);
+
+INSERT OR IGNORE INTO scoring_modifiers (
+  name, multiplier, standalone_difficulty_cap, sort_order, is_active
+) VALUES
+  ('Standard', 1.0, NULL, 1, 1),
+  ('Explosive', 2.0, NULL, 2, 1),
+  ('Rings', 2.0, NULL, 3, 1),
+  ('Assisted Unilat', 3.0, NULL, 4, 1),
+  ('Unilateral', 7.0, 3.0, 5, 1);

@@ -1,8 +1,7 @@
 use crate::db::{
     compute_day_points_by_athlete, get_athlete_maxes, get_logs_for_date, list_athletes,
-    now_utc_iso, yesterday_berlin,
+    load_scoring_config, now_utc_iso, yesterday_berlin,
 };
-use fitness_scoring::DAILY_GOAL_POINTS;
 use serde::Serialize;
 use wasm_bindgen::JsValue;
 use worker::{D1Database, D1PreparedStatement, Result};
@@ -43,10 +42,12 @@ pub async fn run_rollover_for_date(db: &D1Database, tournament_date: &str) -> Re
         });
     }
 
+    let scoring = load_scoring_config(db).await?;
     let athletes = list_athletes(db, true).await?;
-    let maxes = get_athlete_maxes(db, &athletes).await?;
+    let maxes = get_athlete_maxes(db, &athletes, &scoring).await?;
     let logs = get_logs_for_date(db, tournament_date).await?;
-    let points_by_id = compute_day_points_by_athlete(&logs, &maxes);
+    let points_by_id = compute_day_points_by_athlete(&logs, &maxes, &scoring);
+    let daily_goal = scoring.settings.daily_goal_points;
 
     let max_points = athletes
         .iter()
@@ -75,7 +76,7 @@ pub async fn run_rollover_for_date(db: &D1Database, tournament_date: &str) -> Re
 
     for a in &athletes {
         let pts = points_by_id.get(&a.id).copied().unwrap_or(0.0);
-        let goal_met = pts >= DAILY_GOAL_POINTS;
+        let goal_met = pts >= daily_goal;
         if goal_met {
             goals_met_count += 1;
         }

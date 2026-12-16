@@ -1,13 +1,13 @@
 use crate::auth::AuthUser;
 use crate::db::{
-    date_to_excel_serial, fmt_num, get_logs_for_date, list_athletes, now_utc_iso, today_berlin,
-    AthleteRow, QuestRow,
+    date_to_excel_serial, fmt_num, get_logs_for_date, list_athletes, load_scoring_config,
+    now_utc_iso, today_berlin, AthleteRow, QuestRow,
 };
 use crate::routes::{render_error, render_html, NavContext};
 use askama::Template;
 use fitness_scoring::{
     compute_challenge_day_points, exercise_categories, select_daily_variable_quests,
-    MovementCategory, VariableQuestRef,
+    MovementCategory, ScoringConfig, VariableQuestRef,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -164,6 +164,7 @@ async fn load_completions_and_ppl(
     today: &str,
     athletes: &[AthleteRow],
     my_athlete_id: Option<i64>,
+    scoring: &ScoringConfig,
 ) -> Result<(
     HashMap<String, Vec<String>>,
     Option<PplProgress>,
@@ -194,7 +195,7 @@ async fn load_completions_and_ppl(
                 map.entry(log.item_name).or_default().push((*aname).to_string());
             }
         } else if log.entry_type == "exercise" && Some(log.athlete_id) == my_athlete_id {
-            for cat in exercise_categories(&log.item_name) {
+            for cat in exercise_categories(scoring, &log.item_name) {
                 match cat {
                     MovementCategory::Push => push += 1,
                     MovementCategory::Pull => pull += 1,
@@ -217,6 +218,7 @@ async fn load_challenge_view(
     undo_athlete_override: Option<i64>,
     flash_msg: Option<String>,
     flash_kind: &str,
+    scoring: &ScoringConfig,
 ) -> Result<Option<ChallengeView>> {
     let crows = db
         .prepare("SELECT id, slug, name, description FROM challenges WHERE slug = ?1 AND is_active = 1 LIMIT 1")
@@ -245,7 +247,7 @@ async fn load_challenge_view(
                 .map(|p| (p.current_day, p.last_logged_date.clone()))
                 .unwrap_or((0, None));
             let next_day = (cur + 1).min(100);
-            let next_pts = compute_challenge_day_points(next_day);
+            let next_pts = compute_challenge_day_points(&scoring.settings, next_day);
             let logged_today = last.as_deref() == Some(today);
             ChallengeParticipantView {
                 athlete_id: a.id,
@@ -271,7 +273,12 @@ async fn load_challenge_view(
             p.current_day < 100 && !p.logged_today,
             p.logged_today,
         ),
-        None => (1, fmt_num(compute_challenge_day_points(1)), true, false),
+        None => (
+            1,
+            fmt_num(compute_challenge_day_points(&scoring.settings, 1)),
+            true,
+            false,
+        ),
     };
 
     let undo_athlete_id = undo_athlete_override
@@ -297,6 +304,7 @@ async fn load_challenge_view(
 }
 
 pub async fn get_quests(db: &D1Database, user: &AuthUser) -> Result<Response> {
+    let scoring = load_scoring_config(db).await?;
     let today = today_berlin();
     let athletes = list_athletes(db, true).await?;
     let all_quests = db
@@ -310,7 +318,7 @@ pub async fn get_quests(db: &D1Database, user: &AuthUser) -> Result<Response> {
 
     let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
     let (completions, my_ppl, my_latest_logs) =
-        load_completions_and_ppl(db, &today, &athletes, my_athlete_id).await?;
+        load_completions_and_ppl(db, &today, &athletes, my_athlete_id, &scoring).await?;
     let my_name = user.athlete.as_ref().map(|a| a.display_name.as_str());
 
     let fixed_quests: Vec<QuestCardView> = all_quests
@@ -342,7 +350,11 @@ pub async fn get_quests(db: &D1Database, user: &AuthUser) -> Result<Response> {
         })
         .collect();
     let serial = date_to_excel_serial(&today).unwrap_or(46372);
-    let chosen_ids = select_daily_variable_quests(&refs, serial, 4);
+    let chosen_ids = select_daily_variable_quests(
+        &refs,
+        serial,
+        scoring.settings.daily_variable_quests_count,
+    );
     let variable_quests: Vec<QuestCardView> = chosen_ids
         .iter()
         .filter_map(|id| variable_pool.iter().find(|q| q.id == *id))
@@ -368,6 +380,7 @@ pub async fn get_quests(db: &D1Database, user: &AuthUser) -> Result<Response> {
         None,
         None,
         "ok",
+        &scoring,
     )
     .await?;
 
@@ -507,9 +520,10 @@ pub async fn post_claim_quest(
         return Response::from_html(html);
     }
 
+    let scoring = load_scoring_config(db).await?;
     let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
     let (completions, my_ppl, my_latest_logs) =
-        load_completions_and_ppl(db, &today, &athletes, my_athlete_id).await?;
+        load_completions_and_ppl(db, &today, &athletes, my_athlete_id, &scoring).await?;
     let my_name = user.athlete.as_ref().map(|a| a.display_name.as_str());
     let undo_log_id = inserted_id.or_else(|| my_latest_logs.get(&quest.name).copied());
     let flash_kind = if already_claimed { "accent" } else { "ok" };
@@ -621,8 +635,9 @@ pub async fn post_undo_quest(
         }
     }
 
+    let scoring = load_scoring_config(db).await?;
     let (completions, my_ppl, my_latest_logs) =
-        load_completions_and_ppl(db, &today, &athletes, my_athlete_id).await?;
+        load_completions_and_ppl(db, &today, &athletes, my_athlete_id, &scoring).await?;
     let my_name = user.athlete.as_ref().map(|a| a.display_name.as_str());
     let card = build_quest_card(
         &quest,
@@ -697,6 +712,7 @@ pub async fn post_log_challenge_day(
         .map(|p| (p.current_day, p.last_logged_date))
         .unwrap_or((0, None));
 
+    let scoring = load_scoring_config(db).await?;
     let today = today_berlin();
     let flash_msg = if cur_day >= 100 {
         Some("Challenge already completed (Day 100)!".to_string())
@@ -704,7 +720,7 @@ pub async fn post_log_challenge_day(
         Some("Already logged challenge day today.".to_string())
     } else {
         let new_day = cur_day + 1;
-        let pts = compute_challenge_day_points(new_day);
+        let pts = compute_challenge_day_points(&scoring.settings, new_day);
         let now_iso = now_utc_iso();
         db.batch(vec![
             db.prepare(
@@ -756,6 +772,7 @@ pub async fn post_log_challenge_day(
         Some(athlete_id),
         flash_msg,
         "ok",
+        &scoring,
     )
     .await?
     .ok_or_else(|| worker::Error::RustError("Challenge missing".into()))?;
@@ -882,6 +899,7 @@ pub async fn post_undo_challenge_day(
         Some("No challenge day logged today to undo.".to_string())
     };
 
+    let scoring = load_scoring_config(db).await?;
     let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
     let view = load_challenge_view(
         db,
@@ -892,6 +910,7 @@ pub async fn post_undo_challenge_day(
         None,
         flash_msg,
         "accent",
+        &scoring,
     )
     .await?
     .ok_or_else(|| worker::Error::RustError("Challenge missing".into()))?;

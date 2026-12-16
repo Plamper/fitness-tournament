@@ -1,213 +1,397 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-/// Daily point threshold to count as meeting the daily goal and increment streak.
-pub const DAILY_GOAL_POINTS: f64 = 500.0;
+/// Default daily point threshold to count as meeting the daily goal and increment streak.
+pub const DEFAULT_DAILY_GOAL_POINTS: f64 = 500.0;
+pub const DEFAULT_ADDED_LOAD_FACTOR: f64 = 2.0;
+pub const DEFAULT_HIGH_REP_MIN_REPS: f64 = 10.0;
+pub const DEFAULT_HIGH_REP_MIN_MAX_RATIO: f64 = 0.5;
+pub const DEFAULT_HIGH_REP_SLOPE: f64 = 0.5;
+pub const DEFAULT_HIGH_REP_OFFSET: f64 = 0.05;
+pub const DEFAULT_BASE_POINTS_ROUND_STEP: f64 = 0.5;
+pub const DEFAULT_CHALLENGE_BASE_POINTS: f64 = 100.0;
+pub const DEFAULT_CHALLENGE_STEP_DAYS: i64 = 10;
+pub const DEFAULT_CHALLENGE_STEP_POINTS: f64 = 50.0;
+pub const DEFAULT_DAILY_VARIABLE_QUESTS_COUNT: usize = 4;
 
-/// Added bodyweight load multiplier factor (`load_scaler = 1.0 + added_load_pct_bw * ADDED_LOAD_FACTOR`).
-pub const ADDED_LOAD_FACTOR: f64 = 2.0;
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScoringSettings {
+    pub daily_goal_points: f64,
+    pub added_load_factor: f64,
+    pub high_rep_min_reps: f64,
+    pub high_rep_min_max_ratio: f64,
+    pub high_rep_slope: f64,
+    pub high_rep_offset: f64,
+    pub base_points_round_step: f64,
+    pub challenge_base_points: f64,
+    pub challenge_step_days: i64,
+    pub challenge_step_points: f64,
+    pub daily_variable_quests_count: usize,
+}
 
-/// In the high-rep difficulty denominator, `Unilateral` alone is capped at 3x rather than 7x
-/// (matching the original Google Sheet formula `IF(modifier="Unilateral", 3, mod_mult)`).
-pub const UNILATERAL_DIFFICULTY_CAP: f64 = 3.0;
+impl Default for ScoringSettings {
+    fn default() -> Self {
+        Self {
+            daily_goal_points: DEFAULT_DAILY_GOAL_POINTS,
+            added_load_factor: DEFAULT_ADDED_LOAD_FACTOR,
+            high_rep_min_reps: DEFAULT_HIGH_REP_MIN_REPS,
+            high_rep_min_max_ratio: DEFAULT_HIGH_REP_MIN_MAX_RATIO,
+            high_rep_slope: DEFAULT_HIGH_REP_SLOPE,
+            high_rep_offset: DEFAULT_HIGH_REP_OFFSET,
+            base_points_round_step: DEFAULT_BASE_POINTS_ROUND_STEP,
+            challenge_base_points: DEFAULT_CHALLENGE_BASE_POINTS,
+            challenge_step_days: DEFAULT_CHALLENGE_STEP_DAYS,
+            challenge_step_points: DEFAULT_CHALLENGE_STEP_POINTS,
+            daily_variable_quests_count: DEFAULT_DAILY_VARIABLE_QUESTS_COUNT,
+        }
+    }
+}
 
-/// Minimum raw reps required before the high-rep fatigue bonus can trigger.
-pub const HIGH_REP_MIN_REPS: f64 = 10.0;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExerciseKind {
+    Core,
+    Variation,
+}
 
-/// Minimum fraction of scaled personal max required for the high-rep fatigue bonus.
-pub const HIGH_REP_MIN_MAX_RATIO: f64 = 0.5;
-
-/// Starting daily points for `100 Days of Burpees`, increasing by `CHALLENGE_STEP_POINTS` every 10 days.
-pub const CHALLENGE_BASE_POINTS: f64 = 100.0;
-pub const CHALLENGE_STEP_DAYS: i64 = 10;
-pub const CHALLENGE_STEP_POINTS: f64 = 50.0;
-
-/// All 8 core exercises tracked in athlete Profiles (order matches Profiles columns).
-pub const CORE_EXERCISE_NAMES: [&str; 8] = [
-    "Push-ups",
-    "Dips",
-    "Pike Push-ups",
-    "Pull-ups",
-    "Chin-ups",
-    "Squats",
-    "Knee Raises",
-    "Hang (sec)",
-];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum BasePointsMode {
-    FixedTenths(u32), // stored as tenths to keep const-friendly (e.g. 80 = 8.0)
-    DynamicRelativeToGroupAvg,
+    Fixed,
+    Dynamic,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct CoreExerciseSpec {
-    pub name: &'static str,
-    pub mode: BasePointsMode,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MovementCategory {
+    Push,
+    Pull,
+    Legs,
+    Core,
 }
 
-pub const CORE_EXERCISES: [CoreExerciseSpec; 8] = [
-    CoreExerciseSpec {
-        name: "Chin-ups",
-        mode: BasePointsMode::FixedTenths(80), // 8.0
-    },
-    CoreExerciseSpec {
-        name: "Dips",
-        mode: BasePointsMode::FixedTenths(95), // 9.5
-    },
-    CoreExerciseSpec {
-        name: "Pike Push-ups",
-        mode: BasePointsMode::FixedTenths(90), // 9.0
-    },
-    CoreExerciseSpec {
-        name: "Push-ups",
-        mode: BasePointsMode::DynamicRelativeToGroupAvg,
-    },
-    CoreExerciseSpec {
-        name: "Pull-ups",
-        mode: BasePointsMode::DynamicRelativeToGroupAvg,
-    },
-    CoreExerciseSpec {
-        name: "Squats",
-        mode: BasePointsMode::DynamicRelativeToGroupAvg,
-    },
-    CoreExerciseSpec {
-        name: "Knee Raises",
-        mode: BasePointsMode::DynamicRelativeToGroupAvg,
-    },
-    CoreExerciseSpec {
-        name: "Hang (sec)",
-        mode: BasePointsMode::DynamicRelativeToGroupAvg,
-    },
-];
+impl MovementCategory {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Push => "push",
+            Self::Pull => "pull",
+            Self::Legs => "legs",
+            Self::Core => "core",
+        }
+    }
 
-#[derive(Debug, Clone, Copy)]
-pub struct VariationExerciseSpec {
-    pub name: &'static str,
-    pub base_exercise: &'static str,
+    pub fn parse_csv(raw: &str) -> Vec<MovementCategory> {
+        let mut out = Vec::new();
+        for tok in raw.split(',') {
+            let cat = match tok.trim().to_ascii_lowercase().as_str() {
+                "push" => Some(Self::Push),
+                "pull" => Some(Self::Pull),
+                "legs" => Some(Self::Legs),
+                "core" => Some(Self::Core),
+                _ => None,
+            };
+            if let Some(c) = cat {
+                if !out.contains(&c) {
+                    out.push(c);
+                }
+            }
+        }
+        out
+    }
+
+    pub fn to_csv(cats: &[MovementCategory]) -> String {
+        cats.iter()
+            .map(MovementCategory::as_str)
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExerciseConfig {
+    pub id: i64,
+    pub name: String,
+    pub kind: ExerciseKind,
+    pub base_points_mode: BasePointsMode,
+    pub fixed_base_points: Option<f64>,
+    pub base_exercise: Option<String>,
     pub variation_scaler: f64,
-    pub is_muscle_up: bool,
+    pub secondary_base_exercise: Option<String>,
+    pub secondary_weight: Option<f64>,
+    pub categories: Vec<MovementCategory>,
+    pub sort_order: i64,
+    pub is_active: bool,
 }
 
-pub const VARIATION_EXERCISES: [VariationExerciseSpec; 10] = [
-    VariationExerciseSpec {
-        name: "Archer Push-ups",
-        base_exercise: "Push-ups",
-        variation_scaler: 3.0,
-        is_muscle_up: false,
-    },
-    VariationExerciseSpec {
-        name: "Calf Raises",
-        base_exercise: "Squats",
-        variation_scaler: 0.4,
-        is_muscle_up: false,
-    },
-    VariationExerciseSpec {
-        name: "Cossack Squat",
-        base_exercise: "Squats",
-        variation_scaler: 1.5,
-        is_muscle_up: false,
-    },
-    VariationExerciseSpec {
-        name: "Leg Raises",
-        base_exercise: "Knee Raises",
-        variation_scaler: 2.2,
-        is_muscle_up: false,
-    },
-    VariationExerciseSpec {
-        name: "Muscle-ups",
-        base_exercise: "Pull-ups",
-        variation_scaler: 2.0,
-        is_muscle_up: true,
-    },
-    VariationExerciseSpec {
-        name: "Pistol Squat",
-        base_exercise: "Squats",
-        variation_scaler: 7.0,
-        is_muscle_up: false,
-    },
-    VariationExerciseSpec {
-        name: "Pseudo Planch PU",
-        base_exercise: "Push-ups",
-        variation_scaler: 3.0,
-        is_muscle_up: false,
-    },
-    VariationExerciseSpec {
-        name: "Single-Leg Bridge",
-        base_exercise: "Squats",
-        variation_scaler: 2.0,
-        is_muscle_up: false,
-    },
-    VariationExerciseSpec {
-        name: "Wall Handstand PU",
-        base_exercise: "Pike Push-ups",
-        variation_scaler: 3.0,
-        is_muscle_up: false,
-    },
-    VariationExerciseSpec {
-        name: "Wide Inverted Row",
-        base_exercise: "Pull-ups",
-        variation_scaler: 1.0,
-        is_muscle_up: false,
-    },
-];
+impl ExerciseConfig {
+    pub fn is_composite(&self) -> bool {
+        self.secondary_base_exercise
+            .as_deref()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false)
+            && self.secondary_weight.unwrap_or(0.0) > 0.0
+    }
+}
 
-/// Display order of all 18 selectable exercises (matches Settings!A5:A22).
-pub const ALL_EXERCISE_NAMES: [&str; 18] = [
-    "Chin-ups",
-    "Dips",
-    "Pike Push-ups",
-    "Push-ups",
-    "Pull-ups",
-    "Squats",
-    "Knee Raises",
-    "Hang (sec)",
-    "Archer Push-ups",
-    "Calf Raises",
-    "Cossack Squat",
-    "Leg Raises",
-    "Muscle-ups",
-    "Pistol Squat",
-    "Pseudo Planch PU",
-    "Single-Leg Bridge",
-    "Wall Handstand PU",
-    "Wide Inverted Row",
-];
-
-#[derive(Debug, Clone, Copy)]
-pub struct ModifierSpec {
-    pub name: &'static str,
-    pub label: &'static str,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModifierConfig {
+    pub id: i64,
+    pub name: String,
     pub multiplier: f64,
+    pub standalone_difficulty_cap: Option<f64>,
+    pub sort_order: i64,
+    pub is_active: bool,
 }
 
-pub const MODIFIERS: [ModifierSpec; 5] = [
-    ModifierSpec {
-        name: "Standard",
-        label: "Standard (1x)",
-        multiplier: 1.0,
-    },
-    ModifierSpec {
-        name: "Explosive",
-        label: "Explosive (2x)",
-        multiplier: 2.0,
-    },
-    ModifierSpec {
-        name: "Rings",
-        label: "Rings (2x)",
-        multiplier: 2.0,
-    },
-    ModifierSpec {
-        name: "Assisted Unilat",
-        label: "Assisted Unilat (3x)",
-        multiplier: 3.0,
-    },
-    ModifierSpec {
-        name: "Unilateral",
-        label: "Unilateral (7x)",
-        multiplier: 7.0,
-    },
-];
+impl ModifierConfig {
+    pub fn display_label(&self) -> String {
+        let m = self.multiplier;
+        let mult_str = if (m - m.round()).abs() < 1e-6 {
+            format!("{}", m.round() as i64)
+        } else if (m * 10.0 - (m * 10.0).round()).abs() < 1e-6 {
+            format!("{m:.1}")
+        } else {
+            format!("{m:.2}")
+        };
+        format!("{} ({mult_str}x)", self.name)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScoringConfig {
+    pub settings: ScoringSettings,
+    pub exercises: Vec<ExerciseConfig>,
+    pub modifiers: Vec<ModifierConfig>,
+}
+
+impl Default for ScoringConfig {
+    fn default() -> Self {
+        let core = |id: i64,
+                    name: &str,
+                    mode: BasePointsMode,
+                    fixed: Option<f64>,
+                    cats: &[MovementCategory],
+                    sort_order: i64| ExerciseConfig {
+            id,
+            name: name.to_string(),
+            kind: ExerciseKind::Core,
+            base_points_mode: mode,
+            fixed_base_points: fixed,
+            base_exercise: None,
+            variation_scaler: 1.0,
+            secondary_base_exercise: None,
+            secondary_weight: None,
+            categories: cats.to_vec(),
+            sort_order,
+            is_active: true,
+        };
+
+        let var = |id: i64,
+                   name: &str,
+                   base_ex: &str,
+                   scaler: f64,
+                   sec_ex: Option<&str>,
+                   sec_weight: Option<f64>,
+                   cats: &[MovementCategory],
+                   sort_order: i64| ExerciseConfig {
+            id,
+            name: name.to_string(),
+            kind: ExerciseKind::Variation,
+            base_points_mode: BasePointsMode::Dynamic,
+            fixed_base_points: None,
+            base_exercise: Some(base_ex.to_string()),
+            variation_scaler: scaler,
+            secondary_base_exercise: sec_ex.map(ToOwned::to_owned),
+            secondary_weight: sec_weight,
+            categories: cats.to_vec(),
+            sort_order,
+            is_active: true,
+        };
+
+        let exercises = vec![
+            core(1, "Push-ups", BasePointsMode::Dynamic, None, &[MovementCategory::Push], 1),
+            core(2, "Dips", BasePointsMode::Fixed, Some(9.5), &[MovementCategory::Push], 2),
+            core(3, "Pike Push-ups", BasePointsMode::Fixed, Some(9.0), &[MovementCategory::Push], 3),
+            core(4, "Pull-ups", BasePointsMode::Dynamic, None, &[MovementCategory::Pull], 4),
+            core(5, "Chin-ups", BasePointsMode::Fixed, Some(8.0), &[MovementCategory::Pull], 5),
+            core(6, "Squats", BasePointsMode::Dynamic, None, &[MovementCategory::Legs], 6),
+            core(7, "Knee Raises", BasePointsMode::Dynamic, None, &[MovementCategory::Core], 7),
+            core(8, "Hang (sec)", BasePointsMode::Dynamic, None, &[MovementCategory::Pull], 8),
+            var(9, "Archer Push-ups", "Push-ups", 3.0, None, None, &[MovementCategory::Push], 11),
+            var(10, "Calf Raises", "Squats", 0.4, None, None, &[MovementCategory::Legs], 12),
+            var(11, "Cossack Squat", "Squats", 1.5, None, None, &[MovementCategory::Legs], 13),
+            var(12, "Leg Raises", "Knee Raises", 2.2, None, None, &[MovementCategory::Core], 14),
+            var(
+                13,
+                "Muscle-ups",
+                "Pull-ups",
+                2.0,
+                Some("Dips"),
+                Some(1.0),
+                &[MovementCategory::Pull, MovementCategory::Push],
+                15,
+            ),
+            var(14, "Pistol Squat", "Squats", 7.0, None, None, &[MovementCategory::Legs], 16),
+            var(15, "Pseudo Planch PU", "Push-ups", 3.0, None, None, &[MovementCategory::Push], 17),
+            var(16, "Single-Leg Bridge", "Squats", 2.0, None, None, &[MovementCategory::Legs], 18),
+            var(17, "Wall Handstand PU", "Pike Push-ups", 3.0, None, None, &[MovementCategory::Push], 19),
+            var(18, "Wide Inverted Row", "Pull-ups", 1.0, None, None, &[MovementCategory::Pull], 20),
+        ];
+
+        let modifiers = vec![
+            ModifierConfig {
+                id: 1,
+                name: "Standard".to_string(),
+                multiplier: 1.0,
+                standalone_difficulty_cap: None,
+                sort_order: 1,
+                is_active: true,
+            },
+            ModifierConfig {
+                id: 2,
+                name: "Explosive".to_string(),
+                multiplier: 2.0,
+                standalone_difficulty_cap: None,
+                sort_order: 2,
+                is_active: true,
+            },
+            ModifierConfig {
+                id: 3,
+                name: "Rings".to_string(),
+                multiplier: 2.0,
+                standalone_difficulty_cap: None,
+                sort_order: 3,
+                is_active: true,
+            },
+            ModifierConfig {
+                id: 4,
+                name: "Assisted Unilat".to_string(),
+                multiplier: 3.0,
+                standalone_difficulty_cap: None,
+                sort_order: 4,
+                is_active: true,
+            },
+            ModifierConfig {
+                id: 5,
+                name: "Unilateral".to_string(),
+                multiplier: 7.0,
+                standalone_difficulty_cap: Some(3.0),
+                sort_order: 5,
+                is_active: true,
+            },
+        ];
+
+        Self {
+            settings: ScoringSettings::default(),
+            exercises,
+            modifiers,
+        }
+    }
+}
+
+impl ScoringConfig {
+    pub fn core_exercises(&self) -> Vec<&ExerciseConfig> {
+        let mut out: Vec<&ExerciseConfig> = self
+            .exercises
+            .iter()
+            .filter(|e| e.kind == ExerciseKind::Core)
+            .collect();
+        out.sort_by_key(|e| (e.sort_order, e.id));
+        out
+    }
+
+    pub fn active_core_exercises(&self) -> Vec<&ExerciseConfig> {
+        let mut out: Vec<&ExerciseConfig> = self
+            .exercises
+            .iter()
+            .filter(|e| e.is_active && e.kind == ExerciseKind::Core)
+            .collect();
+        out.sort_by_key(|e| (e.sort_order, e.id));
+        out
+    }
+
+    pub fn active_variation_exercises(&self) -> Vec<&ExerciseConfig> {
+        let mut out: Vec<&ExerciseConfig> = self
+            .exercises
+            .iter()
+            .filter(|e| e.is_active && e.kind == ExerciseKind::Variation)
+            .collect();
+        out.sort_by_key(|e| (e.sort_order, e.id));
+        out
+    }
+
+    pub fn active_exercises(&self) -> Vec<&ExerciseConfig> {
+        let mut out = self.active_core_exercises();
+        out.extend(self.active_variation_exercises());
+        out
+    }
+
+    pub fn active_modifiers(&self) -> Vec<&ModifierConfig> {
+        let mut out: Vec<&ModifierConfig> = self.modifiers.iter().filter(|m| m.is_active).collect();
+        out.sort_by_key(|m| (m.sort_order, m.id));
+        out
+    }
+
+    pub fn find_exercise(&self, name: &str) -> Option<&ExerciseConfig> {
+        self.exercises.iter().find(|e| e.name == name)
+    }
+
+    pub fn is_core_exercise(&self, name: &str) -> bool {
+        self.find_exercise(name)
+            .map(|e| e.kind == ExerciseKind::Core)
+            .unwrap_or(false)
+    }
+
+    pub fn find_modifier(&self, raw: &str) -> Option<&ModifierConfig> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        // 1. Exact case-insensitive match on name or display_label()
+        if let Some(m) = self.modifiers.iter().find(|m| {
+            trimmed.eq_ignore_ascii_case(&m.name)
+                || trimmed.eq_ignore_ascii_case(&m.display_label())
+        }) {
+            return Some(m);
+        }
+        // 2. Historical typo support from Prototype sheet ("Assisted Unilateral")
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.contains("assisted unilat") {
+            if let Some(m) = self
+                .modifiers
+                .iter()
+                .find(|m| m.name.eq_ignore_ascii_case("Assisted Unilat"))
+            {
+                return Some(m);
+            }
+        }
+        // 3. Longest-name substring match so e.g. "Unilateral" never shadows "Assisted Unilat"
+        let mut candidates: Vec<&ModifierConfig> = self
+            .modifiers
+            .iter()
+            .filter(|m| lower.contains(&m.name.to_ascii_lowercase()))
+            .collect();
+        candidates.sort_by(|a, b| b.name.len().cmp(&a.name.len()));
+        candidates.into_iter().next()
+    }
+
+    pub fn default_exercise_name(&self) -> &str {
+        if let Some(pu) = self
+            .active_core_exercises()
+            .into_iter()
+            .find(|e| e.name == "Push-ups")
+        {
+            return &pu.name;
+        }
+        if let Some(first_core) = self.active_core_exercises().into_iter().next() {
+            return &first_core.name;
+        }
+        if let Some(first_any) = self.active_exercises().into_iter().next() {
+            return &first_any.name;
+        }
+        "Push-ups"
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AthleteMaxes {
@@ -247,36 +431,30 @@ pub fn mround(value: f64, step: f64) -> f64 {
 }
 
 /// Look up the base core exercise and variation scaler for any exercise name.
-pub fn resolve_exercise_spec(exercise: &str) -> (&'static str, f64, bool) {
-    for core in CORE_EXERCISES {
-        if core.name == exercise {
-            return (core.name, 1.0, false);
+pub fn resolve_exercise_spec<'a>(config: &'a ScoringConfig, exercise: &str) -> (&'a str, f64) {
+    if let Some(ex) = config.find_exercise(exercise) {
+        match ex.kind {
+            ExerciseKind::Core => (&ex.name, 1.0),
+            ExerciseKind::Variation => {
+                let base = ex.base_exercise.as_deref().unwrap_or("Unknown");
+                (base, ex.variation_scaler)
+            }
         }
+    } else {
+        ("Unknown", 1.0)
     }
-    for var in VARIATION_EXERCISES {
-        if var.name == exercise {
-            return (var.base_exercise, var.variation_scaler, var.is_muscle_up);
-        }
-    }
-    ("Unknown", 1.0, false)
 }
 
 /// Look up the multiplier for a single modifier token (supports short names and "(2x)" suffixes).
-pub fn modifier_multiplier(raw: &str) -> f64 {
+pub fn modifier_multiplier(config: &ScoringConfig, raw: &str) -> f64 {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("Standard") {
         return 1.0;
     }
-    for m in MODIFIERS {
-        if trimmed.eq_ignore_ascii_case(m.name)
-            || trimmed.eq_ignore_ascii_case(m.label)
-            || trimmed.contains(m.name)
-        {
-            return m.multiplier;
-        }
+    if let Some(m) = config.find_modifier(trimmed) {
+        return m.multiplier;
     }
-    // Historical typo support from Prototype sheet ("Assisted Unilateral")
-    if trimmed.contains("Assisted Unilat") {
+    if trimmed.to_ascii_lowercase().contains("assisted unilat") {
         return 3.0;
     }
     1.0
@@ -296,68 +474,98 @@ pub fn parse_modifiers(raw: &str) -> Vec<String> {
     out
 }
 
-/// Compute base points for all 18 exercises given the active tournament athletes' core maxes.
+/// Compute base points for all exercises in `config` given the active tournament athletes' core maxes.
 ///
-/// Hybrid rule (`Settings!B5:B22`):
-/// - `Chin-ups` (8.0), `Dips` (9.5), `Pike Push-ups` (9.0) are fixed.
-/// - `Push-ups`, `Pull-ups`, `Squats`, `Knee Raises`, `Hang (sec)` are computed dynamically as
-///   `MROUND(max_avg / avg, 0.5)` over all positive athlete maxes.
-/// - Variations equal `base_exercise_points * variation_scaler`, except `Muscle-ups` which equals
-///   `2 * Pull-ups_base + Dips_base`.
-pub fn compute_base_points(athletes: &[AthleteMaxes]) -> HashMap<String, f64> {
+/// Hybrid rule:
+/// - `Fixed` core exercises use `fixed_base_points`.
+/// - `Dynamic` core exercises compute `MROUND(max_avg / avg, base_points_round_step)` over all positive
+///   athlete maxes (`max_avg` computed over active dynamic core exercises, falling back to all dynamic
+///   core exercises if none are active).
+/// - Variations equal `base_exercise_points * variation_scaler`, or
+///   `base_exercise_points * variation_scaler + secondary_base_points * secondary_weight` for composite variations.
+pub fn compute_base_points(
+    config: &ScoringConfig,
+    athletes: &[AthleteMaxes],
+) -> HashMap<String, f64> {
     let mut result = HashMap::new();
+    let step = config.settings.base_points_round_step.max(1e-6);
 
     // 1. Fixed core exercises
-    for core in CORE_EXERCISES {
-        if let BasePointsMode::FixedTenths(tenths) = core.mode {
-            result.insert(core.name.to_string(), (tenths as f64) / 10.0);
-        }
+    for ex in config
+        .exercises
+        .iter()
+        .filter(|e| e.kind == ExerciseKind::Core && e.base_points_mode == BasePointsMode::Fixed)
+    {
+        result.insert(ex.name.clone(), ex.fixed_base_points.unwrap_or(1.0));
     }
 
     // 2. Dynamic core exercises
-    let mut dynamic_avgs: Vec<(&'static str, f64)> = Vec::new();
-    for core in CORE_EXERCISES {
-        if core.mode == BasePointsMode::DynamicRelativeToGroupAvg {
-            let mut sum = 0.0;
-            let mut count = 0usize;
-            for athlete in athletes {
-                if let Some(Some(val)) = athlete.maxes.get(core.name) {
-                    if *val > 0.0 {
-                        sum += *val;
-                        count += 1;
-                    }
+    let mut dynamic_avgs: Vec<(&ExerciseConfig, f64)> = Vec::new();
+    for ex in config
+        .exercises
+        .iter()
+        .filter(|e| e.kind == ExerciseKind::Core && e.base_points_mode == BasePointsMode::Dynamic)
+    {
+        let mut sum = 0.0;
+        let mut count = 0usize;
+        for athlete in athletes {
+            if let Some(Some(val)) = athlete.maxes.get(&ex.name) {
+                if *val > 0.0 {
+                    sum += *val;
+                    count += 1;
                 }
             }
-            let avg = if count > 0 { sum / (count as f64) } else { 0.0 };
-            dynamic_avgs.push((core.name, avg));
         }
+        let avg = if count > 0 { sum / (count as f64) } else { 0.0 };
+        dynamic_avgs.push((ex, avg));
     }
 
-    let max_avg = dynamic_avgs
+    let active_max_avg = dynamic_avgs
         .iter()
+        .filter(|(ex, _)| ex.is_active)
         .map(|(_, avg)| *avg)
         .fold(0.0_f64, f64::max);
+    let max_avg = if active_max_avg > 0.0 {
+        active_max_avg
+    } else {
+        dynamic_avgs
+            .iter()
+            .map(|(_, avg)| *avg)
+            .fold(0.0_f64, f64::max)
+    };
 
-    for (name, avg) in dynamic_avgs {
+    for (ex, avg) in dynamic_avgs {
         let base = if avg > 0.0 && max_avg > 0.0 {
-            mround(max_avg / avg, 0.5)
+            mround(max_avg / avg, step)
         } else {
             1.0
         };
-        result.insert(name.to_string(), base);
+        result.insert(ex.name.clone(), base);
     }
 
     // 3. Variations
-    let pull_base = *result.get("Pull-ups").unwrap_or(&8.0);
-    let dips_base = *result.get("Dips").unwrap_or(&9.5);
-    for var in VARIATION_EXERCISES {
-        let val = if var.is_muscle_up {
-            2.0 * pull_base + dips_base
+    for ex in config
+        .exercises
+        .iter()
+        .filter(|e| e.kind == ExerciseKind::Variation)
+    {
+        let primary_base = ex
+            .base_exercise
+            .as_deref()
+            .and_then(|b| result.get(b).copied())
+            .unwrap_or(1.0);
+        let val = if ex.is_composite() {
+            let sec_base = ex
+                .secondary_base_exercise
+                .as_deref()
+                .and_then(|b| result.get(b).copied())
+                .unwrap_or(0.0);
+            let sec_w = ex.secondary_weight.unwrap_or(0.0);
+            primary_base * ex.variation_scaler + sec_base * sec_w
         } else {
-            let b = *result.get(var.base_exercise).unwrap_or(&1.0);
-            b * var.variation_scaler
+            primary_base * ex.variation_scaler
         };
-        result.insert(var.name.to_string(), val);
+        result.insert(ex.name.clone(), val);
     }
 
     result
@@ -366,11 +574,21 @@ pub fn compute_base_points(athletes: &[AthleteMaxes]) -> HashMap<String, f64> {
 /// Compute personal scaling factors `(athlete_id, exercise_name) -> Option<f64>`.
 ///
 /// For each core exercise: `group_max(ex) / athlete_max(ex)` when `athlete_max > 0`, else `None`.
-/// Variations inherit their base exercise's scaler (Oliver's `Calf Raises` is normalized to the
-/// standard `Squats` scaler). `Muscle-ups` uses `(2 * pull_scaler + dip_scaler) / 3`.
-pub fn compute_personal_scalers(athletes: &[AthleteMaxes]) -> HashMap<(i64, String), Option<f64>> {
-    let mut group_max: HashMap<&'static str, f64> = HashMap::new();
-    for core_name in CORE_EXERCISE_NAMES {
+/// Variations inherit their base exercise's scaler; composite variations compute the weighted
+/// average of primary and secondary scalers.
+pub fn compute_personal_scalers(
+    config: &ScoringConfig,
+    athletes: &[AthleteMaxes],
+) -> HashMap<(i64, String), Option<f64>> {
+    let core_names: Vec<&str> = config
+        .exercises
+        .iter()
+        .filter(|e| e.kind == ExerciseKind::Core)
+        .map(|e| e.name.as_str())
+        .collect();
+
+    let mut group_max: HashMap<&str, f64> = HashMap::new();
+    for &core_name in &core_names {
         let max_val = athletes
             .iter()
             .filter_map(|a| a.maxes.get(core_name).copied().flatten())
@@ -382,7 +600,7 @@ pub fn compute_personal_scalers(athletes: &[AthleteMaxes]) -> HashMap<(i64, Stri
     let mut scalers: HashMap<(i64, String), Option<f64>> = HashMap::new();
 
     for athlete in athletes {
-        for core_name in CORE_EXERCISE_NAMES {
+        for &core_name in &core_names {
             let gmax = *group_max.get(core_name).unwrap_or(&0.0);
             let scaler = match athlete.maxes.get(core_name).copied().flatten() {
                 Some(amax) if amax > 0.0 && gmax > 0.0 => Some(gmax / amax),
@@ -391,27 +609,34 @@ pub fn compute_personal_scalers(athletes: &[AthleteMaxes]) -> HashMap<(i64, Stri
             scalers.insert((athlete.athlete_id, core_name.to_string()), scaler);
         }
 
-        for var in VARIATION_EXERCISES {
-            let scaler = if var.is_muscle_up {
-                let pull = scalers
-                    .get(&(athlete.athlete_id, "Pull-ups".to_string()))
-                    .copied()
+        for ex in config
+            .exercises
+            .iter()
+            .filter(|e| e.kind == ExerciseKind::Variation)
+        {
+            let primary_scaler = ex
+                .base_exercise
+                .as_deref()
+                .and_then(|b| scalers.get(&(athlete.athlete_id, b.to_string())).copied())
+                .flatten();
+
+            let scaler = if ex.is_composite() {
+                let sec_scaler = ex
+                    .secondary_base_exercise
+                    .as_deref()
+                    .and_then(|b| scalers.get(&(athlete.athlete_id, b.to_string())).copied())
                     .flatten();
-                let dips = scalers
-                    .get(&(athlete.athlete_id, "Dips".to_string()))
-                    .copied()
-                    .flatten();
-                match (pull, dips) {
-                    (Some(p), Some(d)) => Some((2.0 * p + d) / 3.0),
+                let w1 = ex.variation_scaler;
+                let w2 = ex.secondary_weight.unwrap_or(0.0);
+                let w_sum = w1 + w2;
+                match (primary_scaler, sec_scaler) {
+                    (Some(s1), Some(s2)) if w_sum > 0.0 => Some((w1 * s1 + w2 * s2) / w_sum),
                     _ => None,
                 }
             } else {
-                scalers
-                    .get(&(athlete.athlete_id, var.base_exercise.to_string()))
-                    .copied()
-                    .flatten()
+                primary_scaler
             };
-            scalers.insert((athlete.athlete_id, var.name.to_string()), scaler);
+            scalers.insert((athlete.athlete_id, ex.name.clone()), scaler);
         }
     }
 
@@ -420,13 +645,14 @@ pub fn compute_personal_scalers(athletes: &[AthleteMaxes]) -> HashMap<(i64, Stri
 
 /// Compute Effective Reps for a single logged set (port of `Logs!G`).
 pub fn compute_effective_reps(
+    config: &ScoringConfig,
     exercise: &str,
     reps: f64,
     modifiers: &[String],
     added_load_pct_bw: f64,
     athlete_base_max: Option<f64>,
 ) -> (f64, f64, f64, f64, f64, bool) {
-    let (_, variation_scaler, _) = resolve_exercise_spec(exercise);
+    let (_, variation_scaler) = resolve_exercise_spec(config, exercise);
     let active_mods: Vec<&str> = modifiers
         .iter()
         .map(|s| s.trim())
@@ -438,16 +664,18 @@ pub fn compute_effective_reps(
     } else {
         active_mods
             .iter()
-            .map(|m| modifier_multiplier(m))
+            .map(|m| modifier_multiplier(config, m))
             .product::<f64>()
     };
 
-    let load_scaler = 1.0 + added_load_pct_bw.max(0.0) * ADDED_LOAD_FACTOR;
+    let load_scaler = 1.0 + added_load_pct_bw.max(0.0) * config.settings.added_load_factor;
     let total_mod = mod_mult * load_scaler;
 
-    let difficulty_mod = if active_mods.len() == 1 && active_mods[0].eq_ignore_ascii_case("Unilateral")
-    {
-        UNILATERAL_DIFFICULTY_CAP
+    let difficulty_mod = if active_mods.len() == 1 {
+        config
+            .find_modifier(active_mods[0])
+            .and_then(|m| m.standalone_difficulty_cap)
+            .unwrap_or(mod_mult)
     } else {
         mod_mult
     };
@@ -460,11 +688,15 @@ pub fn compute_effective_reps(
         0.0
     };
 
-    let high_rep_bonus_applied =
-        reps >= HIGH_REP_MIN_REPS && scaled_max > 0.0 && reps >= HIGH_REP_MIN_MAX_RATIO * scaled_max;
+    let high_rep_bonus_applied = reps >= config.settings.high_rep_min_reps
+        && scaled_max > 0.0
+        && reps >= config.settings.high_rep_min_max_ratio * scaled_max;
 
     let base_calc = if high_rep_bonus_applied {
-        reps * (1.0 + ((reps / scaled_max) * 0.5 - 0.05))
+        let bonus_pct = ((reps / scaled_max) * config.settings.high_rep_slope
+            - config.settings.high_rep_offset)
+            .max(0.0);
+        reps * (1.0 + bonus_pct)
     } else {
         reps
     };
@@ -482,6 +714,7 @@ pub fn compute_effective_reps(
 
 /// Full scoring breakdown for a single set (used for live HTMX preview and set insertion).
 pub fn score_set(
+    config: &ScoringConfig,
     athlete_id: i64,
     exercise: &str,
     reps: f64,
@@ -489,7 +722,7 @@ pub fn score_set(
     added_load_pct_bw: f64,
     athletes: &[AthleteMaxes],
 ) -> SetScoreBreakdown {
-    let (base_exercise, _, _) = resolve_exercise_spec(exercise);
+    let (base_exercise, _) = resolve_exercise_spec(config, exercise);
     let athlete_base_max = athletes
         .iter()
         .find(|a| a.athlete_id == athlete_id)
@@ -503,6 +736,7 @@ pub fn score_set(
         scaled_max,
         high_rep_bonus_applied,
     ) = compute_effective_reps(
+        config,
         exercise,
         reps,
         modifiers,
@@ -510,8 +744,8 @@ pub fn score_set(
         athlete_base_max,
     );
 
-    let base_points_map = compute_base_points(athletes);
-    let scalers_map = compute_personal_scalers(athletes);
+    let base_points_map = compute_base_points(config, athletes);
+    let scalers_map = compute_personal_scalers(config, athletes);
     let base_points = *base_points_map.get(exercise).unwrap_or(&0.0);
     let personal_scaler = scalers_map
         .get(&(athlete_id, exercise.to_string()))
@@ -533,15 +767,21 @@ pub fn score_set(
     }
 }
 
-/// Points-per-Exercise display value (`MROUND(personal_scaler * base_points, 0.5)`).
-pub fn points_per_exercise_display(base_points: f64, personal_scaler: f64) -> f64 {
-    mround(personal_scaler * base_points, 0.5)
+/// Points-per-Exercise display value (`MROUND(personal_scaler * base_points, base_points_round_step)`).
+pub fn points_per_exercise_display(
+    config: &ScoringConfig,
+    base_points: f64,
+    personal_scaler: f64,
+) -> f64 {
+    mround(
+        personal_scaler * base_points,
+        config.settings.base_points_round_step.max(1e-6),
+    )
 }
 
 /// Convert a Gregorian `(year, month, day)` date to the Excel / Google Sheets serial number
 /// (epoch `1899-12-30`, so `2026-12-16` == `46372`).
 pub fn ymd_to_excel_serial(year: i32, month: u32, day: u32) -> i64 {
-    // Howard Hinnant's days_from_civil algorithm: days since 1970-01-01
     fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
         let y = y - if m <= 2 { 1 } else { 0 };
         let era = if y >= 0 { y } else { y - 399 } / 400;
@@ -550,7 +790,6 @@ pub fn ymd_to_excel_serial(year: i32, month: u32, day: u32) -> i64 {
         let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
         era * 146097 + doe - 719468
     }
-    // 1899-12-30 is -25569 days from 1970-01-01
     days_from_civil(year as i64, month as i64, day as i64) + 25569
 }
 
@@ -575,63 +814,59 @@ pub fn select_daily_variable_quests(
 }
 
 /// Compute points awarded for completing `day_number` (1-indexed) of `100 Days of Burpees`.
-/// Days 1-9: 100 pts, Days 10-19: 150 pts, Days 20-29: 200 pts, Days 30-39: 250 pts, etc.
-pub fn compute_challenge_day_points(day_number: i64) -> f64 {
-    let tier = (day_number.max(0) / CHALLENGE_STEP_DAYS) as f64;
-    CHALLENGE_BASE_POINTS + tier * CHALLENGE_STEP_POINTS
+pub fn compute_challenge_day_points(settings: &ScoringSettings, day_number: i64) -> f64 {
+    let step_days = settings.challenge_step_days.max(1);
+    let tier = (day_number.max(0) / step_days) as f64;
+    settings.challenge_base_points + tier * settings.challenge_step_points
 }
 
-/// Compute live daily goal status and displayed streak (`stored_streak + 1` if today's points >= 500).
-pub fn compute_live_streak(stored_streak: i64, today_points: f64) -> (bool, i64) {
-    let goal_met = today_points >= DAILY_GOAL_POINTS;
+/// Compute live daily goal status and displayed streak (`stored_streak + 1` if today's points >= daily goal).
+pub fn compute_live_streak(
+    settings: &ScoringSettings,
+    stored_streak: i64,
+    today_points: f64,
+) -> (bool, i64) {
+    let goal_met = today_points >= settings.daily_goal_points;
     let display_streak = stored_streak + if goal_met { 1 } else { 0 };
     (goal_met, display_streak)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MovementCategory {
-    Push,
-    Pull,
-    Legs,
-    Core,
-}
-
 /// Classify any exercise into movement categories (used by the `Full Body Athlete` quest tracker).
-pub fn exercise_categories(exercise: &str) -> &'static [MovementCategory] {
-    match exercise {
-        "Push-ups" | "Dips" | "Pike Push-ups" | "Archer Push-ups" | "Pseudo Planch PU"
-        | "Wall Handstand PU" => &[MovementCategory::Push],
-        "Pull-ups" | "Chin-ups" | "Wide Inverted Row" | "Hang (sec)" => &[MovementCategory::Pull],
-        "Muscle-ups" => &[MovementCategory::Pull, MovementCategory::Push],
-        "Squats" | "Calf Raises" | "Cossack Squat" | "Pistol Squat" | "Single-Leg Bridge" => {
-            &[MovementCategory::Legs]
-        }
-        "Knee Raises" | "Leg Raises" => &[MovementCategory::Core],
-        _ => &[],
-    }
+pub fn exercise_categories(config: &ScoringConfig, exercise: &str) -> Vec<MovementCategory> {
+    config
+        .find_exercise(exercise)
+        .map(|e| e.categories.clone())
+        .unwrap_or_default()
 }
 
 /// Compute the minimum integer reps in a single set required to trigger the high-rep fatigue bonus.
 pub fn high_rep_bonus_threshold(
+    config: &ScoringConfig,
     exercise: &str,
     modifiers: &[String],
     added_load_pct_bw: f64,
     athlete_base_max: Option<f64>,
 ) -> Option<u32> {
-    let (_, variation_scaler, _, _, scaled_max, _) =
-        compute_effective_reps(exercise, 1.0, modifiers, added_load_pct_bw, athlete_base_max);
-    let _ = variation_scaler;
+    let (_, _, _, _, scaled_max, _) = compute_effective_reps(
+        config,
+        exercise,
+        1.0,
+        modifiers,
+        added_load_pct_bw,
+        athlete_base_max,
+    );
     if scaled_max <= 0.0 {
         return None;
     }
-    let threshold = (HIGH_REP_MIN_MAX_RATIO * scaled_max)
+    let threshold = (config.settings.high_rep_min_max_ratio * scaled_max)
         .ceil()
-        .max(HIGH_REP_MIN_REPS);
+        .max(config.settings.high_rep_min_reps);
     Some(threshold as u32)
 }
 
-/// Find the smallest integer reps `r in 1..=500` in a single set that scores at least `target_points`.
+/// Find the smallest integer reps `r in 1..=2000` in a single set that scores at least `target_points`.
 pub fn reps_needed_for_points(
+    config: &ScoringConfig,
     athlete_id: i64,
     exercise: &str,
     modifiers: &[String],
@@ -642,8 +877,9 @@ pub fn reps_needed_for_points(
     if target_points <= 0.0 {
         return Some(0);
     }
-    for r in 1..=500 {
+    for r in 1..=2000 {
         let b = score_set(
+            config,
             athlete_id,
             exercise,
             r as f64,
@@ -662,6 +898,17 @@ pub fn reps_needed_for_points(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const FIXTURE_CORE_NAMES: [&str; 8] = [
+        "Push-ups",
+        "Dips",
+        "Pike Push-ups",
+        "Pull-ups",
+        "Chin-ups",
+        "Squats",
+        "Knee Raises",
+        "Hang (sec)",
+    ];
 
     fn fixture_athletes() -> Vec<AthleteMaxes> {
         let rows: [(&str, [f64; 8]); 11] = [
@@ -682,9 +929,9 @@ mod tests {
             .enumerate()
             .map(|(idx, (name, vals))| {
                 let mut maxes = HashMap::new();
-                for (c_idx, core_name) in CORE_EXERCISE_NAMES.iter().enumerate() {
+                for (c_idx, core_name) in FIXTURE_CORE_NAMES.iter().enumerate() {
                     let v = vals[c_idx];
-                    maxes.insert(core_name.to_string(), if v > 0.0 { Some(v) } else { None });
+                    maxes.insert((*core_name).to_string(), if v > 0.0 { Some(v) } else { None });
                 }
                 AthleteMaxes {
                     athlete_id: (idx + 1) as i64,
@@ -697,8 +944,9 @@ mod tests {
 
     #[test]
     fn test_base_points_match_settings_sheet() {
+        let cfg = ScoringConfig::default();
         let athletes = fixture_athletes();
-        let bp = compute_base_points(&athletes);
+        let bp = compute_base_points(&cfg, &athletes);
         assert_eq!(bp["Chin-ups"], 8.0);
         assert_eq!(bp["Dips"], 9.5);
         assert_eq!(bp["Pike Push-ups"], 9.0);
@@ -714,9 +962,10 @@ mod tests {
 
     #[test]
     fn test_points_per_exercise_matrix_and_oliver_calf_raises_normalized() {
+        let cfg = ScoringConfig::default();
         let athletes = fixture_athletes();
-        let bp = compute_base_points(&athletes);
-        let scalers = compute_personal_scalers(&athletes);
+        let bp = compute_base_points(&cfg, &athletes);
+        let scalers = compute_personal_scalers(&cfg, &athletes);
 
         let ppe = |name: &str, ex: &str| -> Option<f64> {
             let id = athletes
@@ -728,7 +977,7 @@ mod tests {
                 .get(&(id, ex.to_string()))
                 .copied()
                 .flatten()
-                .map(|s| points_per_exercise_display(bp[ex], s))
+                .map(|s| points_per_exercise_display(&cfg, bp[ex], s))
         };
 
         assert_eq!(ppe("Seb", "Chin-ups"), Some(9.5));
@@ -742,12 +991,14 @@ mod tests {
 
     #[test]
     fn test_effective_reps_and_2026_12_16_totals() {
+        let cfg = ScoringConfig::default();
         let athletes = fixture_athletes();
         let seb_id = 1;
         let oliver_id = 2;
 
         // Seb: 3 sets x 11 Explosive Squats -> each set 22.0 eff reps, 40.0 pts -> 120.0 pts
         let seb_squats = score_set(
+            &cfg,
             seb_id,
             "Squats",
             11.0,
@@ -760,6 +1011,7 @@ mod tests {
 
         // Seb: 3 sets x 11 Standard Push-ups (11 < 0.5 * 45 => no high-rep bonus -> 3 * 11 * 2.5 * (62/45) = 113.6667)
         let seb_pu = score_set(
+            &cfg,
             seb_id,
             "Push-ups",
             11.0,
@@ -777,6 +1029,7 @@ mod tests {
 
         // Oliver: 27 Dips (high-rep bonus: 27 >= 0.5 * 32 => 37.040625 eff reps), 50 Squats, 23 Wide Inverted Row
         let oliver_dips = score_set(
+            &cfg,
             oliver_id,
             "Dips",
             27.0,
@@ -787,6 +1040,7 @@ mod tests {
         assert!(oliver_dips.high_rep_bonus_applied);
         assert!((oliver_dips.effective_reps - 37.040625).abs() < 1e-5);
         let oliver_squats = score_set(
+            &cfg,
             oliver_id,
             "Squats",
             50.0,
@@ -795,6 +1049,7 @@ mod tests {
             &athletes,
         );
         let oliver_row = score_set(
+            &cfg,
             oliver_id,
             "Wide Inverted Row",
             23.0,
@@ -810,6 +1065,7 @@ mod tests {
 
     #[test]
     fn test_daily_variable_quests_rotation_and_burpees() {
+        let settings = ScoringSettings::default();
         assert_eq!(ymd_to_excel_serial(2026, 12, 16), 46372);
         let names = [
             "Hollow Body Hold 1min",
@@ -845,33 +1101,41 @@ mod tests {
             ]
         );
 
-        assert_eq!(compute_challenge_day_points(1), 100.0);
-        assert_eq!(compute_challenge_day_points(9), 100.0);
-        assert_eq!(compute_challenge_day_points(10), 150.0);
-        assert_eq!(compute_challenge_day_points(20), 200.0);
-        assert_eq!(compute_challenge_day_points(33), 250.0);
+        assert_eq!(compute_challenge_day_points(&settings, 1), 100.0);
+        assert_eq!(compute_challenge_day_points(&settings, 9), 100.0);
+        assert_eq!(compute_challenge_day_points(&settings, 10), 150.0);
+        assert_eq!(compute_challenge_day_points(&settings, 20), 200.0);
+        assert_eq!(compute_challenge_day_points(&settings, 33), 250.0);
     }
 
     #[test]
     fn test_categories_threshold_and_reps_needed() {
+        let cfg = ScoringConfig::default();
         let athletes = fixture_athletes();
-        assert_eq!(exercise_categories("Dips"), &[MovementCategory::Push]);
         assert_eq!(
-            exercise_categories("Muscle-ups"),
-            &[MovementCategory::Pull, MovementCategory::Push]
+            exercise_categories(&cfg, "Dips"),
+            vec![MovementCategory::Push]
         );
         assert_eq!(
-            exercise_categories("Pistol Squat"),
-            &[MovementCategory::Legs]
+            exercise_categories(&cfg, "Muscle-ups"),
+            vec![MovementCategory::Pull, MovementCategory::Push]
         );
-        assert_eq!(exercise_categories("Leg Raises"), &[MovementCategory::Core]);
+        assert_eq!(
+            exercise_categories(&cfg, "Pistol Squat"),
+            vec![MovementCategory::Legs]
+        );
+        assert_eq!(
+            exercise_categories(&cfg, "Leg Raises"),
+            vec![MovementCategory::Core]
+        );
 
         // Oliver has Dips max 32 -> 50% threshold = 16 reps
-        let t = high_rep_bonus_threshold("Dips", &["Standard".to_string()], 0.0, Some(32.0));
+        let t = high_rep_bonus_threshold(&cfg, "Dips", &["Standard".to_string()], 0.0, Some(32.0));
         assert_eq!(t, Some(16));
 
         // Oliver needs ~36 standard Dips (single set with high-rep bonus) to score >= 500 pts
         let needed = reps_needed_for_points(
+            &cfg,
             2,
             "Dips",
             &["Standard".to_string()],
@@ -881,9 +1145,18 @@ mod tests {
         );
         assert!(needed.is_some());
         let r = needed.unwrap();
-        let check = score_set(2, "Dips", r as f64, &["Standard".to_string()], 0.0, &athletes);
+        let check = score_set(
+            &cfg,
+            2,
+            "Dips",
+            r as f64,
+            &["Standard".to_string()],
+            0.0,
+            &athletes,
+        );
         assert!(check.points.unwrap() >= 500.0);
         let prev = score_set(
+            &cfg,
             2,
             "Dips",
             (r - 1) as f64,
@@ -892,5 +1165,141 @@ mod tests {
             &athletes,
         );
         assert!(prev.points.unwrap() < 500.0);
+    }
+
+    #[test]
+    fn test_custom_settings_and_challenge_tiers() {
+        let mut cfg = ScoringConfig::default();
+        cfg.settings.daily_goal_points = 750.0;
+        cfg.settings.added_load_factor = 3.0;
+        cfg.settings.high_rep_min_reps = 5.0;
+        cfg.settings.high_rep_min_max_ratio = 0.4;
+        cfg.settings.high_rep_slope = 0.6;
+        cfg.settings.high_rep_offset = 0.0;
+        cfg.settings.base_points_round_step = 0.25;
+        cfg.settings.challenge_base_points = 200.0;
+        cfg.settings.challenge_step_days = 5;
+        cfg.settings.challenge_step_points = 25.0;
+
+        assert_eq!(compute_live_streak(&cfg.settings, 3, 749.0), (false, 3));
+        assert_eq!(compute_live_streak(&cfg.settings, 3, 750.0), (true, 4));
+        assert_eq!(compute_challenge_day_points(&cfg.settings, 4), 200.0);
+        assert_eq!(compute_challenge_day_points(&cfg.settings, 5), 225.0);
+
+        let athletes = fixture_athletes();
+        let bp = compute_base_points(&cfg, &athletes);
+        // Push-ups avg ~45.9, Squats avg ~120.4 -> 120.4/45.9 = 2.623 -> nearest 0.25 is 2.5 or 2.75
+        assert!((bp["Push-ups"] * 4.0 - (bp["Push-ups"] * 4.0).round()).abs() < 1e-9);
+
+        // Added load 20% with factor 3.0 -> load_scaler = 1.6
+        let b = score_set(
+            &cfg,
+            1,
+            "Push-ups",
+            10.0,
+            &["Standard".to_string()],
+            0.20,
+            &athletes,
+        );
+        assert!((b.load_scaler - 1.6).abs() < 1e-9);
+        assert!(!b.high_rep_bonus_applied); // scaled_max = 45/1.6 = 28.125, 0.4*28.125 = 11.25 > 10
+        assert!((b.effective_reps - 16.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_custom_exercises_composite_and_toggled_modes() {
+        let mut cfg = ScoringConfig::default();
+        // Switch Dips from Fixed(9.5) to Dynamic, and add a custom composite variation
+        let dips = cfg.exercises.iter_mut().find(|e| e.name == "Dips").unwrap();
+        dips.base_points_mode = BasePointsMode::Dynamic;
+        dips.fixed_base_points = None;
+
+        cfg.exercises.push(ExerciseConfig {
+            id: 99,
+            name: "Burpee Pull-up".to_string(),
+            kind: ExerciseKind::Variation,
+            base_points_mode: BasePointsMode::Dynamic,
+            fixed_base_points: None,
+            base_exercise: Some("Pull-ups".to_string()),
+            variation_scaler: 1.0,
+            secondary_base_exercise: Some("Push-ups".to_string()),
+            secondary_weight: Some(1.0),
+            categories: vec![MovementCategory::Pull, MovementCategory::Push],
+            sort_order: 30,
+            is_active: true,
+        });
+
+        let athletes = fixture_athletes();
+        let bp = compute_base_points(&cfg, &athletes);
+        // Dips now dynamic (avg ~20.11 vs Squats ~120.4 -> ~6.0)
+        assert!((bp["Dips"] - 6.0).abs() < 1e-6);
+        assert!((bp["Burpee Pull-up"] - (bp["Pull-ups"] + bp["Push-ups"])).abs() < 1e-6);
+
+        let scalers = compute_personal_scalers(&cfg, &athletes);
+        let pull_sc = scalers[&(1, "Pull-ups".to_string())].unwrap();
+        let push_sc = scalers[&(1, "Push-ups".to_string())].unwrap();
+        let bp_sc = scalers[&(1, "Burpee Pull-up".to_string())].unwrap();
+        assert!((bp_sc - (pull_sc + push_sc) / 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_custom_modifiers_and_longest_match_order() {
+        let mut cfg = ScoringConfig::default();
+        // Put Unilateral before Assisted Unilat to verify longest-match / exact-match works regardless of order
+        cfg.modifiers.swap(3, 4);
+        assert_eq!(modifier_multiplier(&cfg, "Assisted Unilateral"), 3.0);
+        assert_eq!(modifier_multiplier(&cfg, "Unilateral (7x)"), 7.0);
+
+        cfg.modifiers.push(ModifierConfig {
+            id: 10,
+            name: "Paused".to_string(),
+            multiplier: 1.5,
+            standalone_difficulty_cap: Some(1.2),
+            sort_order: 6,
+            is_active: true,
+        });
+        let athletes = fixture_athletes();
+        // Seb Push-ups max = 45. Standalone Paused uses difficulty cap 1.2 -> scaled_max = 45/1.2 = 37.5
+        let b = score_set(
+            &cfg,
+            1,
+            "Push-ups",
+            20.0,
+            &["Paused".to_string()],
+            0.0,
+            &athletes,
+        );
+        assert!((b.modifier_multiplier - 1.5).abs() < 1e-9);
+        assert!((b.scaled_max - 37.5).abs() < 1e-9);
+        assert!(b.high_rep_bonus_applied); // 20 >= 0.5 * 37.5 (18.75)
+    }
+
+    #[test]
+    fn test_disabled_exercise_excluded_from_active_but_scores_history() {
+        let mut cfg = ScoringConfig::default();
+        let squats = cfg.exercises.iter_mut().find(|e| e.name == "Squats").unwrap();
+        squats.is_active = false;
+
+        assert!(!cfg
+            .active_exercises()
+            .iter()
+            .any(|e| e.name == "Squats"));
+
+        let athletes = fixture_athletes();
+        let bp = compute_base_points(&cfg, &athletes);
+        // Active dynamic max_avg now comes from Hang (sec) (~80.2) instead of Squats (~120.4)
+        assert!(bp.contains_key("Squats"));
+        assert!(bp["Squats"] < 1.5);
+        // Historical set still scores non-zero points
+        let hist = score_set(
+            &cfg,
+            1,
+            "Squats",
+            20.0,
+            &["Standard".to_string()],
+            0.0,
+            &athletes,
+        );
+        assert!(hist.points.unwrap() > 0.0);
     }
 }

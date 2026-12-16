@@ -94,7 +94,7 @@
         <span class="race-rank">#{{ row.rank }}</span>
         <a href="/profiles/{{ row.athlete_id }}">{{ row.display_name }}</a>
         {% if row.is_winner %}<span title="Day Winner">👑</span>{% endif %}
-        {% if row.goal_met %}<span class="badge badge-ok">500+</span>{% endif %}
+        {% if row.goal_met %}<span class="badge badge-ok">{{ daily_goal_fmt }}+</span>{% endif %}
       </span>
       <span class="race-meta">
         <span class="race-gap">{{ row.gap_label }}</span>
@@ -103,7 +103,7 @@
       </span>
     </div>
 
-    <div class="race-track" title="{{ row.points_fmt }} pts (500 pt goal marker)">
+    <div class="race-track" title="{{ row.points_fmt }} pts ({{ daily_goal_fmt }} pt goal marker)">
       <div class="race-fill {% if row.goal_met %}done{% endif %}" style="width: {{ row.bar_pct }}%;"></div>
       <div class="race-goal-line" style="left: {{ data.goal_line_pct }}%;"></div>
     </div>

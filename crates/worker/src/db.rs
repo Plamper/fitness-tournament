@@ -2,8 +2,8 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use chrono_tz::Europe::Berlin;
 use fitness_scoring::{
     compute_base_points, compute_live_streak, compute_personal_scalers, parse_modifiers,
-    points_per_exercise_display, score_set, ymd_to_excel_serial, ALL_EXERCISE_NAMES,
-    AthleteMaxes, CORE_EXERCISE_NAMES, DAILY_GOAL_POINTS,
+    points_per_exercise_display, score_set, ymd_to_excel_serial, AthleteMaxes, BasePointsMode,
+    ExerciseConfig, ExerciseKind, ModifierConfig, MovementCategory, ScoringConfig, ScoringSettings,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -189,7 +189,6 @@ pub fn fmt_num(v: f64) -> String {
     }
 }
 
-#[allow(dead_code)]
 pub fn opt_str_js(val: Option<&str>) -> JsValue {
     match val {
         Some(s) => JsValue::from_str(s),
@@ -197,12 +196,154 @@ pub fn opt_str_js(val: Option<&str>) -> JsValue {
     }
 }
 
-#[allow(dead_code)]
 pub fn opt_f64_js(val: Option<f64>) -> JsValue {
     match val {
         Some(v) => JsValue::from_f64(v),
         None => JsValue::NULL,
     }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ScoringSettingsRow {
+    daily_goal_points: f64,
+    added_load_factor: f64,
+    high_rep_min_reps: f64,
+    high_rep_min_max_ratio: f64,
+    high_rep_slope: f64,
+    high_rep_offset: f64,
+    base_points_round_step: f64,
+    challenge_base_points: f64,
+    challenge_step_days: i64,
+    challenge_step_points: f64,
+    daily_variable_quests_count: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ExerciseDbRow {
+    id: i64,
+    name: String,
+    kind: String,
+    base_points_mode: String,
+    fixed_base_points: Option<f64>,
+    base_exercise: Option<String>,
+    variation_scaler: f64,
+    secondary_base_exercise: Option<String>,
+    secondary_weight: Option<f64>,
+    categories: String,
+    sort_order: i64,
+    is_active: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ScoringModifierDbRow {
+    id: i64,
+    name: String,
+    multiplier: f64,
+    standalone_difficulty_cap: Option<f64>,
+    sort_order: i64,
+    is_active: i64,
+}
+
+pub async fn load_scoring_config(db: &D1Database) -> Result<ScoringConfig> {
+    let mut results = db
+        .batch(vec![
+            db.prepare(
+                "SELECT daily_goal_points, added_load_factor, high_rep_min_reps, \
+                 high_rep_min_max_ratio, high_rep_slope, high_rep_offset, \
+                 base_points_round_step, challenge_base_points, challenge_step_days, \
+                 challenge_step_points, daily_variable_quests_count \
+                 FROM scoring_settings WHERE id = 1 LIMIT 1",
+            ),
+            db.prepare(
+                "SELECT id, name, kind, base_points_mode, fixed_base_points, base_exercise, \
+                 variation_scaler, secondary_base_exercise, secondary_weight, categories, \
+                 sort_order, is_active FROM exercises ORDER BY sort_order ASC, id ASC",
+            ),
+            db.prepare(
+                "SELECT id, name, multiplier, standalone_difficulty_cap, sort_order, is_active \
+                 FROM scoring_modifiers ORDER BY sort_order ASC, id ASC",
+            ),
+        ])
+        .await?;
+
+    let settings = if !results.is_empty() {
+        results[0]
+            .results::<ScoringSettingsRow>()?
+            .into_iter()
+            .next()
+            .map(|r| ScoringSettings {
+                daily_goal_points: r.daily_goal_points,
+                added_load_factor: r.added_load_factor,
+                high_rep_min_reps: r.high_rep_min_reps,
+                high_rep_min_max_ratio: r.high_rep_min_max_ratio,
+                high_rep_slope: r.high_rep_slope,
+                high_rep_offset: r.high_rep_offset,
+                base_points_round_step: r.base_points_round_step,
+                challenge_base_points: r.challenge_base_points,
+                challenge_step_days: r.challenge_step_days.max(1),
+                challenge_step_points: r.challenge_step_points,
+                daily_variable_quests_count: (r.daily_variable_quests_count.max(1)) as usize,
+            })
+            .unwrap_or_default()
+    } else {
+        ScoringSettings::default()
+    };
+
+    let ex_rows = if results.len() >= 2 {
+        results.swap_remove(1).results::<ExerciseDbRow>()?
+    } else {
+        vec![]
+    };
+    let mod_rows = if results.len() >= 2 {
+        // After swap_remove(1) on len 3, original index 2 moved to index 1
+        results.swap_remove(1).results::<ScoringModifierDbRow>()?
+    } else {
+        vec![]
+    };
+
+    let exercises: Vec<ExerciseConfig> = ex_rows
+        .into_iter()
+        .map(|r| ExerciseConfig {
+            id: r.id,
+            name: r.name,
+            kind: if r.kind == "variation" {
+                ExerciseKind::Variation
+            } else {
+                ExerciseKind::Core
+            },
+            base_points_mode: if r.base_points_mode == "fixed" {
+                BasePointsMode::Fixed
+            } else {
+                BasePointsMode::Dynamic
+            },
+            fixed_base_points: r.fixed_base_points,
+            base_exercise: r.base_exercise,
+            variation_scaler: r.variation_scaler,
+            secondary_base_exercise: r.secondary_base_exercise,
+            secondary_weight: r.secondary_weight,
+            categories: MovementCategory::parse_csv(&r.categories),
+            sort_order: r.sort_order,
+            is_active: r.is_active == 1,
+        })
+        .collect();
+
+    let modifiers: Vec<ModifierConfig> = mod_rows
+        .into_iter()
+        .map(|r| ModifierConfig {
+            id: r.id,
+            name: r.name,
+            multiplier: r.multiplier,
+            standalone_difficulty_cap: r.standalone_difficulty_cap,
+            sort_order: r.sort_order,
+            is_active: r.is_active == 1,
+        })
+        .collect();
+
+    Ok(ScoringConfig {
+        settings,
+        exercises,
+        modifiers,
+    })
 }
 
 pub async fn list_athletes(db: &D1Database, active_only: bool) -> Result<Vec<AthleteRow>> {
@@ -214,7 +355,11 @@ pub async fn list_athletes(db: &D1Database, active_only: bool) -> Result<Vec<Ath
     db.prepare(sql).all().await?.results::<AthleteRow>()
 }
 
-pub async fn get_athlete_maxes(db: &D1Database, athletes: &[AthleteRow]) -> Result<Vec<AthleteMaxes>> {
+pub async fn get_athlete_maxes(
+    db: &D1Database,
+    athletes: &[AthleteRow],
+    scoring: &ScoringConfig,
+) -> Result<Vec<AthleteMaxes>> {
     let rows = db
         .prepare("SELECT athlete_id, exercise, max_reps FROM athlete_maxes")
         .all()
@@ -229,12 +374,13 @@ pub async fn get_athlete_maxes(db: &D1Database, athletes: &[AthleteRow]) -> Resu
             .insert(r.exercise, r.max_reps);
     }
 
+    let core_exercises = scoring.core_exercises();
     Ok(athletes
         .iter()
         .map(|a| {
             let mut maxes = by_athlete.remove(&a.id).unwrap_or_default();
-            for core in CORE_EXERCISE_NAMES {
-                maxes.entry(core.to_string()).or_insert(None);
+            for core in &core_exercises {
+                maxes.entry(core.name.clone()).or_insert(None);
             }
             AthleteMaxes {
                 athlete_id: a.id,
@@ -259,9 +405,10 @@ pub async fn get_logs_for_date(db: &D1Database, ymd: &str) -> Result<Vec<Activit
 pub fn compute_day_points_by_athlete(
     logs: &[ActivityLogRow],
     athlete_maxes: &[AthleteMaxes],
+    scoring: &ScoringConfig,
 ) -> HashMap<i64, f64> {
-    let base_points = compute_base_points(athlete_maxes);
-    let scalers = compute_personal_scalers(athlete_maxes);
+    let base_points = compute_base_points(scoring, athlete_maxes);
+    let scalers = compute_personal_scalers(scoring, athlete_maxes);
     let mut totals: HashMap<i64, f64> = HashMap::new();
 
     for log in logs {
@@ -287,32 +434,34 @@ pub fn compute_day_points_by_athlete(
 pub fn build_points_matrix(
     active_athletes: &[AthleteRow],
     athlete_maxes: &[AthleteMaxes],
+    scoring: &ScoringConfig,
 ) -> (Vec<String>, Vec<MatrixRow>) {
-    let base_points = compute_base_points(athlete_maxes);
-    let scalers = compute_personal_scalers(athlete_maxes);
+    let base_points = compute_base_points(scoring, athlete_maxes);
+    let scalers = compute_personal_scalers(scoring, athlete_maxes);
     let matrix_athletes: Vec<String> = active_athletes
         .iter()
         .map(|a| a.display_name.clone())
         .collect();
-    let matrix_rows: Vec<MatrixRow> = ALL_EXERCISE_NAMES
-        .iter()
+    let matrix_rows: Vec<MatrixRow> = scoring
+        .active_exercises()
+        .into_iter()
         .map(|ex| {
-            let bp = base_points.get(*ex).copied().unwrap_or(0.0);
+            let bp = base_points.get(&ex.name).copied().unwrap_or(0.0);
             let cells = active_athletes
                 .iter()
                 .map(|a| {
                     match scalers
-                        .get(&(a.id, (*ex).to_string()))
+                        .get(&(a.id, ex.name.clone()))
                         .copied()
                         .flatten()
                     {
-                        Some(sc) => fmt_num(points_per_exercise_display(bp, sc)),
+                        Some(sc) => fmt_num(points_per_exercise_display(scoring, bp, sc)),
                         None => "—".to_string(),
                     }
                 })
                 .collect();
             MatrixRow {
-                exercise: (*ex).to_string(),
+                exercise: ex.name.clone(),
                 base_points_fmt: fmt_num(bp),
                 cells,
             }
@@ -325,6 +474,7 @@ pub async fn load_quick_repeat_pills(
     db: &D1Database,
     athlete_id: i64,
     athlete_maxes: &[AthleteMaxes],
+    scoring: &ScoringConfig,
 ) -> Result<Vec<QuickRepeatPill>> {
     #[derive(Deserialize)]
     struct RecentRow {
@@ -357,6 +507,7 @@ pub async fn load_quick_repeat_pills(
             continue;
         }
         let breakdown = score_set(
+            scoring,
             athlete_id,
             &r.item_name,
             r.reps,
@@ -404,11 +555,13 @@ pub async fn build_dashboard_data(
     db: &D1Database,
     date: &str,
     my_athlete_id: Option<i64>,
+    scoring: &ScoringConfig,
 ) -> Result<DashboardData> {
     let active_athletes = list_athletes(db, true).await?;
-    let athlete_maxes = get_athlete_maxes(db, &active_athletes).await?;
+    let athlete_maxes = get_athlete_maxes(db, &active_athletes, scoring).await?;
     let logs = get_logs_for_date(db, date).await?;
-    let points_by_id = compute_day_points_by_athlete(&logs, &athlete_maxes);
+    let points_by_id = compute_day_points_by_athlete(&logs, &athlete_maxes, scoring);
+    let daily_goal = scoring.settings.daily_goal_points;
 
     let today = today_berlin();
     let is_today = date == today;
@@ -443,9 +596,9 @@ pub async fn build_dashboard_data(
         .map(|a| {
             let pts = points_by_id.get(&a.id).copied().unwrap_or(0.0);
             let (goal_met, live_streak) = if is_today {
-                compute_live_streak(a.current_streak, pts)
+                compute_live_streak(&scoring.settings, a.current_streak, pts)
             } else {
-                (pts >= DAILY_GOAL_POINTS, a.current_streak)
+                (pts >= daily_goal, a.current_streak)
             };
             live_streak_by_id.insert(a.id, live_streak);
             StreakEntry {
@@ -478,8 +631,8 @@ pub async fn build_dashboard_data(
     lb_items.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.id.cmp(&b.0.id)));
 
     let leader_points = lb_items.first().map(|(_, p)| *p).unwrap_or(0.0);
-    let scale_max = leader_points.max(DAILY_GOAL_POINTS);
-    let goal_line_pct = (DAILY_GOAL_POINTS / scale_max) * 100.0;
+    let scale_max = leader_points.max(daily_goal).max(1.0);
+    let goal_line_pct = (daily_goal / scale_max) * 100.0;
 
     let leaderboard: Vec<LeaderboardEntry> = lb_items
         .iter()
@@ -511,7 +664,7 @@ pub async fn build_dashboard_data(
                 athlete_id: a.id,
                 display_name: a.display_name.clone(),
                 points_fmt: fmt_num(*pts),
-                goal_met: *pts >= DAILY_GOAL_POINTS,
+                goal_met: *pts >= daily_goal,
                 is_me: my_athlete_id == Some(a.id),
                 is_winner: !is_today && idx == 0 && *pts > 0.0,
                 bar_pct: ((*pts / scale_max) * 100.0).min(100.0),
@@ -523,8 +676,8 @@ pub async fn build_dashboard_data(
         .collect();
 
     // Live terminal feed (latest 10 entries for date)
-    let base_points = compute_base_points(&athlete_maxes);
-    let scalers = compute_personal_scalers(&athlete_maxes);
+    let base_points = compute_base_points(scoring, &athlete_maxes);
+    let scalers = compute_personal_scalers(scoring, &athlete_maxes);
     let name_by_id: HashMap<i64, &str> = active_athletes
         .iter()
         .map(|a| (a.id, a.display_name.as_str()))
@@ -579,8 +732,12 @@ pub async fn build_dashboard_data(
     let my_today_points = my_athlete_id
         .and_then(|id| points_by_id.get(&id).copied())
         .unwrap_or(0.0);
-    let my_goal_pct = ((my_today_points / DAILY_GOAL_POINTS) * 100.0).min(100.0);
-    let my_goal_met = my_today_points >= DAILY_GOAL_POINTS;
+    let my_goal_pct = if daily_goal > 0.0 {
+        ((my_today_points / daily_goal) * 100.0).min(100.0)
+    } else {
+        100.0
+    };
+    let my_goal_met = my_today_points >= daily_goal;
 
     Ok(DashboardData {
         date: date.to_string(),
@@ -607,8 +764,10 @@ pub fn compute_preview(
     modifiers: &[String],
     added_load_pct_bw: f64,
     athletes: &[AthleteMaxes],
+    scoring: &ScoringConfig,
 ) -> (f64, Option<f64>, Option<f64>, bool) {
     let breakdown = score_set(
+        scoring,
         athlete_id,
         exercise,
         reps,

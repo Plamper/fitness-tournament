@@ -5,6 +5,7 @@ pub mod logs;
 pub mod profiles;
 pub mod quests;
 pub mod rules;
+pub mod scoring_admin;
 
 use crate::auth::AuthUser;
 use askama::Template;

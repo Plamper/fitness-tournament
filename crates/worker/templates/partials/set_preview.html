@@ -19,7 +19,7 @@
   <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.4rem 1rem; width: 100%; font-size: 0.76rem; border-top: 1px solid var(--border-subtle); padding-top: 0.4rem;">
     <span>
       Today: <strong>{{ preview.cur_today_fmt }}</strong> → <strong style="color: {% if preview.proj_goal_met %}var(--ok){% else %}var(--accent){% endif %};">{{ preview.proj_today_fmt }} / {{ preview.daily_goal_fmt }} pts</strong>
-      {% if preview.proj_goal_met && !preview.already_goal_met %}<span class="badge badge-ok" style="margin-left: 0.3rem;">hits 500 goal!</span>{% endif %}
+      {% if preview.proj_goal_met && !preview.already_goal_met %}<span class="badge badge-ok" style="margin-left: 0.3rem;">hits {{ preview.daily_goal_fmt }} goal!</span>{% endif %}
       {% match preview.reps_to_goal %}
         {% when Some with (r) %} · Need <strong>{{ r }}</strong> reps of {{ preview.exercise }} to reach {{ preview.daily_goal_fmt }}{% when None %}{% endmatch %}
     </span>

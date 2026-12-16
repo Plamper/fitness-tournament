@@ -2,14 +2,14 @@ use crate::auth::AuthUser;
 use crate::db::{
     build_dashboard_data, compute_day_points_by_athlete, compute_preview, fmt_num,
     get_athlete_maxes, get_logs_for_date, is_valid_ymd, list_athletes, load_quick_repeat_pills,
-    now_utc_iso, opt_f64_js, today_berlin, ActivityLogRow, AthleteRow, DashboardData,
-    QuickRepeatPill,
+    load_scoring_config, now_utc_iso, opt_f64_js, today_berlin, ActivityLogRow, AthleteRow,
+    DashboardData, QuickRepeatPill,
 };
 use crate::routes::{render_error, render_html, NavContext};
 use askama::Template;
 use fitness_scoring::{
     high_rep_bonus_threshold, parse_modifiers, reps_needed_for_points, resolve_exercise_spec,
-    AthleteMaxes, CORE_EXERCISE_NAMES, DAILY_GOAL_POINTS, MODIFIERS, VARIATION_EXERCISES,
+    AthleteMaxes, ScoringConfig,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -27,9 +27,9 @@ pub struct LogFormView {
     pub reps: String,
     pub added_load_pct: i64,
     pub selected_modifiers: Vec<String>,
-    pub core_exercises: Vec<&'static str>,
-    pub variation_exercises: Vec<&'static str>,
-    pub modifiers: Vec<(&'static str, &'static str)>,
+    pub core_exercises: Vec<String>,
+    pub variation_exercises: Vec<String>,
+    pub modifiers: Vec<(String, String)>,
     pub quick_repeats: Vec<QuickRepeatPill>,
 }
 
@@ -187,6 +187,7 @@ fn build_log_form_view(
     added_load_pct: i64,
     selected_modifiers: Vec<String>,
     quick_repeats: Vec<QuickRepeatPill>,
+    scoring: &ScoringConfig,
 ) -> LogFormView {
     LogFormView {
         active_athletes,
@@ -197,9 +198,21 @@ fn build_log_form_view(
         reps,
         added_load_pct,
         selected_modifiers,
-        core_exercises: CORE_EXERCISE_NAMES.to_vec(),
-        variation_exercises: VARIATION_EXERCISES.iter().map(|v| v.name).collect(),
-        modifiers: MODIFIERS.iter().map(|m| (m.name, m.label)).collect(),
+        core_exercises: scoring
+            .active_core_exercises()
+            .into_iter()
+            .map(|e| e.name.clone())
+            .collect(),
+        variation_exercises: scoring
+            .active_variation_exercises()
+            .into_iter()
+            .map(|e| e.name.clone())
+            .collect(),
+        modifiers: scoring
+            .active_modifiers()
+            .into_iter()
+            .map(|m| (m.name.clone(), m.display_label()))
+            .collect(),
         quick_repeats,
     }
 }
@@ -223,6 +236,7 @@ async fn build_set_preview(
     modifiers: &[String],
     athlete_maxes: &[AthleteMaxes],
     logs_today_opt: Option<&[ActivityLogRow]>,
+    scoring: &ScoringConfig,
 ) -> Result<SetPreviewView> {
     let added_load_pct = (load_pct_int.max(0) as f64) / 100.0;
     let (eff_reps, per_set, total, high_rep_bonus) = compute_preview(
@@ -233,6 +247,7 @@ async fn build_set_preview(
         modifiers,
         added_load_pct,
         athlete_maxes,
+        scoring,
     );
 
     let owned_logs;
@@ -244,34 +259,36 @@ async fn build_set_preview(
             &owned_logs
         }
     };
-    let day_points = compute_day_points_by_athlete(logs_today, athlete_maxes);
+    let day_points = compute_day_points_by_athlete(logs_today, athlete_maxes, scoring);
     let cur_today = day_points.get(&athlete_id).copied().unwrap_or(0.0);
     let proj_today = cur_today + total.unwrap_or(0.0);
-    let already_goal_met = cur_today >= DAILY_GOAL_POINTS;
-    let proj_goal_met = proj_today >= DAILY_GOAL_POINTS;
+    let daily_goal = scoring.settings.daily_goal_points;
+    let already_goal_met = cur_today >= daily_goal;
+    let proj_goal_met = proj_today >= daily_goal;
 
     let reps_to_goal = if !already_goal_met {
         reps_needed_for_points(
+            scoring,
             athlete_id,
             exercise,
             modifiers,
             added_load_pct,
-            DAILY_GOAL_POINTS - cur_today,
+            daily_goal - cur_today,
             athlete_maxes,
         )
     } else {
         None
     };
 
-    let (base_ex, _, _) = resolve_exercise_spec(exercise);
+    let (base_ex, _) = resolve_exercise_spec(scoring, exercise);
     let athlete_base_max = athlete_maxes
         .iter()
         .find(|a| a.athlete_id == athlete_id)
         .and_then(|a| a.maxes.get(base_ex).copied().flatten());
     let bonus_threshold =
-        high_rep_bonus_threshold(exercise, modifiers, added_load_pct, athlete_base_max);
+        high_rep_bonus_threshold(scoring, exercise, modifiers, added_load_pct, athlete_base_max);
 
-    let beats_max_prev = if CORE_EXERCISE_NAMES.contains(&exercise) && reps > 0.0 {
+    let beats_max_prev = if scoring.is_core_exercise(exercise) && reps > 0.0 {
         athlete_base_max
             .filter(|pm| reps > *pm + 1e-6)
             .map(fmt_num)
@@ -309,7 +326,7 @@ async fn build_set_preview(
         has_max: per_set.is_some(),
         cur_today_fmt: fmt_num(cur_today),
         proj_today_fmt: fmt_num(proj_today),
-        daily_goal_fmt: fmt_num(DAILY_GOAL_POINTS),
+        daily_goal_fmt: fmt_num(daily_goal),
         proj_goal_met,
         already_goal_met,
         reps_to_goal,
@@ -329,25 +346,29 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
         .filter(|d| is_valid_ymd(d))
         .unwrap_or_else(today_berlin);
 
+    let scoring = load_scoring_config(db).await?;
     let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
-    let data = build_dashboard_data(db, &requested_date, my_athlete_id).await?;
+    let data = build_dashboard_data(db, &requested_date, my_athlete_id, &scoring).await?;
     let default_athlete_id = my_athlete_id
         .or_else(|| data.active_athletes.first().map(|a| a.id))
         .unwrap_or(1);
 
-    let athlete_maxes = get_athlete_maxes(db, &data.active_athletes).await?;
-    let quick_repeats = load_quick_repeat_pills(db, default_athlete_id, &athlete_maxes).await?;
+    let athlete_maxes = get_athlete_maxes(db, &data.active_athletes, &scoring).await?;
+    let quick_repeats =
+        load_quick_repeat_pills(db, default_athlete_id, &athlete_maxes, &scoring).await?;
+    let default_exercise = scoring.default_exercise_name().to_string();
     let default_mods = vec!["Standard".to_string()];
     let preview = build_set_preview(
         db,
         default_athlete_id,
-        "Push-ups",
+        &default_exercise,
         1,
         10.0,
         0,
         &default_mods,
         &athlete_maxes,
         None,
+        &scoring,
     )
     .await?;
 
@@ -355,18 +376,19 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
         data.active_athletes.clone(),
         default_athlete_id,
         user.is_organizer,
-        "Push-ups".to_string(),
+        default_exercise,
         1,
         "10".to_string(),
         0,
         default_mods,
         quick_repeats,
+        &scoring,
     );
 
     let tpl = DashboardTemplate {
         nav: NavContext::from_user(user, "dashboard"),
         my_today_fmt: fmt_num(data.my_today_points),
-        daily_goal_fmt: fmt_num(DAILY_GOAL_POINTS),
+        daily_goal_fmt: fmt_num(scoring.settings.daily_goal_points),
         data,
         form,
         preview,
@@ -387,6 +409,7 @@ pub async fn get_log_form_partial(
     let url = req.url()?;
     let params: HashMap<String, String> = url.query_pairs().into_owned().collect();
 
+    let scoring = load_scoring_config(db).await?;
     let active_athletes = list_athletes(db, true).await?;
     let requested_id = params.get("athlete_id").and_then(|s| s.parse::<i64>().ok());
     let athlete_id = resolve_target_athlete(user, requested_id, &active_athletes)
@@ -397,7 +420,7 @@ pub async fn get_log_form_partial(
         .get("exercise")
         .cloned()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "Push-ups".to_string());
+        .unwrap_or_else(|| scoring.default_exercise_name().to_string());
     let sets = params
         .get("sets")
         .and_then(|s| s.parse::<i64>().ok())
@@ -418,8 +441,9 @@ pub async fn get_log_form_partial(
         .map(|s| parse_modifiers(s))
         .unwrap_or_else(|| vec!["Standard".to_string()]);
 
-    let athlete_maxes = get_athlete_maxes(db, &active_athletes).await?;
-    let quick_repeats = load_quick_repeat_pills(db, athlete_id, &athlete_maxes).await?;
+    let athlete_maxes = get_athlete_maxes(db, &active_athletes, &scoring).await?;
+    let quick_repeats =
+        load_quick_repeat_pills(db, athlete_id, &athlete_maxes, &scoring).await?;
     let reps_val = reps.parse::<f64>().unwrap_or(0.0).max(0.0);
     let preview = build_set_preview(
         db,
@@ -431,6 +455,7 @@ pub async fn get_log_form_partial(
         &selected_modifiers,
         &athlete_maxes,
         None,
+        &scoring,
     )
     .await?;
 
@@ -445,6 +470,7 @@ pub async fn get_log_form_partial(
             added_load_pct,
             selected_modifiers,
             quick_repeats,
+            &scoring,
         ),
         preview,
     };
@@ -466,10 +492,11 @@ pub async fn post_preview(mut req: Request, db: &D1Database, user: &AuthUser) ->
         );
     };
 
+    let scoring = load_scoring_config(db).await?;
     let exercise = form
         .get("exercise")
         .map(String::as_str)
-        .unwrap_or("Push-ups");
+        .unwrap_or_else(|| scoring.default_exercise_name());
     let sets: i64 = form
         .get("sets")
         .and_then(|s| s.parse().ok())
@@ -486,7 +513,7 @@ pub async fn post_preview(mut req: Request, db: &D1Database, user: &AuthUser) ->
         .unwrap_or(0)
         .max(0);
 
-    let athlete_maxes = get_athlete_maxes(db, &athletes_rows).await?;
+    let athlete_maxes = get_athlete_maxes(db, &athletes_rows, &scoring).await?;
     let preview = build_set_preview(
         db,
         athlete_id,
@@ -497,6 +524,7 @@ pub async fn post_preview(mut req: Request, db: &D1Database, user: &AuthUser) ->
         &modifiers,
         &athlete_maxes,
         None,
+        &scoring,
     )
     .await?;
 
@@ -519,10 +547,11 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
         );
     };
 
+    let scoring = load_scoring_config(db).await?;
     let exercise = form
         .get("exercise")
         .map(String::as_str)
-        .unwrap_or("Push-ups")
+        .unwrap_or_else(|| scoring.default_exercise_name())
         .trim();
     let sets: i64 = form
         .get("sets")
@@ -536,10 +565,12 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
 
     if reps <= 0.0 || !reps.is_finite() {
         let today = today_berlin();
-        let data = build_dashboard_data(db, &today, user.athlete.as_ref().map(|a| a.id)).await?;
+        let data =
+            build_dashboard_data(db, &today, user.athlete.as_ref().map(|a| a.id), &scoring)
+                .await?;
         let tpl = DashboardBodyPartial {
             my_today_fmt: fmt_num(data.my_today_points),
-            daily_goal_fmt: fmt_num(DAILY_GOAL_POINTS),
+            daily_goal_fmt: fmt_num(scoring.settings.daily_goal_points),
             data,
             flash_msg: Some("Reps must be greater than 0.".to_string()),
             flash_kind: "error".to_string(),
@@ -559,11 +590,11 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
 
     let now_iso = now_utc_iso();
     let today = today_berlin();
-    let mut athlete_maxes = get_athlete_maxes(db, &athletes_rows).await?;
+    let mut athlete_maxes = get_athlete_maxes(db, &athletes_rows, &scoring).await?;
 
-    // Snapshot athlete's pre-set daily points so we can detect crossing the 500-pt goal
+    // Snapshot athlete's pre-set daily points so we can detect crossing the daily goal
     let pre_logs = get_logs_for_date(db, &today).await?;
-    let pre_day_pts = compute_day_points_by_athlete(&pre_logs, &athlete_maxes);
+    let pre_day_pts = compute_day_points_by_athlete(&pre_logs, &athlete_maxes, &scoring);
     let cur_today_pts = pre_day_pts.get(&athlete_id).copied().unwrap_or(0.0);
 
     let athlete_name = athletes_rows
@@ -580,7 +611,7 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
     let mut pr_banner: Option<PrBannerView> = None;
     let mut initial_max_note: Option<String> = None;
 
-    if CORE_EXERCISE_NAMES.contains(&exercise) {
+    if scoring.is_core_exercise(exercise) {
         let prev_max = athlete_maxes
             .iter()
             .find(|a| a.athlete_id == athlete_id)
@@ -628,7 +659,7 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
             });
             revert_max_log_id = max_log_rows.first().map(|r| r.id);
 
-            athlete_maxes = get_athlete_maxes(db, &athletes_rows).await?;
+            athlete_maxes = get_athlete_maxes(db, &athletes_rows, &scoring).await?;
 
             if let Some(pm) = prev_max {
                 #[derive(Deserialize)]
@@ -696,6 +727,7 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
         &modifiers,
         added_load_pct,
         &athlete_maxes,
+        &scoring,
     );
 
     let modifiers_str = modifiers.join(", ");
@@ -759,15 +791,17 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
         initial_max_note.unwrap_or_default()
     );
 
-    let data = build_dashboard_data(db, &today, user.athlete.as_ref().map(|a| a.id)).await?;
+    let data = build_dashboard_data(db, &today, user.athlete.as_ref().map(|a| a.id), &scoring).await?;
     let post_logs = get_logs_for_date(db, &today).await?;
-    let post_day_pts = compute_day_points_by_athlete(&post_logs, &athlete_maxes);
+    let post_day_pts = compute_day_points_by_athlete(&post_logs, &athlete_maxes, &scoring);
     let new_today_pts = post_day_pts.get(&athlete_id).copied().unwrap_or(0.0);
-    let goal_celebration = if cur_today_pts < DAILY_GOAL_POINTS && new_today_pts >= DAILY_GOAL_POINTS
-    {
+    let daily_goal = scoring.settings.daily_goal_points;
+    let daily_goal_fmt = fmt_num(daily_goal);
+    let goal_celebration = if cur_today_pts < daily_goal && new_today_pts >= daily_goal {
         Some(format!(
-            "🔥 {} crushed the 500-point daily goal ({} pts today) — streak protected!",
+            "🔥 {} crushed the {}-point daily goal ({} pts today) — streak protected!",
             athlete_name,
+            daily_goal_fmt,
             fmt_num(new_today_pts)
         ))
     } else {
@@ -776,7 +810,7 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
 
     let tpl = DashboardBodyPartial {
         my_today_fmt: fmt_num(data.my_today_points),
-        daily_goal_fmt: fmt_num(DAILY_GOAL_POINTS),
+        daily_goal_fmt,
         data,
         flash_msg: Some(flash),
         flash_kind: "ok".to_string(),
@@ -835,6 +869,7 @@ pub async fn post_undo_sets(mut req: Request, db: &D1Database, user: &AuthUser) 
         }
     }
 
+    let scoring = load_scoring_config(db).await?;
     let mut max_reverted = false;
     let revert_athlete_id = form
         .get("revert_athlete_id")
@@ -842,7 +877,7 @@ pub async fn post_undo_sets(mut req: Request, db: &D1Database, user: &AuthUser) 
     let revert_exercise = form
         .get("revert_exercise")
         .map(|s| s.trim())
-        .filter(|s| !s.is_empty() && CORE_EXERCISE_NAMES.contains(s));
+        .filter(|s| !s.is_empty() && scoring.is_core_exercise(s));
     if let (Some(aid), Some(ex)) = (revert_athlete_id, revert_exercise) {
         let authorized = user.is_organizer || my_aid == Some(aid);
         if authorized {
@@ -882,10 +917,10 @@ pub async fn post_undo_sets(mut req: Request, db: &D1Database, user: &AuthUser) 
         format!("Undid {undone} logged set(s).")
     };
 
-    let data = build_dashboard_data(db, &today, my_aid).await?;
+    let data = build_dashboard_data(db, &today, my_aid, &scoring).await?;
     let tpl = DashboardBodyPartial {
         my_today_fmt: fmt_num(data.my_today_points),
-        daily_goal_fmt: fmt_num(DAILY_GOAL_POINTS),
+        daily_goal_fmt: fmt_num(scoring.settings.daily_goal_points),
         data,
         flash_msg: Some(flash_msg),
         flash_kind: "accent".to_string(),

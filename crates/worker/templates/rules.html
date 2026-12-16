@@ -2,14 +2,19 @@
 {% block title %}Rules & Scoring — Fitness Tournament{% endblock %}
 
 {% block content %}
-<div class="page-header">
-  <h1>Rules &amp; Scoring</h1>
-  <p class="page-meta">Single source of truth implemented in <code>crates/scoring/src/lib.rs</code>.</p>
+<div class="page-header" style="display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 1rem;">
+  <div>
+    <h1>Rules &amp; Scoring</h1>
+    <p class="page-meta">Live tournament scoring rules evaluated by <code>fitness-scoring</code> from organizer settings.</p>
+  </div>
+  {% if nav.is_organizer %}
+  <a class="btn btn-ghost" href="/admin/scoring">Edit Scoring →</a>
+  {% endif %}
 </div>
 
 <div class="prose">
   <p>
-    Every day (in <code>Europe/Berlin</code> time) you aim for <strong>{{ daily_goal_fmt }} points</strong> to complete your daily goal and keep your streak alive. At midnight, the highest scorer of the day earns a <strong>Win</strong>, streaks update, and a snapshot is archived.
+    Every day (in <code>Europe/Berlin</code> time) you aim for <strong>{{ daily_goal_fmt }} points</strong> to complete your daily goal and keep your streak alive. At midnight, the highest scorer of the day earns a <strong>Win</strong>, streaks update, and a snapshot is archived. Daily rotation picks <strong>{{ variable_quests_count }}</strong> variable quests, and progressive challenges award <code>{{ challenge_base_fmt }} + floor(day / {{ challenge_step_days }}) × {{ challenge_step_pts_fmt }}</code> pts.
   </p>
 
   <h2 class="section-title">1. Point Formula</h2>
@@ -19,15 +24,15 @@
   </p>
   <ul>
     <li><strong>Personal Scaler</strong>: <code>GroupMax(core) / AthleteMax(core)</code> so stronger and newer athletes earn fair points relative to their own maxes.</li>
-    <li><strong>Hybrid Base Points</strong>: <code>Chin-ups (8)</code>, <code>Dips (9.5)</code>, and <code>Pike Push-ups (9)</code> have fixed base points. The remaining 5 core exercises compute <code>MROUND(maxAvg / exerciseAvg, 0.5)</code> dynamically from current athlete maxes.</li>
-    <li><strong>Muscle-ups</strong>: Base points equal <code>2 × Pull-ups_base + Dips_base</code>, and personal scaler equals <code>(2 × Pull-ups_scaler + Dips_scaler) / 3</code>.</li>
+    <li><strong>Hybrid Base Points</strong>: {{ fixed_core_summary }}. The {{ dynamic_core_count }} dynamic core exercise(s) compute <code>MROUND(maxAvg / exerciseAvg, {{ round_step_fmt }})</code> from current athlete maxes.</li>
+    <li><strong>Composite Variations</strong>: {{ composite_summary }}.</li>
   </ul>
 
   <h2 class="section-title">2. Modifiers, Added Load &amp; Fatigue Bonus</h2>
   <ul>
     <li><strong>Modifiers</strong> multiply together: {% for (name, mult) in modifiers %}<code>{{ name }} ({{ mult }})</code>{% if !loop.last %}, {% endif %}{% endfor %}.</li>
-    <li><strong>Added Load</strong>: <code>load_scaler = 1 + (added_load_pct_bw × {{ added_load_factor }})</code> (e.g. +20% bodyweight adds +40% effective reps).</li>
-    <li><strong>High-Rep Effort Bonus</strong>: If a single set has at least <code>{{ high_rep_min_reps }}</code> reps AND reaches at least <code>{{ high_rep_min_pct }}%</code> of your scaled personal max (using a <code>{{ unilateral_cap }}x</code> cap when logging standalone <code>Unilateral</code>), reps are boosted by <code>1 + ((reps / scaled_max) × 0.5 − 0.05)</code>.</li>
+    <li><strong>Added Load</strong>: <code>load_scaler = 1 + (added_load_pct_bw × {{ added_load_factor }})</code>.</li>
+    <li><strong>High-Rep Effort Bonus</strong>: If a single set has at least <code>{{ high_rep_min_reps }}</code> reps AND reaches at least <code>{{ high_rep_min_pct }}%</code> of your scaled personal max ({{ cap_summary }}), reps are boosted by <code>1 + ((reps / scaled_max) × {{ high_rep_slope }} − {{ high_rep_offset }})</code>.</li>
   </ul>
 </div>
 
@@ -63,10 +68,10 @@
 </figure>
 
 <details class="collapsible">
-  <summary>Full Group Points per Exercise Matrix (18 exercises × {{ matrix_athletes.len() }} athletes)</summary>
+  <summary>Full Group Points per Exercise Matrix ({{ exercises.len() }} exercises × {{ matrix_athletes.len() }} athletes)</summary>
   <figure class="table-card">
     <figcaption class="table-header">
-      <span>Points per Effective Rep by Athlete (rounded to 0.5)</span>
+      <span>Points per Effective Rep by Athlete (rounded to {{ round_step_fmt }})</span>
       <span>{{ matrix_rows.len() }} exercises</span>
     </figcaption>
     <div class="table-scroll">

@@ -20,7 +20,8 @@ Architectural notes, invariants, and developer workflows for future sessions and
 
 ## 2. Standalone Point Calculation File (`crates/scoring/src/lib.rs`)
 
-**All scoring formulas and constants live exclusively in `crates/scoring/src/lib.rs`** (pure Rust crate `fitness-scoring`, zero `worker`/`wasm` dependencies).
+**All scoring formulas and default values live exclusively in `crates/scoring/src/lib.rs`** (pure Rust crate `fitness-scoring`, zero `worker`/`wasm` dependencies).
+Runtime scoring parameters, exercises, and modifiers are stored in D1 (`scoring_settings`, `exercises`, `scoring_modifiers`), loaded into `ScoringConfig`, and editable by organizers at `/admin/scoring`.
 Never duplicate scoring math inside SQL queries, templates, or route handlers.
 
 Important formula rules preserved from `Fitness Tournament.xlsx`:

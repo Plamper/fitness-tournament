@@ -1,14 +1,14 @@
 use crate::auth::AuthUser;
 use crate::charts::{render_activity_heatmap_svg, render_sparkline_svg};
 use crate::db::{
-    fmt_num, get_athlete_maxes, list_athletes, now_utc_iso, opt_f64_js, today_berlin, AthleteRow,
+    fmt_num, get_athlete_maxes, list_athletes, load_scoring_config, now_utc_iso, opt_f64_js,
+    today_berlin, AthleteRow,
 };
 use crate::routes::{render_error, render_html, NavContext};
 use askama::Template;
 use chrono::{Duration, NaiveDate};
 use fitness_scoring::{
     compute_base_points, compute_personal_scalers, points_per_exercise_display,
-    ALL_EXERCISE_NAMES, CORE_EXERCISE_NAMES, DAILY_GOAL_POINTS,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -62,8 +62,8 @@ pub struct MaxLogView {
 
 #[derive(Debug, Clone)]
 pub struct SparkCardView {
-    pub idx: usize,
-    pub exercise: &'static str,
+    pub exercise_id: i64,
+    pub exercise: String,
     pub current_fmt: String,
     pub input_value: String,
     pub delta_label: String,
@@ -84,7 +84,7 @@ struct ProfilesTemplate {
     nav: NavContext,
     my_athlete_id: Option<i64>,
     roster: Vec<RosterCardView>,
-    core_exercises: Vec<&'static str>,
+    core_exercises: Vec<String>,
     profiles: Vec<ProfileRowView>,
     max_logs: Vec<MaxLogView>,
 }
@@ -98,6 +98,10 @@ struct ProfileDetailTemplate {
     total_sets: usize,
     pts_30d_fmt: String,
     heatmap_svg: String,
+    daily_goal_fmt: String,
+    half_goal_fmt: String,
+    below_half_fmt: String,
+    below_goal_fmt: String,
     spark_cards: Vec<SparkCardView>,
     cheat_sheet: Vec<CheatSheetRow>,
     can_edit: bool,
@@ -124,8 +128,9 @@ struct CompactLogRow {
 }
 
 pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Result<Response> {
+    let scoring = load_scoring_config(db).await?;
     let athletes = list_athletes(db, true).await?;
-    let maxes = get_athlete_maxes(db, &athletes).await?;
+    let maxes = get_athlete_maxes(db, &athletes, &scoring).await?;
     let maxes_map: HashMap<i64, &HashMap<String, Option<f64>>> =
         maxes.iter().map(|m| (m.athlete_id, &m.maxes)).collect();
 
@@ -146,8 +151,9 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
         .await?
         .results::<CompactLogRow>()?;
 
-    let base_points = compute_base_points(&maxes);
-    let scalers = compute_personal_scalers(&maxes);
+    let base_points = compute_base_points(&scoring, &maxes);
+    let scalers = compute_personal_scalers(&scoring, &maxes);
+    let daily_goal = scoring.settings.daily_goal_points;
 
     let mut daily_pts_by_aid: HashMap<i64, HashMap<String, f64>> = HashMap::new();
     let mut total_30d_by_aid: HashMap<i64, f64> = HashMap::new();
@@ -206,7 +212,7 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
                 let is_win = wset.map(|s| s.contains(&d)).unwrap_or(false);
                 let status = if is_win {
                     "win"
-                } else if pts >= DAILY_GOAL_POINTS {
+                } else if pts >= daily_goal {
                     "done"
                 } else if pts > 0.0 {
                     "partial"
@@ -238,13 +244,19 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
             .then_with(|| a.id.cmp(&b.id))
     });
 
+    let active_core_names: Vec<String> = scoring
+        .active_core_exercises()
+        .into_iter()
+        .map(|e| e.name.clone())
+        .collect();
+
     let profiles: Vec<ProfileRowView> = athletes
         .iter()
         .map(|a| {
             let am = maxes_map.get(&a.id);
-            let max_cells = CORE_EXERCISE_NAMES
+            let max_cells = active_core_names
                 .iter()
-                .map(|ex| match am.and_then(|m| m.get(*ex).copied().flatten()) {
+                .map(|ex| match am.and_then(|m| m.get(ex.as_str()).copied().flatten()) {
                     Some(v) => fmt_num(v),
                     None => "—".to_string(),
                 })
@@ -283,7 +295,7 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
         nav: NavContext::from_user(user, "profiles"),
         my_athlete_id,
         roster,
-        core_exercises: CORE_EXERCISE_NAMES.to_vec(),
+        core_exercises: active_core_names,
         profiles,
         max_logs,
     };
@@ -298,14 +310,16 @@ async fn render_profile_detail(
     flash_msg: Option<String>,
     flash_kind: &str,
 ) -> Result<Response> {
+    let scoring = load_scoring_config(db).await?;
     let athletes = list_athletes(db, true).await?;
     let Some(athlete) = athletes.iter().find(|a| a.id == athlete_id).cloned() else {
         return render_error(Some(user), 404, "Not Found", "Athlete profile not found.");
     };
 
-    let all_maxes = get_athlete_maxes(db, &athletes).await?;
-    let base_points = compute_base_points(&all_maxes);
-    let scalers = compute_personal_scalers(&all_maxes);
+    let all_maxes = get_athlete_maxes(db, &athletes, &scoring).await?;
+    let base_points = compute_base_points(&scoring, &all_maxes);
+    let scalers = compute_personal_scalers(&scoring, &all_maxes);
+    let daily_goal = scoring.settings.daily_goal_points;
     let this_maxes = all_maxes
         .iter()
         .find(|m| m.athlete_id == athlete_id)
@@ -350,7 +364,7 @@ async fn render_profile_detail(
     // Compute best streak across sorted goal-met dates
     let mut goal_dates: Vec<NaiveDate> = daily_points
         .iter()
-        .filter(|(_, p)| **p >= DAILY_GOAL_POINTS)
+        .filter(|(_, p)| **p >= daily_goal)
         .filter_map(|(d, _)| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
         .collect();
     goal_dates.sort();
@@ -396,7 +410,7 @@ async fn render_profile_detail(
         }
     }
 
-    let heatmap_svg = render_activity_heatmap_svg(&daily_points, &win_dates, today_date, 16);
+    let heatmap_svg = render_activity_heatmap_svg(&daily_points, &win_dates, today_date, 16, daily_goal);
 
     // Core max progression sparklines
     #[derive(Deserialize)]
@@ -423,12 +437,12 @@ async fn render_profile_detail(
             .push((short_date, m.max_reps));
     }
 
-    let spark_cards: Vec<SparkCardView> = CORE_EXERCISE_NAMES
-        .iter()
-        .enumerate()
-        .map(|(idx, ex)| {
-            let current = this_maxes.and_then(|m| m.get(*ex).copied().flatten());
-            let mut pts = series_by_ex.get(*ex).cloned().unwrap_or_default();
+    let spark_cards: Vec<SparkCardView> = scoring
+        .active_core_exercises()
+        .into_iter()
+        .map(|ex| {
+            let current = this_maxes.and_then(|m| m.get(&ex.name).copied().flatten());
+            let mut pts = series_by_ex.get(&ex.name).cloned().unwrap_or_default();
             if pts.is_empty() {
                 if let Some(c) = current {
                     pts.push((today_str.clone(), c));
@@ -449,8 +463,8 @@ async fn render_profile_detail(
                 String::new()
             };
             SparkCardView {
-                idx,
-                exercise: ex,
+                exercise_id: ex.id,
+                exercise: ex.name.clone(),
                 current_fmt: current.map(fmt_num).unwrap_or_else(|| "unset".to_string()),
                 input_value: current.map(fmt_num).unwrap_or_default(),
                 delta_label,
@@ -460,19 +474,22 @@ async fn render_profile_detail(
         .collect();
 
     // Personal "Points per Rep" cheat sheet sorted descending
-    let mut cheat_items: Vec<(f64, CheatSheetRow)> = ALL_EXERCISE_NAMES
-        .iter()
+    let mut cheat_items: Vec<(f64, CheatSheetRow)> = scoring
+        .active_exercises()
+        .into_iter()
         .map(|ex| {
-            let bp = base_points.get(*ex).copied().unwrap_or(0.0);
+            let bp = base_points.get(&ex.name).copied().unwrap_or(0.0);
             let sc = scalers
-                .get(&(athlete_id, (*ex).to_string()))
+                .get(&(athlete_id, ex.name.clone()))
                 .copied()
                 .flatten();
-            let ppr = sc.map(|s| points_per_exercise_display(bp, s)).unwrap_or(-1.0);
+            let ppr = sc
+                .map(|s| points_per_exercise_display(&scoring, bp, s))
+                .unwrap_or(-1.0);
             (
                 ppr,
                 CheatSheetRow {
-                    exercise: (*ex).to_string(),
+                    exercise: ex.name.clone(),
                     base_pts_fmt: fmt_num(bp),
                     scaler_fmt: sc.map(|s| format!("{s:.2}x")).unwrap_or_else(|| "—".to_string()),
                     pts_per_rep_fmt: if ppr >= 0.0 {
@@ -503,6 +520,7 @@ async fn render_profile_detail(
         .next()
         .map(|r| r.id);
 
+    let half_goal = daily_goal * 0.5;
     let tpl = ProfileDetailTemplate {
         nav: NavContext::from_user(user, "profiles"),
         athlete,
@@ -510,6 +528,10 @@ async fn render_profile_detail(
         total_sets,
         pts_30d_fmt: fmt_num(pts_30d),
         heatmap_svg,
+        daily_goal_fmt: fmt_num(daily_goal),
+        half_goal_fmt: fmt_num(half_goal),
+        below_half_fmt: fmt_num((half_goal - 1.0).max(1.0)),
+        below_goal_fmt: fmt_num((daily_goal - 1.0).max(1.0)),
         spark_cards,
         cheat_sheet,
         can_edit,
@@ -558,12 +580,13 @@ pub async fn post_update_maxes(
         );
     }
 
+    let scoring = load_scoring_config(db).await?;
     let athletes = list_athletes(db, true).await?;
     let Some(athlete) = athletes.iter().find(|a| a.id == target_id) else {
         return render_error(Some(user), 404, "Not Found", "Athlete not found.");
     };
 
-    let current_maxes = get_athlete_maxes(db, std::slice::from_ref(athlete)).await?;
+    let current_maxes = get_athlete_maxes(db, std::slice::from_ref(athlete), &scoring).await?;
     let prev_map = &current_maxes[0].maxes;
 
     let now_iso = now_utc_iso();
@@ -571,8 +594,8 @@ pub async fn post_update_maxes(
     let mut beaten = Vec::new();
     let mut updated_count = 0usize;
 
-    for (idx, ex) in CORE_EXERCISE_NAMES.iter().enumerate() {
-        let key = format!("max_{idx}");
+    for ex in scoring.active_core_exercises() {
+        let key = format!("max_{}", ex.id);
         let raw = form.get(&key).map(|s| s.trim()).unwrap_or("");
         let new_val: Option<f64> = if raw.is_empty() {
             None
@@ -585,7 +608,7 @@ pub async fn post_update_maxes(
                         user,
                         target_id,
                         vec![],
-                        Some(format!("Invalid max value for {ex}. Leave blank or enter a positive number.")),
+                        Some(format!("Invalid max value for {}. Leave blank or enter a positive number.", ex.name)),
                         "error",
                     )
                     .await;
@@ -593,7 +616,7 @@ pub async fn post_update_maxes(
             }
         };
 
-        let old_val = prev_map.get(*ex).copied().flatten();
+        let old_val = prev_map.get(&ex.name).copied().flatten();
         let changed = match (old_val, new_val) {
             (None, None) => false,
             (Some(a), Some(b)) => (a - b).abs() > 1e-6,
@@ -610,7 +633,7 @@ pub async fn post_update_maxes(
                 )
                 .bind(&[
                     JsValue::from_f64(target_id as f64),
-                    JsValue::from_str(ex),
+                    JsValue::from_str(&ex.name),
                     opt_f64_js(new_val),
                     JsValue::from_str(&now_iso),
                 ])?,
@@ -623,13 +646,13 @@ pub async fn post_update_maxes(
                     )
                     .bind(&[
                         JsValue::from_f64(target_id as f64),
-                        JsValue::from_str(ex),
+                        JsValue::from_str(&ex.name),
                         JsValue::from_f64(nv),
                         JsValue::from_str(&now_iso),
                     ])?,
                 );
                 if old_val.map(|ov| nv > ov).unwrap_or(false) {
-                    beaten.push(format!("{ex} ({} → {})", fmt_num(old_val.unwrap()), fmt_num(nv)));
+                    beaten.push(format!("{} ({} → {})", ex.name, fmt_num(old_val.unwrap()), fmt_num(nv)));
                 }
             }
         }

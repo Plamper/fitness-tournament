@@ -63,11 +63,11 @@
   <div class="heatmap-legend">
     <span>Less</span>
     <span class="legend-swatch" style="background: #1d1c19; border: 1px solid #282727;" title="0 pts"></span>
-    <span class="legend-swatch" style="background: #544d3c;" title="1-249 pts"></span>
-    <span class="legend-swatch" style="background: #c4b28a;" title="250-499 pts"></span>
-    <span class="legend-swatch" style="background: #87a987;" title="500+ goal met"></span>
+    <span class="legend-swatch" style="background: #544d3c;" title="1–{{ below_half_fmt }} pts"></span>
+    <span class="legend-swatch" style="background: #c4b28a;" title="{{ half_goal_fmt }}–{{ below_goal_fmt }} pts"></span>
+    <span class="legend-swatch" style="background: #87a987;" title="{{ daily_goal_fmt }}+ goal met"></span>
     <span class="legend-swatch" style="background: #87a987; border: 1.5px solid #e6c384;" title="Day Win"></span>
-    <span>Goal (500+) · Gold border = Day Win</span>
+    <span>Goal ({{ daily_goal_fmt }}+) · Gold border = Day Win</span>
   </div>
 </div>
 
@@ -89,7 +89,7 @@
         {% endif %}
         {{ card.sparkline_svg|safe }}
         {% if can_edit %}
-        <input name="max_{{ card.idx }}" type="number" step="1" min="1" placeholder="unset" value="{{ card.input_value }}" aria-label="{{ card.exercise }} max">
+        <input name="max_{{ card.exercise_id }}" type="number" step="1" min="1" placeholder="unset" value="{{ card.input_value }}" aria-label="{{ card.exercise }} max">
         {% endif %}
       </div>
       {% endfor %}
