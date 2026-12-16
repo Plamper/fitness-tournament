@@ -5,11 +5,21 @@ use crate::db::{
 };
 use crate::routes::{render_error, render_html, NavContext};
 use askama::Template;
-use fitness_scoring::{compute_challenge_day_points, select_daily_variable_quests, VariableQuestRef};
+use fitness_scoring::{
+    compute_challenge_day_points, exercise_categories, select_daily_variable_quests,
+    MovementCategory, VariableQuestRef,
+};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use wasm_bindgen::JsValue;
 use worker::{D1Database, Request, Response, Result};
+
+#[derive(Debug, Clone)]
+pub struct PplProgress {
+    pub push: usize,
+    pub pull: usize,
+    pub legs: usize,
+}
 
 #[derive(Debug, Clone)]
 pub struct QuestCardView {
@@ -19,8 +29,10 @@ pub struct QuestCardView {
     pub points: i64,
     pub guide_url: Option<String>,
     pub repeatable: bool,
-    pub completed_today_summary: String,
+    pub completed_today_badges: Vec<String>,
     pub can_claim: bool,
+    pub already_claimed_by_me: bool,
+    pub ppl_progress: Option<PplProgress>,
     pub flash_msg: Option<String>,
 }
 
@@ -96,6 +108,7 @@ fn build_quest_card(
     q: &QuestRow,
     completions_by_quest: &HashMap<String, Vec<String>>,
     my_name: Option<&str>,
+    my_ppl: Option<&PplProgress>,
     flash_msg: Option<String>,
 ) -> QuestCardView {
     let entries = completions_by_quest.get(&q.name);
@@ -110,18 +123,18 @@ fn build_quest_card(
         }
     }
 
-    let summary = if counts.is_empty() {
-        "None yet".to_string()
-    } else {
-        counts
-            .into_iter()
-            .map(|(n, c)| if c > 1 { format!("{n} ({c}x)") } else { n })
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
+    let completed_today_badges: Vec<String> = counts
+        .into_iter()
+        .map(|(n, c)| if c > 1 { format!("{n} {c}×") } else { n })
+        .collect();
 
     let repeatable = q.repeatable == 1;
     let can_claim = repeatable || !already_claimed_by_me;
+    let ppl_progress = if q.name == "Full Body Athlete" {
+        my_ppl.cloned()
+    } else {
+        None
+    };
 
     QuestCardView {
         id: q.id,
@@ -130,31 +143,48 @@ fn build_quest_card(
         points: q.points,
         guide_url: q.guide_url.clone().filter(|u| !u.is_empty()),
         repeatable,
-        completed_today_summary: summary,
+        completed_today_badges,
         can_claim,
+        already_claimed_by_me,
+        ppl_progress,
         flash_msg,
     }
 }
 
-async fn load_completions_by_quest(
+async fn load_completions_and_ppl(
     db: &D1Database,
     today: &str,
     athletes: &[AthleteRow],
-) -> Result<HashMap<String, Vec<String>>> {
+    my_athlete_id: Option<i64>,
+) -> Result<(HashMap<String, Vec<String>>, Option<PplProgress>)> {
     let name_by_id: HashMap<i64, &str> = athletes
         .iter()
         .map(|a| (a.id, a.display_name.as_str()))
         .collect();
     let logs = get_logs_for_date(db, today).await?;
     let mut map: HashMap<String, Vec<String>> = HashMap::new();
+    let mut push = 0usize;
+    let mut pull = 0usize;
+    let mut legs = 0usize;
+
     for log in logs {
         if log.entry_type == "quest" {
             if let Some(aname) = name_by_id.get(&log.athlete_id) {
                 map.entry(log.item_name).or_default().push((*aname).to_string());
             }
+        } else if log.entry_type == "exercise" && Some(log.athlete_id) == my_athlete_id {
+            for cat in exercise_categories(&log.item_name) {
+                match cat {
+                    MovementCategory::Push => push += 1,
+                    MovementCategory::Pull => pull += 1,
+                    MovementCategory::Legs => legs += 1,
+                    MovementCategory::Core => {}
+                }
+            }
         }
     }
-    Ok(map)
+    let ppl = my_athlete_id.map(|_| PplProgress { push, pull, legs });
+    Ok((map, ppl))
 }
 
 async fn load_challenge_view(
@@ -244,13 +274,15 @@ pub async fn get_quests(db: &D1Database, user: &AuthUser) -> Result<Response> {
         .await?
         .results::<QuestRow>()?;
 
-    let completions = load_completions_by_quest(db, &today, &athletes).await?;
+    let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
+    let (completions, my_ppl) =
+        load_completions_and_ppl(db, &today, &athletes, my_athlete_id).await?;
     let my_name = user.athlete.as_ref().map(|a| a.display_name.as_str());
 
     let fixed_quests: Vec<QuestCardView> = all_quests
         .iter()
         .filter(|q| q.quest_type == "fixed")
-        .map(|q| build_quest_card(q, &completions, my_name, None))
+        .map(|q| build_quest_card(q, &completions, my_name, my_ppl.as_ref(), None))
         .collect();
 
     let variable_pool: Vec<&QuestRow> = all_quests
@@ -270,10 +302,9 @@ pub async fn get_quests(db: &D1Database, user: &AuthUser) -> Result<Response> {
     let variable_quests: Vec<QuestCardView> = chosen_ids
         .iter()
         .filter_map(|id| variable_pool.iter().find(|q| q.id == *id))
-        .map(|q| build_quest_card(q, &completions, my_name, None))
+        .map(|q| build_quest_card(q, &completions, my_name, my_ppl.as_ref(), None))
         .collect();
 
-    let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
     let challenge = load_challenge_view(
         db,
         "100-days-of-burpees",
@@ -396,9 +427,11 @@ pub async fn post_claim_quest(
         flash_msg = Some(format!("Claimed +{} pts for {}", quest.points, athlete_name));
     }
 
-    let completions = load_completions_by_quest(db, &today, &athletes).await?;
+    let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
+    let (completions, my_ppl) =
+        load_completions_and_ppl(db, &today, &athletes, my_athlete_id).await?;
     let my_name = user.athlete.as_ref().map(|a| a.display_name.as_str());
-    let card = build_quest_card(&quest, &completions, my_name, flash_msg);
+    let card = build_quest_card(&quest, &completions, my_name, my_ppl.as_ref(), flash_msg);
     let default_athlete_id = user
         .athlete
         .as_ref()

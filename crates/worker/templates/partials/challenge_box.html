@@ -1,5 +1,5 @@
 <div class="card" id="challenge-box-{{ c.slug }}">
-  <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.75rem;">
+  <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.9rem;">
     <div>
       <div class="card-title" style="margin-bottom: 0.25rem;">Challenge: {{ c.name }}</div>
       <p style="color: var(--fg-muted); font-size: 0.92rem;">{{ c.description }}</p>
@@ -28,28 +28,20 @@
     <div class="notice notice-ok">{{ msg }}</div>
     {% when None %}{% endmatch %}
 
-  <figure class="table-card" style="margin: 0;">
-    <div class="table-scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>Participant</th>
-            <th class="num">Current Day</th>
-            <th class="num">Next Day Pts</th>
-            <th class="num">Today</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for p in c.participants %}
-          <tr>
-            <td>{{ p.display_name }}</td>
-            <td class="num"><strong>{{ p.current_day }} / 100</strong></td>
-            <td class="num">{{ p.next_points_fmt }}</td>
-            <td class="num">{% if p.logged_today %}<span class="badge badge-ok">Done</span>{% else %}<span class="badge">Pending</span>{% endif %}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+  <div class="burpee-list">
+    {% for p in c.participants %}
+    <div class="burpee-row">
+      <span style="font-weight: 500; font-size: 0.9rem;">
+        {{ p.display_name }}
+        {% if p.logged_today %}<span title="Logged today" style="color: var(--ok);">✓</span>{% endif %}
+      </span>
+      <div class="burpee-track" title="Day {{ p.current_day }} / 100 (Next: +{{ p.next_points_fmt }} pts)">
+        <div class="burpee-fill" style="width: {{ p.current_day }}%;"></div>
+      </div>
+      <span class="mono" style="text-align: right; font-size: 0.8rem; color: var(--fg-muted);">
+        <strong style="color: var(--fg);">{{ p.current_day }}</strong>/100 · +{{ p.next_points_fmt }}
+      </span>
     </div>
-  </figure>
+    {% endfor %}
+  </div>
 </div>

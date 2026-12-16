@@ -1,13 +1,23 @@
-<div class="quest-card" id="quest-card-{{ q.id }}">
+<div class="quest-card {% if q.already_claimed_by_me %}quest-card--done{% endif %}" id="quest-card-{{ q.id }}">
   <div>
     <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem;">
       <h3>{{ q.name }}</h3>
       <span class="badge badge-accent">{{ q.points }} pts</span>
     </div>
     <p style="margin-top: 0.45rem;">{{ q.description }}</p>
+
+    {% match q.ppl_progress %}
+      {% when Some with (ppl) %}
+      <div class="ppl-pills" aria-label="Full Body Athlete progress">
+        <span class="badge {% if ppl.push >= 3 %}badge-ok{% endif %}">Push {{ ppl.push }}/3 {% if ppl.push >= 3 %}✅{% endif %}</span>
+        <span class="badge {% if ppl.pull >= 3 %}badge-ok{% endif %}">Pull {{ ppl.pull }}/3 {% if ppl.pull >= 3 %}✅{% endif %}</span>
+        <span class="badge {% if ppl.legs >= 3 %}badge-ok{% endif %}">Legs {{ ppl.legs }}/3 {% if ppl.legs >= 3 %}✅{% endif %}</span>
+      </div>
+      {% when None %}{% endmatch %}
+
     {% match q.guide_url %}
       {% when Some with (url) %}
-      <p style="margin-top: 0.35rem; font-size: 0.85rem;">
+      <p style="margin-top: 0.4rem; font-size: 0.85rem;">
         <a href="{{ url }}" target="_blank" rel="noopener noreferrer">Guide ↗</a>
       </p>
       {% when None %}{% endmatch %}
@@ -20,9 +30,16 @@
       {% when None %}{% endmatch %}
 
     <div class="quest-footer">
-      <span style="font-family: var(--font-mono); font-size: 0.74rem; color: var(--fg-muted);">
-        Today: {{ q.completed_today_summary }}
-      </span>
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem;">
+        {% if q.completed_today_badges.is_empty() %}
+        <span style="font-family: var(--font-mono); font-size: 0.72rem; color: var(--fg-muted);">Today: none yet</span>
+        {% else %}
+          {% for b in q.completed_today_badges %}
+          <span class="badge badge-ok">{{ b }}</span>
+          {% endfor %}
+        {% endif %}
+      </div>
+
       <form hx-post="/quests/{{ q.id }}/claim" hx-target="#quest-card-{{ q.id }}" hx-swap="outerHTML" style="display: flex; gap: 0.4rem; align-items: center;">
         {% if can_select_any_athlete %}
         <select name="athlete_id" aria-label="Claimant" style="width: auto; padding: 0.2rem 0.4rem; font-size: 0.78rem;">
@@ -39,7 +56,7 @@
           {% if q.repeatable %}Claim (+{{ q.points }}){% else %}Claim{% endif %}
         </button>
         {% else %}
-        <span class="badge badge-ok">Claimed today</span>
+        <span class="badge badge-ok">Claimed</span>
         {% endif %}
       </form>
     </div>

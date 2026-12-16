@@ -9,7 +9,8 @@ Architectural notes, invariants, and developer workflows for future sessions and
 - **Target Host**: Cloudflare Workers Free Tier at `https://fitness.plamper.org`.
 - **Single-Origin Rust Worker (`crates/worker`)**:
   - Uses `cloudflare/workers-rs` (`worker 0.9`) compiled to `wasm32-unknown-unknown` via `worker-build --release crates/worker`.
-  - Serves server-rendered HTML via compile-time **Askama (`0.16`)** templates + vendored **HTMX (`2.0.4`)** (`public/assets/js/htmx.min.js`) — **zero custom JavaScript**.
+  - Serves server-rendered HTML via compile-time **Askama (`0.16`)** templates + vendored **HTMX (`2.0.4`)** (`public/assets/js/htmx.min.js`) + pure-Rust inline SVGs (`crates/worker/src/charts.rs` for 16-week heatmaps and max-progression sparklines) — **zero custom JavaScript**.
+  - Key interactive UX endpoints: `GET /partials/log-form` (quick-repeat & preset form prefill), `POST /partials/preview` (goal-aware live points + reps-to-goal), `POST /sets/undo` (instant inline undo), and `GET /profiles/:id` (athlete heatmaps, sparklines, personal cheat sheet).
   - Static assets (`public/assets/css/style.css`, `public/assets/js/htmx.min.js`) are served via Cloudflare Workers Static Assets with `"run_worker_first": true` so authentication runs before everything except `/login`, `/auth/*`, `/assets/css/*`, and `/assets/js/htmx.min.js`.
   - Why `workers-rs` + Askama + HTMX instead of `tola-ssg` or a WASM SPA: 100% of pages are behind authentication and backed by live D1 state; HTMX + Askama keeps the codebase pure Rust + HTML/CSS (~540 KB gzipped WASM, well below Cloudflare Free Tier's 3 MB compressed Worker limit).
 - **Database**: **Cloudflare D1** (`DB` binding, SQLite). Schema in `migrations/0001_init.sql`.
@@ -41,6 +42,8 @@ Important formula rules preserved from `Fitness Tournament.xlsx`:
    - Picks 4 quests per day using `SIN(excel_serial * (74 + sort_order))` matching the Google Sheet's `Quests` tab.
 6. **100 Days of Burpees (`compute_challenge_day_points`)**:
    - `100 + floor(day / 10) * 50` points per day.
+7. **Movement Categories & Goal Helpers (`exercise_categories`, `high_rep_bonus_threshold`, `reps_needed_for_points`)**:
+   - Classifies exercises into `Push`, `Pull`, `Legs`, `Core` (for the live `Full Body Athlete` quest tracker), and computes live reps-to-goal hints and fatigue-bonus thresholds.
 
 ---
 
