@@ -200,6 +200,18 @@ pub fn unauthenticated_response(req: &Request) -> Result<Response> {
     Response::redirect(login_url)
 }
 
+fn group_matches(claim: &str, expected: &str) -> bool {
+    if claim.eq_ignore_ascii_case(expected) {
+        return true;
+    }
+    if !expected.contains('@') {
+        if let Some((short, _domain)) = claim.split_once('@') {
+            return short.eq_ignore_ascii_case(expected);
+        }
+    }
+    false
+}
+
 pub async fn resolve_session_user(
     req: &Request,
     env: &Env,
@@ -236,8 +248,8 @@ pub async fn resolve_session_user(
     let organizers_group = env_str(env, "KANIDM_ORGANIZERS_GROUP")
         .unwrap_or_else(|| "fitness_tournament_organizers".into());
 
-    let is_organizer = groups.iter().any(|g| g == &organizers_group);
-    let is_player = is_organizer || groups.iter().any(|g| g == &players_group);
+    let is_organizer = groups.iter().any(|g| group_matches(g, &organizers_group));
+    let is_player = is_organizer || groups.iter().any(|g| group_matches(g, &players_group));
 
     let athlete = find_athlete_for_identity(db, &sess.kanidm_sub, &sess.kanidm_username).await?;
 
