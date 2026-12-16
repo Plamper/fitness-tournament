@@ -7,11 +7,6 @@
   <p class="page-meta">Fixed dailies, 4 deterministic random dailies for {{ today }}, and progressive challenges.</p>
 </div>
 
-{% match challenge %}
-  {% when Some with (c) %}
-  {% include "partials/challenge_box.html" %}
-  {% when None %}{% endmatch %}
-
 <h2 class="section-title">Random Dailies ({{ today }})</h2>
 <div class="grid-2">
   {% for q in variable_quests %}
@@ -25,4 +20,10 @@
   {% include "partials/quest_card.html" %}
   {% endfor %}
 </div>
+
+{% match challenge %}
+  {% when Some with (c) %}
+  <h2 class="section-title">Challenges</h2>
+  {% include "partials/challenge_box.html" %}
+  {% when None %}{% endmatch %}
 {% endblock %}

@@ -115,12 +115,28 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
             routes::quests::post_claim_quest(req, &db, &user, id_str).await
         }
         (worker::Method::Post, p)
+            if p.starts_with("/quests/") && p.ends_with("/undo") =>
+        {
+            let id_str = p
+                .trim_start_matches("/quests/")
+                .trim_end_matches("/undo");
+            routes::quests::post_undo_quest(req, &db, &user, id_str).await
+        }
+        (worker::Method::Post, p)
             if p.starts_with("/challenges/") && p.ends_with("/log-day") =>
         {
             let slug = p
                 .trim_start_matches("/challenges/")
                 .trim_end_matches("/log-day");
             routes::quests::post_log_challenge_day(req, &db, &user, slug).await
+        }
+        (worker::Method::Post, p)
+            if p.starts_with("/challenges/") && p.ends_with("/undo-day") =>
+        {
+            let slug = p
+                .trim_start_matches("/challenges/")
+                .trim_end_matches("/undo-day");
+            routes::quests::post_undo_challenge_day(req, &db, &user, slug).await
         }
 
         (worker::Method::Get, "/profiles") => routes::profiles::get_profiles(req, &db, &user).await,

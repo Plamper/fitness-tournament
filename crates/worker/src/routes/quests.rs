@@ -33,7 +33,9 @@ pub struct QuestCardView {
     pub can_claim: bool,
     pub already_claimed_by_me: bool,
     pub ppl_progress: Option<PplProgress>,
+    pub undo_log_id: Option<i64>,
     pub flash_msg: Option<String>,
+    pub flash_kind: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -68,9 +70,11 @@ pub struct ChallengeView {
     pub description: String,
     pub participants: Vec<ChallengeParticipantView>,
     pub can_log_today: bool,
+    pub undo_athlete_id: Option<i64>,
     pub my_next_day: i64,
     pub my_next_points_fmt: String,
     pub flash_msg: Option<String>,
+    pub flash_kind: String,
 }
 
 #[derive(Template)]
@@ -109,7 +113,9 @@ fn build_quest_card(
     completions_by_quest: &HashMap<String, Vec<String>>,
     my_name: Option<&str>,
     my_ppl: Option<&PplProgress>,
+    undo_log_id: Option<i64>,
     flash_msg: Option<String>,
+    flash_kind: &str,
 ) -> QuestCardView {
     let entries = completions_by_quest.get(&q.name);
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
@@ -147,7 +153,9 @@ fn build_quest_card(
         can_claim,
         already_claimed_by_me,
         ppl_progress,
+        undo_log_id,
         flash_msg,
+        flash_kind: flash_kind.to_string(),
     }
 }
 
@@ -156,19 +164,32 @@ async fn load_completions_and_ppl(
     today: &str,
     athletes: &[AthleteRow],
     my_athlete_id: Option<i64>,
-) -> Result<(HashMap<String, Vec<String>>, Option<PplProgress>)> {
+) -> Result<(
+    HashMap<String, Vec<String>>,
+    Option<PplProgress>,
+    HashMap<String, i64>,
+)> {
     let name_by_id: HashMap<i64, &str> = athletes
         .iter()
         .map(|a| (a.id, a.display_name.as_str()))
         .collect();
     let logs = get_logs_for_date(db, today).await?;
     let mut map: HashMap<String, Vec<String>> = HashMap::new();
+    let mut my_latest_log_by_quest: HashMap<String, i64> = HashMap::new();
     let mut push = 0usize;
     let mut pull = 0usize;
     let mut legs = 0usize;
 
     for log in logs {
         if log.entry_type == "quest" {
+            if Some(log.athlete_id) == my_athlete_id {
+                let entry = my_latest_log_by_quest
+                    .entry(log.item_name.clone())
+                    .or_insert(log.id);
+                if log.id > *entry {
+                    *entry = log.id;
+                }
+            }
             if let Some(aname) = name_by_id.get(&log.athlete_id) {
                 map.entry(log.item_name).or_default().push((*aname).to_string());
             }
@@ -184,7 +205,7 @@ async fn load_completions_and_ppl(
         }
     }
     let ppl = my_athlete_id.map(|_| PplProgress { push, pull, legs });
-    Ok((map, ppl))
+    Ok((map, ppl, my_latest_log_by_quest))
 }
 
 async fn load_challenge_view(
@@ -193,7 +214,9 @@ async fn load_challenge_view(
     today: &str,
     athletes: &[AthleteRow],
     my_athlete_id: Option<i64>,
+    undo_athlete_override: Option<i64>,
     flash_msg: Option<String>,
+    flash_kind: &str,
 ) -> Result<Option<ChallengeView>> {
     let crows = db
         .prepare("SELECT id, slug, name, description FROM challenges WHERE slug = ?1 AND is_active = 1 LIMIT 1")
@@ -241,14 +264,23 @@ async fn load_challenge_view(
     });
 
     let my_prog = my_athlete_id.and_then(|id| participants.iter().find(|p| p.athlete_id == id));
-    let (my_next_day, my_next_points_fmt, can_log_today) = match my_prog {
+    let (my_next_day, my_next_points_fmt, can_log_today, my_logged_today) = match my_prog {
         Some(p) => (
             p.next_day,
             p.next_points_fmt.clone(),
             p.current_day < 100 && !p.logged_today,
+            p.logged_today,
         ),
-        None => (1, fmt_num(compute_challenge_day_points(1)), true),
+        None => (1, fmt_num(compute_challenge_day_points(1)), true, false),
     };
+
+    let undo_athlete_id = undo_athlete_override
+        .filter(|aid| {
+            participants
+                .iter()
+                .any(|p| p.athlete_id == *aid && p.logged_today)
+        })
+        .or_else(|| if my_logged_today { my_athlete_id } else { None });
 
     Ok(Some(ChallengeView {
         slug: c.slug,
@@ -256,9 +288,11 @@ async fn load_challenge_view(
         description: c.description,
         participants,
         can_log_today,
+        undo_athlete_id,
         my_next_day,
         my_next_points_fmt,
         flash_msg,
+        flash_kind: flash_kind.to_string(),
     }))
 }
 
@@ -275,14 +309,24 @@ pub async fn get_quests(db: &D1Database, user: &AuthUser) -> Result<Response> {
         .results::<QuestRow>()?;
 
     let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
-    let (completions, my_ppl) =
+    let (completions, my_ppl, my_latest_logs) =
         load_completions_and_ppl(db, &today, &athletes, my_athlete_id).await?;
     let my_name = user.athlete.as_ref().map(|a| a.display_name.as_str());
 
     let fixed_quests: Vec<QuestCardView> = all_quests
         .iter()
         .filter(|q| q.quest_type == "fixed")
-        .map(|q| build_quest_card(q, &completions, my_name, my_ppl.as_ref(), None))
+        .map(|q| {
+            build_quest_card(
+                q,
+                &completions,
+                my_name,
+                my_ppl.as_ref(),
+                my_latest_logs.get(&q.name).copied(),
+                None,
+                "ok",
+            )
+        })
         .collect();
 
     let variable_pool: Vec<&QuestRow> = all_quests
@@ -302,7 +346,17 @@ pub async fn get_quests(db: &D1Database, user: &AuthUser) -> Result<Response> {
     let variable_quests: Vec<QuestCardView> = chosen_ids
         .iter()
         .filter_map(|id| variable_pool.iter().find(|q| q.id == *id))
-        .map(|q| build_quest_card(q, &completions, my_name, my_ppl.as_ref(), None))
+        .map(|q| {
+            build_quest_card(
+                q,
+                &completions,
+                my_name,
+                my_ppl.as_ref(),
+                my_latest_logs.get(&q.name).copied(),
+                None,
+                "ok",
+            )
+        })
         .collect();
 
     let challenge = load_challenge_view(
@@ -312,6 +366,8 @@ pub async fn get_quests(db: &D1Database, user: &AuthUser) -> Result<Response> {
         &athletes,
         my_athlete_id,
         None,
+        None,
+        "ok",
     )
     .await?;
 
@@ -345,6 +401,7 @@ pub async fn post_claim_quest(
     let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
         .into_owned()
         .collect();
+    let is_compact = form.get("compact").map(String::as_str) == Some("1");
 
     let athletes = list_athletes(db, true).await?;
     let requested_id = form.get("athlete_id").and_then(|s| s.parse::<i64>().ok());
@@ -379,6 +436,7 @@ pub async fn post_claim_quest(
 
     let today = today_berlin();
     let mut flash_msg: Option<String> = None;
+    let mut already_claimed = false;
 
     if quest.repeatable == 0 {
         #[derive(Deserialize)]
@@ -400,25 +458,35 @@ pub async fn post_claim_quest(
             .results::<CountRow>()?;
         if existing.first().map(|r| r.cnt).unwrap_or(0) > 0 {
             flash_msg = Some("Already claimed today.".to_string());
+            already_claimed = true;
         }
     }
 
+    let mut inserted_id: Option<i64> = None;
     if flash_msg.is_none() {
+        #[derive(Deserialize)]
+        struct IdRow {
+            id: i64,
+        }
         let now_iso = now_utc_iso();
-        db.prepare(
-            "INSERT INTO activity_logs (logged_at, tournament_date, athlete_id, entry_type, item_name, reps, modifiers, added_load_pct, effective_reps, created_by_sub) \
-             VALUES (?1, ?2, ?3, 'quest', ?4, ?5, 'Standard', 0, ?5, ?6)",
-        )
-        .bind(&[
-            JsValue::from_str(&now_iso),
-            JsValue::from_str(&today),
-            JsValue::from_f64(athlete_id as f64),
-            JsValue::from_str(&quest.name),
-            JsValue::from_f64(quest.points as f64),
-            JsValue::from_str(&user.sub),
-        ])?
-        .run()
-        .await?;
+        let inserted = db
+            .prepare(
+                "INSERT INTO activity_logs (logged_at, tournament_date, athlete_id, entry_type, item_name, reps, modifiers, added_load_pct, effective_reps, created_by_sub) \
+                 VALUES (?1, ?2, ?3, 'quest', ?4, ?5, 'Standard', 0, ?5, ?6) RETURNING id",
+            )
+            .bind(&[
+                JsValue::from_str(&now_iso),
+                JsValue::from_str(&today),
+                JsValue::from_f64(athlete_id as f64),
+                JsValue::from_str(&quest.name),
+                JsValue::from_f64(quest.points as f64),
+                JsValue::from_str(&user.sub),
+            ])?
+            .all()
+            .await?
+            .results::<IdRow>()?;
+        inserted_id = inserted.first().map(|r| r.id);
+
         let athlete_name = athletes
             .iter()
             .find(|a| a.id == athlete_id)
@@ -427,15 +495,145 @@ pub async fn post_claim_quest(
         flash_msg = Some(format!("Claimed +{} pts for {}", quest.points, athlete_name));
     }
 
+    if is_compact {
+        let html = if already_claimed {
+            "<span class=\"badge\">Already claimed today</span>".to_string()
+        } else {
+            format!(
+                "<span class=\"badge badge-ok\">Claimed +{} pts!</span>",
+                quest.points
+            )
+        };
+        return Response::from_html(html);
+    }
+
     let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
-    let (completions, my_ppl) =
+    let (completions, my_ppl, my_latest_logs) =
         load_completions_and_ppl(db, &today, &athletes, my_athlete_id).await?;
     let my_name = user.athlete.as_ref().map(|a| a.display_name.as_str());
-    let card = build_quest_card(&quest, &completions, my_name, my_ppl.as_ref(), flash_msg);
-    let default_athlete_id = user
-        .athlete
-        .as_ref()
-        .map(|a| a.id)
+    let undo_log_id = inserted_id.or_else(|| my_latest_logs.get(&quest.name).copied());
+    let flash_kind = if already_claimed { "accent" } else { "ok" };
+    let card = build_quest_card(
+        &quest,
+        &completions,
+        my_name,
+        my_ppl.as_ref(),
+        undo_log_id,
+        flash_msg,
+        flash_kind,
+    );
+    let default_athlete_id = my_athlete_id
+        .or_else(|| athletes.first().map(|a| a.id))
+        .unwrap_or(1);
+
+    let tpl = QuestCardPartial {
+        q: card,
+        can_select_any_athlete: user.is_organizer,
+        athletes,
+        default_athlete_id,
+    };
+    render_html(&tpl, 200)
+}
+
+pub async fn post_undo_quest(
+    mut req: Request,
+    db: &D1Database,
+    user: &AuthUser,
+    quest_id_str: &str,
+) -> Result<Response> {
+    let quest_id: i64 = quest_id_str
+        .parse()
+        .map_err(|_| worker::Error::RustError("Invalid quest id".into()))?;
+    let body = req.text().await.unwrap_or_default();
+    let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
+        .into_owned()
+        .collect();
+    let log_id: Option<i64> = form.get("log_id").and_then(|s| s.parse().ok());
+
+    let qrows = db
+        .prepare(
+            "SELECT id, name, description, points, guide_url, quest_type, repeatable, sort_order, is_active \
+             FROM quests WHERE id = ?1 LIMIT 1",
+        )
+        .bind(&[JsValue::from_f64(quest_id as f64)])?
+        .all()
+        .await?
+        .results::<QuestRow>()?;
+    let Some(quest) = qrows.into_iter().next() else {
+        return render_error(Some(user), 404, "Quest Not Found", "Quest not found.");
+    };
+
+    let athletes = list_athletes(db, true).await?;
+    let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
+    if !user.is_organizer && my_athlete_id.is_none() {
+        return render_error(
+            Some(user),
+            403,
+            "Profile Not Linked",
+            "Ask an organizer to link your Kanidm account to an athlete profile.",
+        );
+    }
+
+    let today = today_berlin();
+    let now_iso = now_utc_iso();
+    let mut flash_msg = Some("Nothing to undo.".to_string());
+
+    if let Some(lid) = log_id {
+        #[derive(Deserialize)]
+        struct IdRow {
+            #[allow(dead_code)]
+            id: i64,
+        }
+        let updated = if user.is_organizer {
+            db.prepare(
+                "UPDATE activity_logs SET deleted_at = ?1 \
+                 WHERE id = ?2 AND entry_type = 'quest' AND item_name = ?3 AND deleted_at IS NULL \
+                 RETURNING id",
+            )
+            .bind(&[
+                JsValue::from_str(&now_iso),
+                JsValue::from_f64(lid as f64),
+                JsValue::from_str(&quest.name),
+            ])?
+            .all()
+            .await?
+            .results::<IdRow>()?
+        } else {
+            let aid = my_athlete_id.unwrap();
+            db.prepare(
+                "UPDATE activity_logs SET deleted_at = ?1 \
+                 WHERE id = ?2 AND athlete_id = ?3 AND tournament_date = ?4 AND entry_type = 'quest' AND item_name = ?5 AND deleted_at IS NULL \
+                 RETURNING id",
+            )
+            .bind(&[
+                JsValue::from_str(&now_iso),
+                JsValue::from_f64(lid as f64),
+                JsValue::from_f64(aid as f64),
+                JsValue::from_str(&today),
+                JsValue::from_str(&quest.name),
+            ])?
+            .all()
+            .await?
+            .results::<IdRow>()?
+        };
+        if !updated.is_empty() {
+            flash_msg = Some("Undid quest claim.".to_string());
+        }
+    }
+
+    let (completions, my_ppl, my_latest_logs) =
+        load_completions_and_ppl(db, &today, &athletes, my_athlete_id).await?;
+    let my_name = user.athlete.as_ref().map(|a| a.display_name.as_str());
+    let card = build_quest_card(
+        &quest,
+        &completions,
+        my_name,
+        my_ppl.as_ref(),
+        my_latest_logs.get(&quest.name).copied(),
+        flash_msg,
+        "accent",
+    );
+    let default_athlete_id = my_athlete_id
         .or_else(|| athletes.first().map(|a| a.id))
         .unwrap_or(1);
 
@@ -549,9 +747,154 @@ pub async fn post_log_challenge_day(
     };
 
     let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
-    let view = load_challenge_view(db, slug, &today, &athletes, my_athlete_id, flash_msg)
+    let view = load_challenge_view(
+        db,
+        slug,
+        &today,
+        &athletes,
+        my_athlete_id,
+        Some(athlete_id),
+        flash_msg,
+        "ok",
+    )
+    .await?
+    .ok_or_else(|| worker::Error::RustError("Challenge missing".into()))?;
+    let default_athlete_id = my_athlete_id
+        .or_else(|| athletes.first().map(|a| a.id))
+        .unwrap_or(1);
+
+    let tpl = ChallengeBoxPartial {
+        c: view,
+        can_select_any_athlete: user.is_organizer,
+        athletes,
+        default_athlete_id,
+    };
+    render_html(&tpl, 200)
+}
+
+pub async fn post_undo_challenge_day(
+    mut req: Request,
+    db: &D1Database,
+    user: &AuthUser,
+    slug: &str,
+) -> Result<Response> {
+    let body = req.text().await.unwrap_or_default();
+    let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
+        .into_owned()
+        .collect();
+
+    let athletes = list_athletes(db, true).await?;
+    let requested_id = form.get("athlete_id").and_then(|s| s.parse::<i64>().ok());
+    let target_id = if user.is_organizer {
+        requested_id
+            .filter(|id| athletes.iter().any(|a| a.id == *id))
+            .or_else(|| user.athlete.as_ref().map(|a| a.id))
+    } else {
+        user.athlete.as_ref().map(|a| a.id)
+    };
+    let Some(athlete_id) = target_id else {
+        return render_error(
+            Some(user),
+            403,
+            "Profile Not Linked",
+            "Ask an organizer to link your Kanidm account to an athlete profile.",
+        );
+    };
+
+    let crows = db
+        .prepare("SELECT id, slug, name, description FROM challenges WHERE slug = ?1 AND is_active = 1 LIMIT 1")
+        .bind(&[JsValue::from_str(slug)])?
+        .all()
         .await?
-        .ok_or_else(|| worker::Error::RustError("Challenge missing".into()))?;
+        .results::<ChallengeRow>()?;
+    let Some(challenge) = crows.into_iter().next() else {
+        return render_error(Some(user), 404, "Challenge Not Found", "Challenge not found.");
+    };
+
+    let today = today_berlin();
+    let now_iso = now_utc_iso();
+
+    #[derive(Deserialize)]
+    struct LogIdRow {
+        id: i64,
+    }
+    let latest_rows = db
+        .prepare(
+            "SELECT id FROM activity_logs \
+             WHERE tournament_date = ?1 AND athlete_id = ?2 AND entry_type = 'challenge' AND item_name = ?3 AND deleted_at IS NULL \
+             ORDER BY id DESC LIMIT 1",
+        )
+        .bind(&[
+            JsValue::from_str(&today),
+            JsValue::from_f64(athlete_id as f64),
+            JsValue::from_str(&challenge.name),
+        ])?
+        .all()
+        .await?
+        .results::<LogIdRow>()?;
+
+    let flash_msg = if let Some(row) = latest_rows.first() {
+        db.prepare("UPDATE activity_logs SET deleted_at = ?1 WHERE id = ?2 AND deleted_at IS NULL")
+            .bind(&[JsValue::from_str(&now_iso), JsValue::from_f64(row.id as f64)])?
+            .run()
+            .await?;
+
+        #[derive(Deserialize)]
+        struct PrevDateRow {
+            prev_date: Option<String>,
+        }
+        let prev_rows = db
+            .prepare(
+                "SELECT MAX(tournament_date) AS prev_date FROM activity_logs \
+                 WHERE athlete_id = ?1 AND entry_type = 'challenge' AND item_name = ?2 AND deleted_at IS NULL",
+            )
+            .bind(&[
+                JsValue::from_f64(athlete_id as f64),
+                JsValue::from_str(&challenge.name),
+            ])?
+            .all()
+            .await?
+            .results::<PrevDateRow>()?;
+        let prev_date = prev_rows.into_iter().next().and_then(|r| r.prev_date);
+        let prev_date_js = match prev_date.as_deref() {
+            Some(d) => JsValue::from_str(d),
+            None => JsValue::NULL,
+        };
+        db.prepare(
+            "UPDATE challenge_progress SET current_day = MAX(0, current_day - 1), last_logged_date = ?1 \
+             WHERE challenge_id = ?2 AND athlete_id = ?3",
+        )
+        .bind(&[
+            prev_date_js,
+            JsValue::from_f64(challenge.id as f64),
+            JsValue::from_f64(athlete_id as f64),
+        ])?
+        .run()
+        .await?;
+
+        let athlete_name = athletes
+            .iter()
+            .find(|a| a.id == athlete_id)
+            .map(|a| a.display_name.as_str())
+            .unwrap_or("Athlete");
+        Some(format!("Undid today's challenge day for {athlete_name}."))
+    } else {
+        Some("No challenge day logged today to undo.".to_string())
+    };
+
+    let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
+    let view = load_challenge_view(
+        db,
+        slug,
+        &today,
+        &athletes,
+        my_athlete_id,
+        None,
+        flash_msg,
+        "accent",
+    )
+    .await?
+    .ok_or_else(|| worker::Error::RustError("Challenge missing".into()))?;
     let default_athlete_id = my_athlete_id
         .or_else(|| athletes.first().map(|a| a.id))
         .unwrap_or(1);
