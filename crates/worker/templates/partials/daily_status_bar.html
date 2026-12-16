@@ -1,0 +1,24 @@
+<div id="global-daily-status" class="status-bar-meter" {% if oob %}hx-swap-oob="outerHTML"{% endif %}>
+  {% match status %}
+    {% when Some with (st) %}
+    <a href="/" class="status-bar-link" aria-label="Today's daily goal progress">
+      <div class="status-bar-top">
+        <span class="status-pts {% if st.goal_met %}is-done{% endif %}">
+          {% if st.goal_met %}<span class="status-check" aria-hidden="true">✓</span>{% endif %}
+          <strong>{{ st.today_points_fmt }}</strong><span class="status-denom"> / {{ st.daily_goal_fmt }} pts</span>
+        </span>
+        <span class="status-meta">
+          {% if !st.goal_met %}<span class="status-rem">{{ st.remaining_fmt }} left</span>{% endif %}
+          <span class="status-streak {% if st.goal_met %}is-done{% endif %}">{{ st.live_streak }}🔥</span>
+        </span>
+      </div>
+      <div class="status-bar-track" aria-hidden="true">
+        <div class="status-bar-fill {% if st.goal_met %}done{% endif %}" style="width: {{ st.goal_pct }}%;"></div>
+      </div>
+    </a>
+    {% when None %}
+    <div class="status-bar-unlinked">
+      <span>Profile unlinked</span>
+    </div>
+  {% endmatch %}
+</div>

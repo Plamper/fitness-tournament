@@ -8,8 +8,10 @@ pub mod rules;
 pub mod scoring_admin;
 
 use crate::auth::AuthUser;
+use crate::db::{load_nav_daily_status, NavDailyStatus};
 use askama::Template;
-use worker::{Headers, Response, Result};
+use fitness_scoring::ScoringConfig;
+use worker::{D1Database, Headers, Response, Result};
 
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
@@ -17,21 +19,43 @@ pub struct NavContext {
     pub active_tab: &'static str,
     pub user_label: String,
     pub athlete_name: Option<String>,
+    pub athlete_id: Option<i64>,
     pub is_organizer: bool,
     pub is_authenticated: bool,
     pub is_dev_mode: bool,
+    pub daily_status: Option<NavDailyStatus>,
 }
 
 impl NavContext {
     pub fn from_user(user: &AuthUser, active_tab: &'static str) -> Self {
+        Self::from_user_with_status(user, active_tab, None)
+    }
+
+    pub fn from_user_with_status(
+        user: &AuthUser,
+        active_tab: &'static str,
+        daily_status: Option<NavDailyStatus>,
+    ) -> Self {
         Self {
             active_tab,
             user_label: user.username.clone(),
             athlete_name: user.athlete.as_ref().map(|a| a.display_name.clone()),
+            athlete_id: user.athlete.as_ref().map(|a| a.id),
             is_organizer: user.is_organizer,
             is_authenticated: true,
             is_dev_mode: user.is_dev_mode,
+            daily_status,
         }
+    }
+
+    pub async fn load_for_user(
+        db: &D1Database,
+        user: &AuthUser,
+        active_tab: &'static str,
+        scoring_opt: Option<&ScoringConfig>,
+    ) -> Result<Self> {
+        let status = load_nav_daily_status(db, user.athlete.as_ref(), scoring_opt).await?;
+        Ok(Self::from_user_with_status(user, active_tab, status))
     }
 
     pub fn unauthenticated() -> Self {
@@ -39,11 +63,26 @@ impl NavContext {
             active_tab: "login",
             user_label: String::new(),
             athlete_name: None,
+            athlete_id: None,
             is_organizer: false,
             is_authenticated: false,
             is_dev_mode: false,
+            daily_status: None,
         }
     }
+}
+
+#[derive(Template)]
+#[template(path = "partials/daily_status_bar.html")]
+pub struct DailyStatusBarPartial {
+    pub status: Option<NavDailyStatus>,
+    pub oob: bool,
+}
+
+pub fn render_daily_status_oob(status: Option<NavDailyStatus>) -> Result<String> {
+    let tpl = DailyStatusBarPartial { status, oob: true };
+    tpl.render()
+        .map_err(|e| worker::Error::RustError(format!("Template render error: {e}")))
 }
 
 #[derive(Template)]
@@ -56,9 +95,21 @@ struct ErrorTemplate {
 }
 
 pub fn render_html<T: Template>(tpl: &T, status: u16) -> Result<Response> {
-    let html = tpl
+    render_html_with_oob(tpl, "", status)
+}
+
+pub fn render_html_with_oob<T: Template>(
+    tpl: &T,
+    oob_html: &str,
+    status: u16,
+) -> Result<Response> {
+    let mut html = tpl
         .render()
         .map_err(|e| worker::Error::RustError(format!("Template render error: {e}")))?;
+    if !oob_html.is_empty() {
+        html.push('\n');
+        html.push_str(oob_html);
+    }
     let headers = Headers::new();
     headers.set("Content-Type", "text/html; charset=utf-8")?;
     headers.set("Cache-Control", "no-store")?;

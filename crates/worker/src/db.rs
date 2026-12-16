@@ -102,6 +102,38 @@ pub struct QuickRepeatPill {
 }
 
 #[derive(Debug, Clone)]
+pub struct NavDailyStatus {
+    pub today_points_fmt: String,
+    pub daily_goal_fmt: String,
+    pub remaining_fmt: String,
+    pub goal_pct: f64,
+    pub goal_met: bool,
+    pub live_streak: i64,
+}
+
+impl NavDailyStatus {
+    pub fn from_values(today_points: f64, current_streak: i64, scoring: &ScoringConfig) -> Self {
+        let daily_goal = scoring.settings.daily_goal_points;
+        let (goal_met, live_streak) =
+            compute_live_streak(&scoring.settings, current_streak, today_points);
+        let goal_pct = if daily_goal > 0.0 {
+            ((today_points / daily_goal) * 100.0).min(100.0)
+        } else {
+            100.0
+        };
+        let remaining = (daily_goal - today_points).max(0.0);
+        Self {
+            today_points_fmt: fmt_num(today_points),
+            daily_goal_fmt: fmt_num(daily_goal),
+            remaining_fmt: fmt_num(remaining),
+            goal_pct,
+            goal_met,
+            live_streak,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct StreakEntry {
     pub athlete_id: i64,
     pub display_name: String,
@@ -549,6 +581,87 @@ pub async fn load_quick_repeat_pills(
         }
     }
     Ok(pills)
+}
+
+pub async fn load_quick_exercises(
+    db: &D1Database,
+    athlete_id: i64,
+    scoring: &ScoringConfig,
+) -> Result<Vec<String>> {
+    #[derive(Deserialize)]
+    struct ExRow {
+        item_name: String,
+    }
+    let rows = db
+        .prepare(
+            "SELECT item_name FROM activity_logs \
+             WHERE athlete_id = ?1 AND entry_type = 'exercise' AND deleted_at IS NULL \
+             ORDER BY logged_at DESC, id DESC LIMIT 30",
+        )
+        .bind(&[JsValue::from_f64(athlete_id as f64)])?
+        .all()
+        .await?
+        .results::<ExRow>()?;
+
+    let active_names: HashSet<String> = scoring
+        .active_exercises()
+        .into_iter()
+        .map(|e| e.name.clone())
+        .collect();
+
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for r in rows {
+        if active_names.contains(&r.item_name) && seen.insert(r.item_name.clone()) {
+            out.push(r.item_name);
+            if out.len() >= 8 {
+                return Ok(out);
+            }
+        }
+    }
+    for core in scoring.active_core_exercises() {
+        if seen.insert(core.name.clone()) {
+            out.push(core.name.clone());
+            if out.len() >= 8 {
+                break;
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub async fn load_nav_daily_status(
+    db: &D1Database,
+    athlete: Option<&AthleteRow>,
+    scoring_opt: Option<&ScoringConfig>,
+) -> Result<Option<NavDailyStatus>> {
+    let Some(me) = athlete else {
+        return Ok(None);
+    };
+    let owned_scoring;
+    let scoring = match scoring_opt {
+        Some(s) => s,
+        None => {
+            owned_scoring = load_scoring_config(db).await?;
+            &owned_scoring
+        }
+    };
+    let active_athletes = list_athletes(db, true).await?;
+    let athlete_maxes = get_athlete_maxes(db, &active_athletes, scoring).await?;
+    let today = today_berlin();
+    let logs = get_logs_for_date(db, &today).await?;
+    let points_by_id = compute_day_points_by_athlete(&logs, &athlete_maxes, scoring);
+    let my_pts = points_by_id.get(&me.id).copied().unwrap_or(0.0);
+    let current_streak = active_athletes
+        .iter()
+        .find(|a| a.id == me.id)
+        .map(|a| a.current_streak)
+        .unwrap_or(me.current_streak);
+    Ok(Some(NavDailyStatus::from_values(
+        my_pts,
+        current_streak,
+        scoring,
+    )))
 }
 
 pub async fn build_dashboard_data(

@@ -123,8 +123,9 @@ pub async fn get_rules(db: &D1Database, user: &AuthUser) -> Result<Response> {
     };
 
     let s = &scoring.settings;
+    let nav = NavContext::load_for_user(db, user, "rules", Some(&scoring)).await?;
     let tpl = RulesTemplate {
-        nav: NavContext::from_user(user, "rules"),
+        nav,
         daily_goal_fmt: fmt_num(s.daily_goal_points),
         round_step_fmt: fmt_num(s.base_points_round_step),
         added_load_factor: fmt_num(s.added_load_factor),

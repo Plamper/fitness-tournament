@@ -3,7 +3,7 @@ use crate::db::{
     build_dashboard_data, compute_day_points_by_athlete, compute_preview, fmt_num,
     get_athlete_maxes, get_logs_for_date, is_valid_ymd, list_athletes, load_quick_repeat_pills,
     load_scoring_config, now_utc_iso, opt_f64_js, today_berlin, ActivityLogRow, AthleteRow,
-    DashboardData, QuickRepeatPill,
+    DashboardData, NavDailyStatus, QuickRepeatPill,
 };
 use crate::routes::{render_error, render_html, NavContext};
 use askama::Template;
@@ -385,8 +385,30 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
         &scoring,
     );
 
+    let nav_status = if let Some(me) = user.athlete.as_ref() {
+        let today = today_berlin();
+        let today_pts = if data.is_today {
+            data.my_today_points
+        } else {
+            let today_logs = get_logs_for_date(db, &today).await?;
+            compute_day_points_by_athlete(&today_logs, &athlete_maxes, &scoring)
+                .get(&me.id)
+                .copied()
+                .unwrap_or(0.0)
+        };
+        let cur_streak = data
+            .active_athletes
+            .iter()
+            .find(|a| a.id == me.id)
+            .map(|a| a.current_streak)
+            .unwrap_or(me.current_streak);
+        Some(NavDailyStatus::from_values(today_pts, cur_streak, &scoring))
+    } else {
+        None
+    };
+
     let tpl = DashboardTemplate {
-        nav: NavContext::from_user(user, "dashboard"),
+        nav: NavContext::from_user_with_status(user, "dashboard", nav_status),
         my_today_fmt: fmt_num(data.my_today_points),
         daily_goal_fmt: fmt_num(scoring.settings.daily_goal_points),
         data,

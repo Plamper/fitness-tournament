@@ -388,8 +388,9 @@ pub async fn get_quests(db: &D1Database, user: &AuthUser) -> Result<Response> {
         .or_else(|| athletes.first().map(|a| a.id))
         .unwrap_or(1);
 
+    let nav = NavContext::load_for_user(db, user, "quests", Some(&scoring)).await?;
     let tpl = QuestsTemplate {
-        nav: NavContext::from_user(user, "quests"),
+        nav,
         today,
         fixed_quests,
         variable_quests,

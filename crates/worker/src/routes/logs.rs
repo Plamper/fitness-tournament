@@ -1,6 +1,10 @@
 use crate::auth::AuthUser;
-use crate::db::{fmt_num, list_athletes, now_utc_iso, today_berlin, AthleteRow};
-use crate::routes::{render_error, render_html, NavContext};
+use crate::db::{
+    fmt_num, list_athletes, load_nav_daily_status, now_utc_iso, today_berlin, AthleteRow,
+};
+use crate::routes::{
+    render_daily_status_oob, render_error, render_html, render_html_with_oob, NavContext,
+};
 use askama::Template;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -214,8 +218,9 @@ pub async fn get_logs(req: Request, db: &D1Database, user: &AuthUser) -> Result<
     let has_prev = filters.page > 1;
     let has_next = (filters.page * PAGE_SIZE) < total_count;
 
+    let nav = NavContext::load_for_user(db, user, "logs", None).await?;
     let tpl = LogsTemplate {
-        nav: NavContext::from_user(user, "logs"),
+        nav,
         athletes,
         prev_page: (filters.page - 1).max(1),
         next_page: filters.page + 1,
@@ -306,5 +311,11 @@ pub async fn delete_log(
         total_count,
         flash_msg: Some(format!("Deleted log #{log_id}.")),
     };
-    render_html(&tpl, 200)
+    let status_oob = if target.tournament_date == today {
+        let status = load_nav_daily_status(db, user.athlete.as_ref(), None).await?;
+        render_daily_status_oob(status)?
+    } else {
+        String::new()
+    };
+    render_html_with_oob(&tpl, &status_oob, 200)
 }

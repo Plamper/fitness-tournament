@@ -291,8 +291,9 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
         })
         .collect();
 
+    let nav = NavContext::load_for_user(db, user, "profiles", Some(&scoring)).await?;
     let tpl = ProfilesTemplate {
-        nav: NavContext::from_user(user, "profiles"),
+        nav,
         my_athlete_id,
         roster,
         core_exercises: active_core_names,
@@ -521,8 +522,9 @@ async fn render_profile_detail(
         .map(|r| r.id);
 
     let half_goal = daily_goal * 0.5;
+    let nav = NavContext::load_for_user(db, user, "profiles", Some(&scoring)).await?;
     let tpl = ProfileDetailTemplate {
-        nav: NavContext::from_user(user, "profiles"),
+        nav,
         athlete,
         best_streak,
         total_sets,

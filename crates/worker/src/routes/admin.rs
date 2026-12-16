@@ -152,8 +152,9 @@ async fn render_admin(
         })
         .collect();
 
+    let nav = NavContext::load_for_user(db, user, "admin", None).await?;
     let tpl = AdminTemplate {
-        nav: NavContext::from_user(user, "admin"),
+        nav,
         athletes,
         unlinked_athletes,
         quests,

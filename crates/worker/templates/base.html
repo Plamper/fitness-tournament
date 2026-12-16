@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0d0c0c">
   <title>{% block title %}Fitness Tournament{% endblock %}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -10,44 +10,80 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya:ital,wght@0,400;0,500;1,400&family=Alegreya+Sans:ital,wght@0,400;0,500;1,400&family=Inconsolata:wght@400;500&display=swap">
   <link rel="stylesheet" href="/assets/css/style.css">
   <script src="/assets/js/htmx.min.js" defer></script>
+  <script src="/assets/js/ui.js" defer></script>
 </head>
 <body>
-  <div class="site-wrap">
-    <nav class="site-nav" aria-label="Primary">
-      <a class="name" href="/">fitness.plamper.org</a>
-      <div class="nav-right">
-        {% if nav.is_authenticated %}
+  {% if nav.is_authenticated %}
+  <header class="top-bar" role="banner">
+    <div class="top-bar-inner">
+      <div id="global-daily-status" class="status-bar-meter">
+        {% match nav.daily_status %}
+          {% when Some with (st) %}
+          <a href="/" class="status-bar-link" aria-label="Today's daily goal progress">
+            <div class="status-bar-top">
+              <span class="status-pts {% if st.goal_met %}is-done{% endif %}">
+                {% if st.goal_met %}<span class="status-check" aria-hidden="true">✓</span>{% endif %}
+                <strong>{{ st.today_points_fmt }}</strong><span class="status-denom"> / {{ st.daily_goal_fmt }} pts</span>
+              </span>
+              <span class="status-meta">
+                {% if !st.goal_met %}<span class="status-rem">{{ st.remaining_fmt }} left</span>{% endif %}
+                <span class="status-streak {% if st.goal_met %}is-done{% endif %}">{{ st.live_streak }}🔥</span>
+              </span>
+            </div>
+            <div class="status-bar-track" aria-hidden="true">
+              <div class="status-bar-fill {% if st.goal_met %}done{% endif %}" style="width: {{ st.goal_pct }}%;"></div>
+            </div>
+          </a>
+          {% when None %}
+          <div class="status-bar-unlinked">
+            <span>Profile unlinked</span>
+          </div>
+        {% endmatch %}
+      </div>
+
+      <nav class="desktop-nav" aria-label="Primary">
         <ul class="nav-links">
           <li><a href="/" class="{% if nav.active_tab == "dashboard" %}is-active{% endif %}">dashboard</a></li>
           <li><a href="/quests" class="{% if nav.active_tab == "quests" %}is-active{% endif %}">quests</a></li>
           <li><a href="/profiles" class="{% if nav.active_tab == "profiles" %}is-active{% endif %}">profiles</a></li>
           <li><a href="/logs" class="{% if nav.active_tab == "logs" %}is-active{% endif %}">logs</a></li>
           <li><a href="/hall-of-fame" class="{% if nav.active_tab == "hof" %}is-active{% endif %}">hall of fame</a></li>
-          <li><a href="/rules" class="{% if nav.active_tab == "rules" %}is-active{% endif %}">rules</a></li>
-          {% if nav.is_organizer %}
-          <li><a href="/admin" class="{% if nav.active_tab == "admin" %}is-active{% endif %}">admin</a></li>
-          {% endif %}
         </ul>
-        <div class="mobile-top-links">
-          <a href="/rules" class="{% if nav.active_tab == "rules" %}is-active{% endif %}">rules</a>
-          {% if nav.is_organizer %}
-          <a href="/admin" class="{% if nav.active_tab == "admin" %}is-active{% endif %}">admin</a>
-          {% endif %}
-        </div>
-        <div class="auth-pill">
-          <span>
-            {% match nav.athlete_name %}
-              {% when Some with (name) %}<strong>{{ name }}</strong>{% when None %}<strong>{{ nav.user_label }}</strong> (unlinked){% endmatch %}
+      </nav>
+
+      <details class="nav-more">
+        <summary class="nav-more-btn" aria-label="Account and more menu">
+          <span class="nav-more-name">{% match nav.athlete_name %}{% when Some with (name) %}{{ name }}{% when None %}{{ nav.user_label }}{% endmatch %}</span>
+          <svg class="nav-more-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="1.25"></circle>
+            <circle cx="19" cy="12" r="1.25"></circle>
+            <circle cx="5" cy="12" r="1.25"></circle>
+          </svg>
+        </summary>
+        <div class="nav-more-menu" role="menu">
+          <div class="nav-more-header">
+            <strong>{% match nav.athlete_name %}{% when Some with (name) %}{{ name }}{% when None %}{{ nav.user_label }} (unlinked){% endmatch %}</strong>
             {% if nav.is_organizer %}<span class="badge badge-accent">org</span>{% endif %}
-          </span>
-          <form method="post" action="/auth/logout">
-            <button type="submit" class="btn btn-sm btn-ghost">sign out</button>
+          </div>
+          {% match nav.athlete_id %}
+            {% when Some with (aid) %}
+            <a href="/profiles/{{ aid }}" class="nav-more-item" role="menuitem">My Profile</a>
+            {% when None %}{% endmatch %}
+          <a href="/rules" class="nav-more-item {% if nav.active_tab == "rules" %}is-active{% endif %}" role="menuitem">Rules &amp; Scoring</a>
+          {% if nav.is_organizer %}
+          <a href="/admin" class="nav-more-item {% if nav.active_tab == "admin" %}is-active{% endif %}" role="menuitem">Admin Console</a>
+          {% endif %}
+          <div class="nav-more-divider"></div>
+          <form method="post" action="/auth/logout" class="nav-more-logout">
+            <button type="submit" class="nav-more-item nav-more-danger" role="menuitem">Sign out</button>
           </form>
         </div>
-        {% endif %}
-      </div>
-    </nav>
+      </details>
+    </div>
+  </header>
+  {% endif %}
 
+  <div class="site-wrap {% if !nav.is_authenticated %}site-wrap--anon{% endif %}">
     <main>
       {% block content %}{% endblock %}
     </main>
@@ -55,11 +91,26 @@
 
   {% if nav.is_authenticated %}
   <nav class="mobile-nav" aria-label="Mobile navigation">
-    <a href="/" class="{% if nav.active_tab == "dashboard" %}is-active{% endif %}">Dashboard</a>
-    <a href="/quests" class="{% if nav.active_tab == "quests" %}is-active{% endif %}">Quests</a>
-    <a href="/profiles" class="{% if nav.active_tab == "profiles" %}is-active{% endif %}">Profiles</a>
-    <a href="/logs" class="{% if nav.active_tab == "logs" %}is-active{% endif %}">Logs</a>
-    <a href="/hall-of-fame" class="{% if nav.active_tab == "hof" %}is-active{% endif %}">HoF</a>
+    <a href="/" class="{% if nav.active_tab == "dashboard" %}is-active{% endif %}">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+      <span>Log</span>
+    </a>
+    <a href="/quests" class="{% if nav.active_tab == "quests" %}is-active{% endif %}">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+      <span>Quests</span>
+    </a>
+    <a href="/profiles" class="{% if nav.active_tab == "profiles" %}is-active{% endif %}">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+      <span>Profiles</span>
+    </a>
+    <a href="/logs" class="{% if nav.active_tab == "logs" %}is-active{% endif %}">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+      <span>Logs</span>
+    </a>
+    <a href="/hall-of-fame" class="{% if nav.active_tab == "hof" %}is-active{% endif %}">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+      <span>HoF</span>
+    </a>
   </nav>
   {% endif %}
 </body>

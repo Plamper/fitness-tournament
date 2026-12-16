@@ -137,8 +137,9 @@ async fn render_hof(
         .collect();
 
     let athletes = list_athletes(db, true).await?;
+    let nav = NavContext::load_for_user(db, user, "hof", None).await?;
     let tpl = HallOfFameTemplate {
-        nav: NavContext::from_user(user, "hof"),
+        nav,
         challenges_logged,
         challenge_types,
         skill_unlocks,

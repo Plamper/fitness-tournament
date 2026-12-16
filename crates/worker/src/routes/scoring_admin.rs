@@ -308,8 +308,9 @@ async fn render_scoring_admin(
         })
         .collect();
 
+    let nav = NavContext::load_for_user(db, user, "admin", Some(&scoring)).await?;
     let tpl = AdminScoringTemplate {
-        nav: NavContext::from_user(user, "admin"),
+        nav,
         settings,
         core_exercises,
         variation_exercises,
