@@ -2,16 +2,29 @@
   {% when Some with (msg) %}
   <div class="notice notice-{{ flash_kind }} notice-row">
     <span>{{ msg }}</span>
-    {% match undo %}
-      {% when Some with (u) %}
-      <button type="button" class="btn btn-sm btn-danger"
-              hx-post="/sets/undo"
-              hx-vals='{{ u.hx_vals_json() }}'
-              hx-target="#dashboard-body"
-              hx-swap="innerHTML">
-        Undo
-      </button>
-      {% when None %}{% endmatch %}
+    <span class="notice-actions">
+      {% match repeat %}
+        {% when Some with (rp) %}
+        <button type="button" class="btn btn-sm"
+                hx-post="/sets"
+                hx-vals='{{ rp.hx_vals_json() }}'
+                hx-target="#dashboard-body"
+                hx-swap="innerHTML">
+          +1 again
+        </button>
+        {% when None %}{% endmatch %}
+      {% match undo %}
+        {% when Some with (u) %}
+        <button type="button" class="btn btn-sm btn-danger"
+                hx-post="/sets/undo"
+                hx-vals='{{ u.hx_vals_json() }}'
+                hx-include="#log-set-form"
+                hx-target="#dashboard-body"
+                hx-swap="innerHTML">
+          Undo
+        </button>
+        {% when None %}{% endmatch %}
+    </span>
   </div>
   {% when None %}{% endmatch %}
 

@@ -5,7 +5,9 @@ use crate::db::{
     load_scoring_config, now_utc_iso, opt_f64_js, today_berlin, ActivityLogRow, AthleteRow,
     DashboardData, NavDailyStatus, QuickRepeatPill,
 };
-use crate::routes::{render_error, render_html, NavContext};
+use crate::routes::{
+    render_daily_status_oob, render_error, render_html, render_html_with_oob, NavContext,
+};
 use askama::Template;
 use fitness_scoring::{
     high_rep_bonus_threshold, parse_modifiers, reps_needed_for_points, resolve_exercise_spec,
@@ -23,6 +25,7 @@ pub struct LogFormView {
     pub default_athlete_id: i64,
     pub can_select_any_athlete: bool,
     pub selected_exercise: String,
+    pub is_hang: bool,
     pub sets: i64,
     pub reps: String,
     pub added_load_pct: i64,
@@ -42,12 +45,6 @@ impl LogFormView {
 }
 
 #[derive(Debug, Clone)]
-pub struct RepPreset {
-    pub label: String,
-    pub query_string: String,
-}
-
-#[derive(Debug, Clone)]
 pub struct SetPreviewView {
     pub eff_reps_fmt: String,
     pub per_set_fmt: String,
@@ -62,9 +59,24 @@ pub struct SetPreviewView {
     pub already_goal_met: bool,
     pub reps_to_goal: Option<u32>,
     pub bonus_threshold: Option<u32>,
-    pub exercise: String,
-    pub presets: Vec<RepPreset>,
     pub beats_max_prev: Option<String>,
+    pub cta_label: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RepeatPayload {
+    pub athlete_id: i64,
+    pub exercise: String,
+    pub sets: i64,
+    pub reps: String,
+    pub added_load_pct: i64,
+    pub modifiers: String,
+}
+
+impl RepeatPayload {
+    pub fn hx_vals_json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string())
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -108,6 +120,7 @@ struct DashboardTemplate {
     pr_banner: Option<PrBannerView>,
     goal_celebration: Option<String>,
     undo: Option<UndoPayload>,
+    repeat: Option<RepeatPayload>,
 }
 
 #[derive(Template)]
@@ -128,12 +141,26 @@ struct DashboardBodyPartial {
     pr_banner: Option<PrBannerView>,
     goal_celebration: Option<String>,
     undo: Option<UndoPayload>,
+    repeat: Option<RepeatPayload>,
 }
 
 #[derive(Template)]
 #[template(path = "partials/set_preview.html")]
 struct SetPreviewPartial {
     preview: SetPreviewView,
+}
+
+#[derive(Template)]
+#[template(path = "partials/quick_pills.html")]
+struct QuickPillsPartial {
+    quick_repeats: Vec<QuickRepeatPill>,
+    oob: bool,
+}
+
+#[derive(Template)]
+#[template(path = "partials/log_cta_oob.html")]
+struct LogCtaOobPartial {
+    cta_label: String,
 }
 
 fn parse_form_pairs(body: &str) -> (HashMap<String, String>, Vec<String>) {
@@ -177,6 +204,7 @@ fn resolve_target_athlete(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_log_form_view(
     active_athletes: Vec<AthleteRow>,
     default_athlete_id: i64,
@@ -189,11 +217,13 @@ fn build_log_form_view(
     quick_repeats: Vec<QuickRepeatPill>,
     scoring: &ScoringConfig,
 ) -> LogFormView {
+    let is_hang = selected_exercise == "Hang (sec)";
     LogFormView {
         active_athletes,
         default_athlete_id,
         can_select_any_athlete,
         selected_exercise,
+        is_hang,
         sets,
         reps,
         added_load_pct,
@@ -296,26 +326,17 @@ async fn build_set_preview(
         None
     };
 
-    let mods_csv = modifiers.join(",");
-    let mut presets = Vec::new();
-    if let Some(base_max) = athlete_base_max {
-        if base_max > 0.0 {
-            for (pct_label, mult) in [("50% max", 0.5), ("75% max", 0.75), ("Max", 1.0)] {
-                let target_r = (base_max * mult).round().max(1.0) as i64;
-                let mut qs = url::form_urlencoded::Serializer::new(String::new());
-                qs.append_pair("athlete_id", &athlete_id.to_string())
-                    .append_pair("exercise", exercise)
-                    .append_pair("sets", &sets.to_string())
-                    .append_pair("reps", &target_r.to_string())
-                    .append_pair("added_load_pct", &load_pct_int.to_string())
-                    .append_pair("modifiers", &mods_csv);
-                presets.push(RepPreset {
-                    label: format!("{pct_label} ({target_r})"),
-                    query_string: qs.finish(),
-                });
-            }
-        }
-    }
+    let reps_unit = if exercise == "Hang (sec)" { "s" } else { "" };
+    let qty_prefix = if sets > 1 {
+        format!("{sets} × {}{reps_unit}", fmt_num(reps))
+    } else {
+        format!("{}{reps_unit}", fmt_num(reps))
+    };
+    let cta_label = match total {
+        Some(t) if reps > 0.0 => format!("Log {qty_prefix} {exercise} (+{} pts)", fmt_num(t)),
+        _ if reps > 0.0 => format!("Log {qty_prefix} {exercise}"),
+        _ => format!("Log {exercise}"),
+    };
 
     Ok(SetPreviewView {
         eff_reps_fmt: fmt_num(eff_reps * (sets as f64)),
@@ -331,10 +352,30 @@ async fn build_set_preview(
         already_goal_met,
         reps_to_goal,
         bonus_threshold,
-        exercise: exercise.to_string(),
-        presets,
         beats_max_prev,
+        cta_label,
     })
+}
+
+fn render_preview_oob_bundle(preview: &SetPreviewView, include_preview_box: bool) -> Result<String> {
+    let mut out = String::new();
+    if include_preview_box {
+        let box_html = SetPreviewPartial {
+            preview: preview.clone(),
+        }
+        .render()
+        .map_err(|e| worker::Error::RustError(format!("Template render error: {e}")))?;
+        out.push_str("<div id=\"set-preview\" hx-swap-oob=\"innerHTML\">");
+        out.push_str(&box_html);
+        out.push_str("</div>\n");
+    }
+    let cta_html = LogCtaOobPartial {
+        cta_label: preview.cta_label.clone(),
+    }
+    .render()
+    .map_err(|e| worker::Error::RustError(format!("Template render error: {e}")))?;
+    out.push_str(&cta_html);
+    Ok(out)
 }
 
 pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Result<Response> {
@@ -419,6 +460,7 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
         pr_banner: None,
         goal_celebration: None,
         undo: None,
+        repeat: None,
     };
     render_html(&tpl, 200)
 }
@@ -550,8 +592,9 @@ pub async fn post_preview(mut req: Request, db: &D1Database, user: &AuthUser) ->
     )
     .await?;
 
+    let oob_html = render_preview_oob_bundle(&preview, false)?;
     let tpl = SetPreviewPartial { preview };
-    render_html(&tpl, 200)
+    render_html_with_oob(&tpl, &oob_html, 200)
 }
 
 pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) -> Result<Response> {
@@ -599,6 +642,7 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
             pr_banner: None,
             goal_celebration: None,
             undo: None,
+            repeat: None,
         };
         return render_html(&tpl, 200);
     }
@@ -830,6 +874,55 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
         None
     };
 
+    let load_pct_int = (added_load_pct * 100.0).round() as i64;
+    let repeat = Some(RepeatPayload {
+        athlete_id,
+        exercise: exercise.to_string(),
+        sets,
+        reps: fmt_num(reps),
+        added_load_pct: load_pct_int,
+        modifiers: modifiers.join(","),
+    });
+
+    let my_nav_status = user.athlete.as_ref().map(|me| {
+        let my_pts = post_day_pts.get(&me.id).copied().unwrap_or(0.0);
+        let cur_streak = data
+            .active_athletes
+            .iter()
+            .find(|a| a.id == me.id)
+            .map(|a| a.current_streak)
+            .unwrap_or(me.current_streak);
+        NavDailyStatus::from_values(my_pts, cur_streak, &scoring)
+    });
+
+    let updated_preview = build_set_preview(
+        db,
+        athlete_id,
+        exercise,
+        sets,
+        reps,
+        load_pct_int,
+        &modifiers,
+        &athlete_maxes,
+        Some(&post_logs),
+        &scoring,
+    )
+    .await?;
+    let updated_quick = load_quick_repeat_pills(db, athlete_id, &athlete_maxes, &scoring).await?;
+
+    let mut oob = render_daily_status_oob(my_nav_status)?;
+    oob.push('\n');
+    oob.push_str(
+        &QuickPillsPartial {
+            quick_repeats: updated_quick,
+            oob: true,
+        }
+        .render()
+        .map_err(|e| worker::Error::RustError(format!("Template render error: {e}")))?,
+    );
+    oob.push('\n');
+    oob.push_str(&render_preview_oob_bundle(&updated_preview, true)?);
+
     let tpl = DashboardBodyPartial {
         my_today_fmt: fmt_num(data.my_today_points),
         daily_goal_fmt,
@@ -839,8 +932,9 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
         pr_banner,
         goal_celebration,
         undo,
+        repeat,
     };
-    render_html(&tpl, 200)
+    render_html_with_oob(&tpl, &oob, 200)
 }
 
 pub async fn post_undo_sets(mut req: Request, db: &D1Database, user: &AuthUser) -> Result<Response> {
@@ -940,6 +1034,78 @@ pub async fn post_undo_sets(mut req: Request, db: &D1Database, user: &AuthUser) 
     };
 
     let data = build_dashboard_data(db, &today, my_aid, &scoring).await?;
+    let athlete_maxes = get_athlete_maxes(db, &data.active_athletes, &scoring).await?;
+    let post_logs = get_logs_for_date(db, &today).await?;
+    let post_day_pts = compute_day_points_by_athlete(&post_logs, &athlete_maxes, &scoring);
+    let my_nav_status = user.athlete.as_ref().map(|me| {
+        let my_pts = post_day_pts.get(&me.id).copied().unwrap_or(0.0);
+        let cur_streak = data
+            .active_athletes
+            .iter()
+            .find(|a| a.id == me.id)
+            .map(|a| a.current_streak)
+            .unwrap_or(me.current_streak);
+        NavDailyStatus::from_values(my_pts, cur_streak, &scoring)
+    });
+
+    let form_athlete_id = form
+        .get("athlete_id")
+        .and_then(|s| s.parse::<i64>().ok())
+        .and_then(|req_id| resolve_target_athlete(user, Some(req_id), &data.active_athletes))
+        .or(my_aid)
+        .or_else(|| data.active_athletes.first().map(|a| a.id))
+        .unwrap_or(1);
+    let form_ex = form
+        .get("exercise")
+        .map(String::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| scoring.default_exercise_name());
+    let form_sets = form
+        .get("sets")
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(1)
+        .clamp(1, 20);
+    let form_reps = form
+        .get("reps")
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(10.0)
+        .max(0.0);
+    let form_load = form
+        .get("added_load_pct")
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(0)
+        .max(0);
+    let (_, form_mods) = parse_form_pairs(&body);
+
+    let updated_preview = build_set_preview(
+        db,
+        form_athlete_id,
+        form_ex,
+        form_sets,
+        form_reps,
+        form_load,
+        &form_mods,
+        &athlete_maxes,
+        Some(&post_logs),
+        &scoring,
+    )
+    .await?;
+    let updated_quick =
+        load_quick_repeat_pills(db, form_athlete_id, &athlete_maxes, &scoring).await?;
+
+    let mut oob = render_daily_status_oob(my_nav_status)?;
+    oob.push('\n');
+    oob.push_str(
+        &QuickPillsPartial {
+            quick_repeats: updated_quick,
+            oob: true,
+        }
+        .render()
+        .map_err(|e| worker::Error::RustError(format!("Template render error: {e}")))?,
+    );
+    oob.push('\n');
+    oob.push_str(&render_preview_oob_bundle(&updated_preview, true)?);
+
     let tpl = DashboardBodyPartial {
         my_today_fmt: fmt_num(data.my_today_points),
         daily_goal_fmt: fmt_num(scoring.settings.daily_goal_points),
@@ -949,6 +1115,7 @@ pub async fn post_undo_sets(mut req: Request, db: &D1Database, user: &AuthUser) 
         pr_banner: None,
         goal_celebration: None,
         undo: None,
+        repeat: None,
     };
-    render_html(&tpl, 200)
+    render_html_with_oob(&tpl, &oob, 200)
 }

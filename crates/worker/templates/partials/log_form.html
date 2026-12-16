@@ -1,35 +1,23 @@
-{% if !form.quick_repeats.is_empty() %}
-<div class="quick-pills">
-  <span class="quick-label">Quick prefill:</span>
-  {% for qp in form.quick_repeats %}
-  <button type="button" class="quick-pill"
-          hx-get="/partials/log-form?{{ qp.query_string }}"
-          hx-target="#log-set-form-wrap"
-          hx-swap="innerHTML">
-    <span>{{ qp.label }}</span>
-    <span class="qp-pts">{{ qp.points_fmt }}</span>
-  </button>
-  {% endfor %}
+<div id="quick-pills-wrap">
+  {% if !form.quick_repeats.is_empty() %}
+  <div class="quick-pills" aria-label="Quick prefill recent sets">
+    <span class="quick-label">Recent:</span>
+    {% for qp in form.quick_repeats %}
+    <button type="button" class="quick-pill"
+            hx-get="/partials/log-form?{{ qp.query_string }}"
+            hx-target="#log-set-form-wrap"
+            hx-swap="innerHTML">
+      <span>{{ qp.label }}</span>
+      <span class="qp-pts">{{ qp.points_fmt }}</span>
+    </button>
+    {% endfor %}
+  </div>
+  {% endif %}
 </div>
-{% endif %}
 
-<form hx-post="/sets" hx-target="#dashboard-body" hx-swap="innerHTML" hx-indicator="#log-spinner">
-  <div class="form-grid log-form-grid">
-    {% if form.can_select_any_athlete %}
-    <div class="field field-wide">
-      <label for="athlete_id">Athlete</label>
-      <select id="athlete_id" name="athlete_id"
-              hx-get="/partials/log-form" hx-trigger="change" hx-target="#log-set-form-wrap" hx-include="closest form">
-        {% for a in form.active_athletes %}
-        <option value="{{ a.id }}" {% if a.id == form.default_athlete_id %}selected{% endif %}>{{ a.display_name }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    {% else %}
-    <input type="hidden" name="athlete_id" value="{{ form.default_athlete_id }}">
-    {% endif %}
-
-    <div class="field field-wide">
+<form id="log-set-form" hx-post="/sets" hx-target="#dashboard-body" hx-swap="innerHTML" hx-indicator="#log-spinner">
+  <div class="logger-grid">
+    <div class="field logger-exercise">
       <label for="exercise">Exercise</label>
       <select id="exercise" name="exercise"
               hx-post="/partials/preview" hx-trigger="change" hx-target="#set-preview" hx-include="closest form">
@@ -46,32 +34,71 @@
       </select>
     </div>
 
-    <div class="field">
+    <div class="field logger-reps">
+      <label for="reps" data-reps-label>{% if form.is_hang %}Seconds{% else %}Reps{% endif %}</label>
+      <div class="stepper-row" data-rep-stepper>
+        <button type="button" class="stepper-btn stepper-btn--big"
+                data-step-slot="big-minus"
+                data-step-target="#reps"
+                data-step="{% if form.is_hang %}-10{% else %}-5{% endif %}"
+                aria-label="Decrease reps">{% if form.is_hang %}−10{% else %}−5{% endif %}</button>
+        <button type="button" class="stepper-btn"
+                data-step-slot="small-minus"
+                data-step-target="#reps"
+                data-step="{% if form.is_hang %}-5{% else %}-1{% endif %}"
+                aria-label="Decrease reps">{% if form.is_hang %}−5{% else %}−1{% endif %}</button>
+        <input id="reps" name="reps" type="number" inputmode="numeric" step="1" min="1" value="{{ form.reps }}" required
+               class="stepper-input"
+               hx-post="/partials/preview" hx-trigger="input changed delay:150ms" hx-target="#set-preview" hx-include="closest form">
+        <button type="button" class="stepper-btn"
+                data-step-slot="small-plus"
+                data-step-target="#reps"
+                data-step="{% if form.is_hang %}5{% else %}1{% endif %}"
+                aria-label="Increase reps">{% if form.is_hang %}+5{% else %}+1{% endif %}</button>
+        <button type="button" class="stepper-btn stepper-btn--big"
+                data-step-slot="big-plus"
+                data-step-target="#reps"
+                data-step="{% if form.is_hang %}10{% else %}5{% endif %}"
+                aria-label="Increase reps">{% if form.is_hang %}+10{% else %}+5{% endif %}</button>
+      </div>
+    </div>
+
+    <div class="field logger-sets">
       <label for="sets">Sets</label>
-      <input id="sets" name="sets" type="number" inputmode="numeric" min="1" max="20" value="{{ form.sets }}"
-             hx-post="/partials/preview" hx-trigger="input changed delay:150ms" hx-target="#set-preview" hx-include="closest form">
+      <div class="sets-picker-row">
+        <div class="set-pills" role="group" aria-label="Quick set count">
+          {% for n in [1, 2, 3, 4, 5] %}
+          <button type="button"
+                  class="set-pill {% if form.sets == *n %}is-selected{% endif %}"
+                  data-set-target="#sets"
+                  data-set-value="{{ n }}">{{ n }}×</button>
+          {% endfor %}
+        </div>
+        <div class="sets-mini-stepper">
+          <button type="button" class="mini-step-btn" data-step-target="#sets" data-step="-1" aria-label="Decrease sets">−</button>
+          <input id="sets" name="sets" type="number" inputmode="numeric" min="1" max="20" value="{{ form.sets }}"
+                 class="stepper-input stepper-input--mini"
+                 hx-post="/partials/preview" hx-trigger="input changed delay:150ms" hx-target="#set-preview" hx-include="closest form">
+          <button type="button" class="mini-step-btn" data-step-target="#sets" data-step="1" aria-label="Increase sets">+</button>
+        </div>
+      </div>
     </div>
 
-    <div class="field">
-      <label for="reps">Reps (or sec)</label>
-      <input id="reps" name="reps" type="number" inputmode="numeric" step="1" min="1" value="{{ form.reps }}" required
-             hx-post="/partials/preview" hx-trigger="input changed delay:150ms" hx-target="#set-preview" hx-include="closest form">
-    </div>
-
-    <div class="field">
-      <label for="added_load_pct">Load (% BW)</label>
-      <input id="added_load_pct" name="added_load_pct" type="number" inputmode="numeric" step="1" min="0" value="{{ form.added_load_pct }}"
-             hx-post="/partials/preview" hx-trigger="input changed delay:150ms" hx-target="#set-preview" hx-include="closest form">
-    </div>
-
-    <div class="field field-submit">
-      <button type="submit" class="btn">
-        Log Set <span id="log-spinner" class="htmx-indicator">...</span>
+    <div class="field logger-submit">
+      <button type="submit" class="btn btn-primary-log">
+        <span id="log-cta-label">{{ preview.cta_label }}</span>
+        <span id="log-spinner" class="htmx-indicator">…</span>
       </button>
     </div>
   </div>
 
-  <div class="mod-pills" aria-label="Exercise Modifiers">
+  <div id="hang-timer-bar" class="hang-timer-bar" {% if !form.is_hang %}hidden{% endif %}>
+    <button type="button" class="btn btn-sm hang-timer-btn" data-hang-toggle>▶ Start Timer</button>
+    <span class="hang-timer-display mono" data-hang-display>0s</span>
+    <button type="button" class="btn btn-sm btn-ghost" data-hang-reset aria-label="Reset hang timer">↺</button>
+  </div>
+
+  <div class="mod-pills" aria-label="Exercise Modifiers and Added Load">
     {% for (mod_name, mod_label) in form.modifiers %}
       {% if mod_name.as_str() != "Standard" %}
       <label class="mod-pill">
@@ -82,9 +109,51 @@
       </label>
       {% endif %}
     {% endfor %}
+
+    <button type="button"
+            class="mod-pill load-toggle-pill {% if form.added_load_pct > 0 %}is-active{% endif %}"
+            data-load-toggle
+            aria-expanded="{% if form.added_load_pct > 0 %}true{% else %}false{% endif %}"
+            aria-controls="load-tray">
+      <span data-load-badge>{% if form.added_load_pct > 0 %}Load: +{{ form.added_load_pct }}%{% else %}+ Load{% endif %}</span>
+    </button>
+  </div>
+
+  <div id="load-tray" class="load-tray" {% if form.added_load_pct == 0 %}hidden{% endif %}>
+    <div class="load-tray-inline">
+      <div class="load-chips">
+        {% for pct in [0, 5, 10, 15, 20, 25] %}
+        <button type="button"
+                class="load-chip {% if form.added_load_pct == *pct %}is-selected{% endif %}"
+                data-set-target="#added_load_pct"
+                data-set-value="{{ pct }}">{% if *pct == 0 %}0%{% else %}+{{ pct }}%{% endif %}</button>
+        {% endfor %}
+      </div>
+      <div class="stepper-row stepper-row--load">
+        <button type="button" class="stepper-btn" data-step-target="#added_load_pct" data-step="-5" aria-label="Decrease load 5 percent">−5%</button>
+        <input id="added_load_pct" name="added_load_pct" type="number" inputmode="numeric" step="1" min="0" max="200" value="{{ form.added_load_pct }}"
+               class="stepper-input stepper-input--compact"
+               hx-post="/partials/preview" hx-trigger="input changed delay:150ms" hx-target="#set-preview" hx-include="closest form">
+        <button type="button" class="stepper-btn" data-step-target="#added_load_pct" data-step="5" aria-label="Increase load 5 percent">+5%</button>
+      </div>
+    </div>
   </div>
 
   <div id="set-preview">
     {% include "partials/set_preview.html" %}
   </div>
+
+  {% if form.can_select_any_athlete %}
+  <div class="logger-admin-row">
+    <label for="athlete_id">Logging as</label>
+    <select id="athlete_id" name="athlete_id"
+            hx-get="/partials/log-form" hx-trigger="change" hx-target="#log-set-form-wrap" hx-include="closest form">
+      {% for a in form.active_athletes %}
+      <option value="{{ a.id }}" {% if a.id == form.default_athlete_id %}selected{% endif %}>{{ a.display_name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  {% else %}
+  <input type="hidden" name="athlete_id" value="{{ form.default_athlete_id }}">
+  {% endif %}
 </form>

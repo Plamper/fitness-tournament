@@ -583,53 +583,6 @@ pub async fn load_quick_repeat_pills(
     Ok(pills)
 }
 
-pub async fn load_quick_exercises(
-    db: &D1Database,
-    athlete_id: i64,
-    scoring: &ScoringConfig,
-) -> Result<Vec<String>> {
-    #[derive(Deserialize)]
-    struct ExRow {
-        item_name: String,
-    }
-    let rows = db
-        .prepare(
-            "SELECT item_name FROM activity_logs \
-             WHERE athlete_id = ?1 AND entry_type = 'exercise' AND deleted_at IS NULL \
-             ORDER BY logged_at DESC, id DESC LIMIT 30",
-        )
-        .bind(&[JsValue::from_f64(athlete_id as f64)])?
-        .all()
-        .await?
-        .results::<ExRow>()?;
-
-    let active_names: HashSet<String> = scoring
-        .active_exercises()
-        .into_iter()
-        .map(|e| e.name.clone())
-        .collect();
-
-    let mut out: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    for r in rows {
-        if active_names.contains(&r.item_name) && seen.insert(r.item_name.clone()) {
-            out.push(r.item_name);
-            if out.len() >= 8 {
-                return Ok(out);
-            }
-        }
-    }
-    for core in scoring.active_core_exercises() {
-        if seen.insert(core.name.clone()) {
-            out.push(core.name.clone());
-            if out.len() >= 8 {
-                break;
-            }
-        }
-    }
-    Ok(out)
-}
-
 pub async fn load_nav_daily_status(
     db: &D1Database,
     athlete: Option<&AthleteRow>,
