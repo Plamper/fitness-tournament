@@ -17,7 +17,7 @@
     {
       "binding": "DB",
       "database_name": "fitness-tournament",
-      "database_id": "REPLACE_WITH_PRODUCTION_D1_ID"
+      "database_id": "bfe55dca-d412-44e0-98ed-19c7977238a2"
     }
   ],
   "triggers": {
