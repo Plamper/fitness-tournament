@@ -11,3 +11,7 @@ SESSION_SECRET=dev-only-change-me-32-bytes-minimum-secret-value
 # KANIDM_ISSUER_URL=https://idm.plamper.org/oauth2/openid/fitness-tournament
 # KANIDM_CLIENT_ID=fitness-tournament
 # KANIDM_CLIENT_SECRET=replace-with-kanidm-client-secret
+
+# Production Kanidm onboarding service account (optional locally; dev mode mocks it on localhost)
+# KANIDM_BASE_URL=https://idm.plamper.org  # optional: derived from KANIDM_ISSUER_URL origin if omitted
+# KANIDM_PROVISIONER_TOKEN=replace-with-service-account-api-token

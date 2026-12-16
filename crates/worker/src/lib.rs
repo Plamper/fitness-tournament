@@ -2,6 +2,8 @@ mod auth;
 mod charts;
 mod cron;
 mod db;
+#[allow(dead_code)]
+mod kanidm_admin;
 mod routes;
 
 use crate::auth::{
