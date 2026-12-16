@@ -1,0 +1,102 @@
+# AGENTS.md — Fitness Tournament Tracker
+
+Architectural notes, invariants, and developer workflows for future sessions and co-organizers.
+
+---
+
+## 1. Architecture & Stack Decisions
+
+- **Target Host**: Cloudflare Workers Free Tier at `https://fitness.plamper.org`.
+- **Single-Origin Rust Worker (`crates/worker`)**:
+  - Uses `cloudflare/workers-rs` (`worker 0.9`) compiled to `wasm32-unknown-unknown` via `worker-build --release crates/worker`.
+  - Serves server-rendered HTML via compile-time **Askama (`0.16`)** templates + vendored **HTMX (`2.0.4`)** (`public/assets/js/htmx.min.js`) — **zero custom JavaScript**.
+  - Static assets (`public/assets/css/style.css`, `public/assets/js/htmx.min.js`) are served via Cloudflare Workers Static Assets with `"run_worker_first": true` so authentication runs before everything except `/login`, `/auth/*`, `/assets/css/*`, and `/assets/js/htmx.min.js`.
+  - Why `workers-rs` + Askama + HTMX instead of `tola-ssg` or a WASM SPA: 100% of pages are behind authentication and backed by live D1 state; HTMX + Askama keeps the codebase pure Rust + HTML/CSS (~540 KB gzipped WASM, well below Cloudflare Free Tier's 3 MB compressed Worker limit).
+- **Database**: **Cloudflare D1** (`DB` binding, SQLite). Schema in `migrations/0001_init.sql`.
+- **Design System**: Ported directly from `~/Projects/blog/static/web-assets/css/style.css` (Kanagawa Dragon palette `#0d0c0c`, `#181616`, `#1d1c19`, `#c5c9c5`, `#a6a69c`, `#c4b28a`, `#87a987`, `#c4746e`; fonts `Alegreya`, `Alegreya Sans`, `Inconsolata`; `.table-card` and `.terminal` UI widgets).
+
+---
+
+## 2. Standalone Point Calculation File (`crates/scoring/src/lib.rs`)
+
+**All scoring formulas and constants live exclusively in `crates/scoring/src/lib.rs`** (pure Rust crate `fitness-scoring`, zero `worker`/`wasm` dependencies).
+Never duplicate scoring math inside SQL queries, templates, or route handlers.
+
+Important formula rules preserved from `Fitness Tournament.xlsx`:
+1. **Daily Goal**: `500` points (`DAILY_GOAL_POINTS`).
+2. **Hybrid Base Points (`compute_base_points`)**:
+   - Fixed core exercises: `Chin-ups` (`8.0`), `Dips` (`9.5`), `Pike Push-ups` (`9.0`).
+   - Dynamic core exercises: `Push-ups`, `Pull-ups`, `Squats`, `Knee Raises`, `Hang (sec)` compute `MROUND(max_avg / avg, 0.5)` from current positive athlete maxes.
+   - Variations scale from their core base (`variation_scaler`), except `Muscle-ups` (`2 * Pull-ups_base + Dips_base`).
+3. **Personal Scalers (`compute_personal_scalers`)**:
+   - `group_max(core) / athlete_max(core)` (`None` when unset; replaces Excel `-1` / `#NUM!`).
+   - **Oliver's `Calf Raises` normalized**: Uses the standard `Squats` scaler like every other athlete (the original spreadsheet's `Settings!F14 = F10/3` anomaly was intentionally removed).
+   - `Muscle-ups` scaler: `(2 * Pull-ups_scaler + Dips_scaler) / 3`.
+4. **Effective Reps (`compute_effective_reps`)**:
+   - Combinable modifiers multiply together (`Standard 1x`, `Explosive 2x`, `Rings 2x`, `Assisted Unilat 3x`, `Unilateral 7x`).
+   - `load_scaler = 1 + added_load_pct_bw * 2`.
+   - Standalone `Unilateral` uses `3x` in the difficulty denominator (`UNILATERAL_DIFFICULTY_CAP = 3.0`) matching the original sheet.
+   - High-rep fatigue bonus triggers when `reps >= 10` AND `reps >= 0.5 * scaled_max`: `reps * (1 + ((reps / scaled_max) * 0.5 - 0.05))`.
+5. **Deterministic Variable Quests (`select_daily_variable_quests`)**:
+   - Picks 4 quests per day using `SIN(excel_serial * (74 + sort_order))` matching the Google Sheet's `Quests` tab.
+6. **100 Days of Burpees (`compute_challenge_day_points`)**:
+   - `100 + floor(day / 10) * 50` points per day.
+
+---
+
+## 3. Timezone & Daily Midnight Rollover (`crates/worker/src/cron.rs`)
+
+- All tournament days ("today", streaks, quests) use `Europe/Berlin` (`TOURNAMENT_TIMEZONE`).
+- `wrangler.jsonc` runs a Cloudflare Cron Trigger hourly (`"5 * * * *"`).
+- `run_scheduled_rollover` checks `yesterday_berlin()`. If not yet recorded in `daily_rollovers`, it atomically awards `wins` to the day's top scorer(s), increments `daily_goals_met` and `current_streak` for athletes with `>= 500` pts (or resets `current_streak` to `0`), inserts into `daily_rollovers`, and prunes expired `sessions`.
+- Hourly execution ensures CET/CEST daylight saving shifts never miss or double-process a day.
+
+---
+
+## 4. Kanidm OIDC Auth & Co-Organizer Delegation
+
+- **Everything is behind auth**: Unauthenticated requests receive `302 /login` (or `HX-Redirect: /login` for HTMX requests).
+- **OIDC Flow (`crates/worker/src/auth.rs`)**:
+  - Authorization Code Flow with **PKCE (`S256`)**, `state`, and `nonce` against `KANIDM_ISSUER_URL`.
+  - Requests `openid profile email groups` scopes and merges `groups` from `id_token` + `userinfo`.
+  - Sessions are opaque random tokens stored SHA-256 hashed in D1 `sessions` (`__Host-ft_session` on HTTPS, `HttpOnly; SameSite=Lax`, 14-day TTL).
+- **Groups**:
+  - `fitness_tournament_players`: can log sets, claim quests/challenges, update own maxes, undo own same-day logs.
+  - `fitness_tournament_organizers`: all player permissions + `/admin` console (add athletes, pre-assign `kanidm_username`, clear `kanidm_sub`, manage quests/Hall of Fame, delete any log, trigger manual rollovers, export JSON backup).
+  - See [docs/kanidm-setup.md](docs/kanidm-setup.md) for delegating `fitness_tournament_players` membership management in Kanidm to `fitness_tournament_organizers`.
+- **Local Dev Switcher**: `AUTH_MODE=dev` in `.dev.vars` enables `/auth/dev-login` **only when the request host is `localhost` or `127.0.0.1`**. Never set `AUTH_MODE` in production.
+
+---
+
+## 5. Git Hygiene & Data Files
+
+- **Excluded from git (`.gitignore`)**:
+  - `*.xlsx` (original spreadsheet export)
+  - `data/seed.sql` (generated one-time historical seed)
+  - `.dev.vars` (local secrets)
+  - `target/`, `crates/worker/build/`, `.wrangler/`
+- Only `migrations/0001_init.sql` and `scripts/import-xlsx.py` are tracked in git.
+
+---
+
+## 6. Common Commands
+
+```bash
+# Enter Nix dev environment (Rust wasm32, worker-build 0.9, wasm-bindgen-cli 0.2.130, binaryen, wrangler, sqlite, python3)
+nix develop
+
+# Run scoring formula parity tests
+nix develop --command cargo test -p fitness-scoring
+
+# Build production Worker WASM bundle
+nix develop --command worker-build --release crates/worker
+
+# Regenerate one-time historical seed from xlsx export (not committed)
+nix develop --command python3 scripts/import-xlsx.py --input "Fitness Tournament.xlsx" --output data/seed.sql --verify
+
+# Local D1 setup & dev server
+cp .dev.vars.example .dev.vars
+nix develop --command wrangler d1 migrations apply fitness-tournament --local
+nix develop --command wrangler d1 execute fitness-tournament --local --file=data/seed.sql
+nix develop --command wrangler dev --port 8787 --ip 127.0.0.1
+```
