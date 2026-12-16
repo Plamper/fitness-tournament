@@ -11,6 +11,126 @@
   var hangStartedAt = 0;
   var hangElapsedBase = 0;
   var hangRunning = false;
+  var deferredInstallPrompt = null;
+  var PWA_DISMISS_KEY = "ft_pwa_dismissed";
+
+  function isPwaStandalone() {
+    return (
+      (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) ||
+      window.navigator.standalone === true
+    );
+  }
+
+  function isIosDevice() {
+    var ua = navigator.userAgent || "";
+    return (
+      /iPad|iPhone|iPod/.test(ua) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+    );
+  }
+
+  function isPwaBannerDismissed() {
+    try {
+      return window.localStorage.getItem(PWA_DISMISS_KEY) === "1";
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function setPwaBannerDismissed() {
+    try {
+      window.localStorage.setItem(PWA_DISMISS_KEY, "1");
+    } catch (_err) {
+      /* ignore storage errors in private mode */
+    }
+  }
+
+  function closeIosInstallDialog() {
+    var dlg = document.getElementById("pwa-ios-dialog");
+    if (!dlg) return;
+    if (typeof dlg.close === "function" && dlg.open) {
+      dlg.close();
+    } else {
+      dlg.removeAttribute("open");
+    }
+  }
+
+  function openIosInstallDialog() {
+    var dlg = document.getElementById("pwa-ios-dialog");
+    if (!dlg) return;
+    if (typeof dlg.showModal === "function") {
+      if (!dlg.open) dlg.showModal();
+    } else {
+      dlg.setAttribute("open", "open");
+    }
+  }
+
+  function refreshPwaInstallUI() {
+    var standalone = isPwaStandalone();
+    var canInstall = !standalone && (Boolean(deferredInstallPrompt) || isIosDevice());
+    var menuBtns = document.querySelectorAll(".nav-more-menu [data-pwa-install]");
+    for (var i = 0; i < menuBtns.length; i++) {
+      menuBtns[i].hidden = !canInstall;
+    }
+    var banner = document.getElementById("pwa-install-banner");
+    if (banner) {
+      banner.hidden = !canInstall || isPwaBannerDismissed();
+    }
+    if (standalone) {
+      closeIosInstallDialog();
+    }
+  }
+
+  function triggerPwaInstall() {
+    var openMenus = document.querySelectorAll("details.nav-more[open]");
+    for (var i = 0; i < openMenus.length; i++) {
+      openMenus[i].removeAttribute("open");
+    }
+    if (deferredInstallPrompt) {
+      var promptEvent = deferredInstallPrompt;
+      deferredInstallPrompt = null;
+      promptEvent.prompt();
+      if (promptEvent.userChoice && typeof promptEvent.userChoice.then === "function") {
+        promptEvent.userChoice.then(function () {
+          refreshPwaInstallUI();
+        });
+      } else {
+        refreshPwaInstallUI();
+      }
+      return;
+    }
+    if (isIosDevice() && !isPwaStandalone()) {
+      openIosInstallDialog();
+    }
+  }
+
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", function () {
+      navigator.serviceWorker.register("/sw.js").catch(function () {
+        /* ignore registration errors on unsupported origins */
+      });
+    });
+  }
+
+  window.addEventListener("beforeinstallprompt", function (e) {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    refreshPwaInstallUI();
+  });
+
+  window.addEventListener("appinstalled", function () {
+    deferredInstallPrompt = null;
+    refreshPwaInstallUI();
+  });
+
+  if (window.matchMedia) {
+    var standaloneMq = window.matchMedia("(display-mode: standalone)");
+    if (typeof standaloneMq.addEventListener === "function") {
+      standaloneMq.addEventListener("change", refreshPwaInstallUI);
+    }
+  }
+
+  refreshPwaInstallUI();
 
   function clampInt(val, input) {
     var minAttr = input.getAttribute("min");
@@ -317,6 +437,36 @@
     if (hangReset) {
       resetHangTimer();
       return;
+    }
+
+    /* PWA install & iOS helper dialog */
+    var pwaInstallBtn = e.target.closest("[data-pwa-install]");
+    if (pwaInstallBtn) {
+      triggerPwaInstall();
+      return;
+    }
+    var pwaDismissBtn = e.target.closest("[data-pwa-dismiss]");
+    if (pwaDismissBtn) {
+      setPwaBannerDismissed();
+      refreshPwaInstallUI();
+      return;
+    }
+    var pwaCloseBtn = e.target.closest("[data-pwa-dialog-close]");
+    if (pwaCloseBtn) {
+      closeIosInstallDialog();
+      return;
+    }
+    if (e.target && e.target.id === "pwa-ios-dialog") {
+      var rect = e.target.getBoundingClientRect();
+      var clickedOutside =
+        e.clientX < rect.left ||
+        e.clientX > rect.right ||
+        e.clientY < rect.top ||
+        e.clientY > rect.bottom;
+      if (clickedOutside) {
+        closeIosInstallDialog();
+        return;
+      }
     }
 
     /* Quests filter pills (All / To Do / Done) */

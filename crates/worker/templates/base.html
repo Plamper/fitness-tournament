@@ -4,7 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0d0c0c">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Fitness">
   <title>{% block title %}Fitness Tournament{% endblock %}</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/assets/icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="/assets/icons/icon-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/icons/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya:ital,wght@0,400;0,500;1,400&family=Alegreya+Sans:ital,wght@0,400;0,500;1,400&family=Inconsolata:wght@400;500&display=swap">
@@ -38,6 +46,12 @@
     </symbol>
     <symbol id="icon-reset" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>
+    </symbol>
+    <symbol id="icon-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+    </symbol>
+    <symbol id="icon-ios-share" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 3v12"/><path d="m8 7 4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>
     </symbol>
   </svg>
   {% if nav.is_authenticated %}
@@ -100,6 +114,10 @@
           {% if nav.is_organizer %}
           <a href="/admin" class="nav-more-item {% if nav.active_tab == "admin" %}is-active{% endif %}" role="menuitem">Admin Console</a>
           {% endif %}
+          <button type="button" class="nav-more-item nav-more-install" role="menuitem" data-pwa-install hidden>
+            <svg class="icon" aria-hidden="true"><use href="#icon-download"/></svg>
+            <span>Install App</span>
+          </button>
           <div class="nav-more-divider"></div>
           <form method="post" action="/auth/logout" class="nav-more-logout">
             <button type="submit" class="nav-more-item nav-more-danger" role="menuitem">Sign out</button>
@@ -111,10 +129,48 @@
   {% endif %}
 
   <div class="site-wrap {% if !nav.is_authenticated %}site-wrap--anon{% endif %}">
+    <aside id="pwa-install-banner" class="pwa-install-banner" aria-label="Install app" hidden>
+      <div class="pwa-install-info">
+        <img class="pwa-install-icon" src="/assets/icons/icon-192.png" alt="" width="36" height="36">
+        <div class="pwa-install-copy">
+          <strong>Install Fitness Tournament</strong>
+          <span>Add to your home screen for quick set logging</span>
+        </div>
+      </div>
+      <div class="pwa-install-actions">
+        <button type="button" class="btn btn-sm pwa-install-cta" data-pwa-install>
+          <svg class="icon" aria-hidden="true"><use href="#icon-download"/></svg>
+          <span>Install</span>
+        </button>
+        <button type="button" class="pwa-install-dismiss" data-pwa-dismiss aria-label="Dismiss install banner">&times;</button>
+      </div>
+    </aside>
     <main>
       {% block content %}{% endblock %}
     </main>
   </div>
+
+  <dialog id="pwa-ios-dialog" class="pwa-dialog" aria-labelledby="pwa-ios-title">
+    <div class="pwa-dialog-head">
+      <div class="pwa-dialog-brand">
+        <img class="pwa-install-icon" src="/assets/icons/icon-192.png" alt="" width="36" height="36">
+        <h2 id="pwa-ios-title">Install Fitness Tournament</h2>
+      </div>
+      <button type="button" class="pwa-install-dismiss" data-pwa-dialog-close aria-label="Close">&times;</button>
+    </div>
+    <p class="pwa-dialog-intro">Add this app to your Home Screen in two quick steps:</p>
+    <ol class="pwa-dialog-steps">
+      <li>
+        Tap the <strong>Share</strong> button
+        <span class="pwa-inline-chip" aria-hidden="true"><svg class="icon"><use href="#icon-ios-share"/></svg></span>
+        in your browser&rsquo;s toolbar.
+      </li>
+      <li>Scroll down and tap <strong>Add to Home Screen</strong>, then tap <strong>Add</strong>.</li>
+    </ol>
+    <div class="pwa-dialog-foot">
+      <button type="button" class="btn btn-sm" data-pwa-dialog-close>Got it</button>
+    </div>
+  </dialog>
 
   {% if nav.is_authenticated %}
   <nav class="mobile-nav" aria-label="Mobile navigation">

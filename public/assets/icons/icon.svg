@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#181616"/>
+      <stop offset="100%" stop-color="#0d0c0c"/>
+    </linearGradient>
+    <linearGradient id="gold-grad" x1="256" y1="100" x2="256" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e6c384"/>
+      <stop offset="100%" stop-color="#c4b28a"/>
+    </linearGradient>
+    <linearGradient id="flame-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e6c384"/>
+      <stop offset="45%" stop-color="#c4746e"/>
+      <stop offset="100%" stop-color="#a85550"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Tile background -->
+  <rect x="0" y="0" width="512" height="512" rx="108" fill="url(#bg-grad)"/>
+  <rect x="14" y="14" width="484" height="484" rx="96" fill="none" stroke="#282727" stroke-width="6"/>
+
+  <!-- Trophy handles -->
+  <path d="M154 140 H118 C92 140 76 158 76 184 C76 226 106 254 156 260"
+        fill="none" stroke="url(#gold-grad)" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M358 140 H394 C420 140 436 158 436 184 C436 226 406 254 356 260"
+        fill="none" stroke="url(#gold-grad)" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Trophy cup body -->
+  <path d="M148 112 H364 V212 C364 276 316 322 256 322 C196 322 148 276 148 212 Z"
+        fill="#181616" stroke="url(#gold-grad)" stroke-width="24" stroke-linejoin="round"/>
+
+  <!-- Inner streak flame (cleanly framed inside the cup) -->
+  <g transform="translate(256, 224) scale(0.76) translate(-256, -228)">
+    <path d="M262 140 C244 162 288 184 280 226 C291 218 300 208 304 195 C325 218 332 256 314 286 C302 306 280 314 256 314 C218 314 190 291 186 254 C183 221 196 192 210 172 C212 192 220 206 228 214 C224 180 240 154 262 140 Z"
+          fill="url(#flame-grad)"/>
+    <path d="M258 228 C249 243 277 254 274 272 C272 285 263 292 253 292 C241 292 232 283 234 268 C236 253 246 241 258 228 Z"
+          fill="#e6c384"/>
+  </g>
+
+  <!-- Stem & pedestal (rects + userSpaceOnUse gradient so browsers never drop zero-width paths) -->
+  <rect x="242" y="322" width="28" height="62" fill="url(#gold-grad)"/>
+  <rect x="176" y="372" width="160" height="24" rx="12" fill="url(#gold-grad)"/>
+  <rect x="156" y="388" width="200" height="30" rx="15" fill="url(#gold-grad)"/>
+</svg>

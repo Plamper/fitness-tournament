@@ -1,0 +1,54 @@
+{
+  "id": "/",
+  "name": "Fitness Tournament",
+  "short_name": "Fitness",
+  "description": "Log sets, claim daily quests, and track tournament streaks.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0d0c0c",
+  "theme_color": "#0d0c0c",
+  "icons": [
+    {
+      "src": "/assets/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/icons/icon-maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/assets/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Log a Set",
+      "short_name": "Log",
+      "url": "/"
+    },
+    {
+      "name": "Daily Quests",
+      "short_name": "Quests",
+      "url": "/quests"
+    },
+    {
+      "name": "Workout Logs",
+      "short_name": "Logs",
+      "url": "/logs"
+    }
+  ]
+}

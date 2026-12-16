@@ -13,7 +13,10 @@ use crate::db::list_athletes;
 use crate::routes::{render_error, render_html, NavContext};
 use askama::Template;
 use url::Url;
-use worker::{event, Context, Env, Request, Response, Result, ScheduleContext, ScheduledEvent};
+use worker::{
+    event, Context, Env, Headers, Method, Request, Response, Result, ScheduleContext,
+    ScheduledEvent,
+};
 
 #[derive(Template)]
 #[template(path = "login.html")]
@@ -26,16 +29,49 @@ struct LoginTemplate {
 
 fn is_public_asset(path: &str) -> bool {
     path.starts_with("/assets/css/")
+        || path.starts_with("/assets/icons/")
         || path == "/assets/js/htmx.min.js"
         || path == "/assets/js/ui.js"
+        || path == "/manifest.webmanifest"
+        || path == "/sw.js"
+        || path == "/offline.html"
+        || path == "/favicon.ico"
+        || path == "/apple-touch-icon.png"
+}
+
+async fn serve_public_asset(req: Request, env: &Env, path: &str) -> Result<Response> {
+    let is_head = req.method() == Method::Head;
+    let mut resp = env.assets("ASSETS")?.fetch_request(req).await?;
+    if resp.status_code() != 200 {
+        return Ok(resp);
+    }
+
+    if path == "/sw.js" || path == "/manifest.webmanifest" {
+        let headers = Headers::new();
+        if path == "/sw.js" {
+            headers.set("Content-Type", "application/javascript; charset=utf-8")?;
+            headers.set("Cache-Control", "no-cache")?;
+            headers.set("Service-Worker-Allowed", "/")?;
+        } else {
+            headers.set("Content-Type", "application/manifest+json; charset=utf-8")?;
+            headers.set("Cache-Control", "public, max-age=3600")?;
+        }
+        if is_head {
+            return Ok(Response::empty()?.with_headers(headers).with_status(200));
+        }
+        let body = resp.bytes().await?;
+        return Ok(Response::from_bytes(body)?.with_headers(headers).with_status(200));
+    }
+
+    Ok(resp)
 }
 
 async fn handle_request(req: Request, env: Env) -> Result<Response> {
     let path = req.path();
 
-    // 1. Public static assets (CSS + vendored HTMX only)
+    // 1. Public static assets (CSS, JS, icons, PWA manifest, service worker, offline fallback)
     if is_public_asset(&path) {
-        return env.assets("ASSETS")?.fetch_request(req).await;
+        return serve_public_asset(req, &env, &path).await;
     }
 
     // 2. Auth endpoints (always accessible)
