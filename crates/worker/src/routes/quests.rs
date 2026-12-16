@@ -305,6 +305,79 @@ async fn load_challenge_view(
     }))
 }
 
+async fn render_quests_counter_oob(
+    db: &D1Database,
+    today: &str,
+    completions: &HashMap<String, Vec<String>>,
+    target_name: Option<&str>,
+    scoring: &ScoringConfig,
+) -> Result<String> {
+    let all_quests = db
+        .prepare(
+            "SELECT id, name, description, points, guide_url, quest_type, repeatable, sort_order, is_active \
+             FROM quests WHERE is_active = 1 ORDER BY sort_order ASC, id ASC",
+        )
+        .all()
+        .await?
+        .results::<QuestRow>()?;
+
+    let is_claimed = |name: &str| -> bool {
+        completions
+            .get(name)
+            .map(|list| target_name.is_some_and(|tn| list.iter().any(|n| n == tn)))
+            .unwrap_or(false)
+    };
+
+    let fixed_list: Vec<&QuestRow> = all_quests
+        .iter()
+        .filter(|q| q.quest_type == "fixed")
+        .collect();
+    let fixed_total = fixed_list.len();
+    let fixed_done = fixed_list.iter().filter(|q| is_claimed(&q.name)).count();
+
+    let variable_pool: Vec<&QuestRow> = all_quests
+        .iter()
+        .filter(|q| q.quest_type == "variable")
+        .collect();
+    let refs: Vec<VariableQuestRef> = variable_pool
+        .iter()
+        .map(|q| VariableQuestRef {
+            id: q.id,
+            name: q.name.clone(),
+            sort_order: q.sort_order,
+        })
+        .collect();
+    let serial = date_to_excel_serial(today).unwrap_or(46372);
+    let chosen_ids = select_daily_variable_quests(
+        &refs,
+        serial,
+        scoring.settings.daily_variable_quests_count,
+    );
+    let random_total = chosen_ids.len();
+    let random_done = chosen_ids
+        .iter()
+        .filter_map(|id| variable_pool.iter().find(|q| q.id == *id))
+        .filter(|q| is_claimed(&q.name))
+        .count();
+
+    let r_cls = if random_done == random_total && random_total > 0 {
+        "badge-ok"
+    } else {
+        "badge-accent"
+    };
+    let f_cls = if fixed_done == fixed_total && fixed_total > 0 {
+        "badge-ok"
+    } else {
+        ""
+    };
+    Ok(format!(
+        "<div id=\"quests-counter\" class=\"quests-counter\" hx-swap-oob=\"outerHTML\">\
+         <span class=\"badge {r_cls}\">Random {random_done}/{random_total}</span>\
+         <span class=\"badge {f_cls}\">Fixed {fixed_done}/{fixed_total}</span>\
+         </div>"
+    ))
+}
+
 pub async fn get_quests(req: Request, db: &D1Database, user: &AuthUser) -> Result<Response> {
     let scoring = load_scoring_config(db).await?;
     let today = today_berlin();
@@ -579,11 +652,15 @@ pub async fn post_claim_quest(
         flash_kind,
     );
 
+    let mut oob = status_oob;
+    oob.push('\n');
+    oob.push_str(&render_quests_counter_oob(db, &today, &completions, target_name, &scoring).await?);
+
     let tpl = QuestCardPartial {
         q: card,
         default_athlete_id: athlete_id,
     };
-    render_html_with_oob(&tpl, &status_oob, 200)
+    render_html_with_oob(&tpl, &oob, 200)
 }
 
 pub async fn post_undo_quest(
@@ -700,13 +777,15 @@ pub async fn post_undo_quest(
         .unwrap_or(1);
 
     let nav_status = load_nav_daily_status(db, user.athlete.as_ref(), Some(&scoring)).await?;
-    let status_oob = render_daily_status_oob(nav_status)?;
+    let mut oob = render_daily_status_oob(nav_status)?;
+    oob.push('\n');
+    oob.push_str(&render_quests_counter_oob(db, &today, &completions, view_name, &scoring).await?);
 
     let tpl = QuestCardPartial {
         q: card,
         default_athlete_id,
     };
-    render_html_with_oob(&tpl, &status_oob, 200)
+    render_html_with_oob(&tpl, &oob, 200)
 }
 
 pub async fn post_log_challenge_day(

@@ -2,15 +2,9 @@
 {% block title %}Admin Console — Fitness Tournament{% endblock %}
 
 {% block content %}
-<div class="page-header" style="display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 1rem;">
-  <div>
-    <h1>Organizer Console</h1>
-    <p class="page-meta">Kanidm identity linking, athlete onboarding, quests, and daily rollovers.</p>
-  </div>
-  <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
-    <a class="btn btn-ghost" href="/admin/scoring">Scoring Rules &amp; Exercises →</a>
-    <a class="btn btn-ghost" href="/admin/export.json">Export JSON Backup</a>
-  </div>
+<div class="page-actions page-actions--end">
+  <a class="btn btn-sm btn-ghost" href="/admin/scoring">Scoring Rules &amp; Exercises →</a>
+  <a class="btn btn-sm btn-ghost" href="/admin/export.json">Export JSON Backup</a>
 </div>
 
 {% match flash_msg %}

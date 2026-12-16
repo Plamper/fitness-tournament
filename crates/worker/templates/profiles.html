@@ -2,16 +2,12 @@
 {% block title %}Profiles &amp; Roster — Fitness Tournament{% endblock %}
 
 {% block content %}
-<div class="page-header" style="display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 1rem;">
-  <div>
-    <h1>Athletes &amp; Profiles</h1>
-    <p class="page-meta">14-day consistency ribbons, 30-day volume, and personal max records. Click any athlete for heatmaps &amp; sparklines.</p>
+{% match my_athlete_id %}
+  {% when Some with (id) %}
+  <div class="page-actions page-actions--end">
+    <a href="/profiles/{{ id }}" class="btn btn-sm">My Profile &amp; Update Maxes →</a>
   </div>
-  {% match my_athlete_id %}
-    {% when Some with (id) %}
-    <a href="/profiles/{{ id }}" class="btn">My Profile &amp; Update Maxes →</a>
-    {% when None %}{% endmatch %}
-</div>
+  {% when None %}{% endmatch %}
 
 <div class="roster-grid">
   {% for r in roster %}

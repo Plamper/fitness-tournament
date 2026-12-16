@@ -2,13 +2,9 @@
 {% block title %}Scoring Editor — Fitness Tournament{% endblock %}
 
 {% block content %}
-<div class="page-header" style="display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 1rem;">
-  <div>
-    <a href="/admin" style="font-family: var(--font-ui); font-size: 0.85rem; color: var(--fg-muted); text-decoration: none;">← back to admin</a>
-    <h1 style="margin-top: 0.25rem;">Scoring Rules &amp; Exercises</h1>
-    <p class="page-meta">Live scoring parameters, core &amp; variation exercises, and modifiers. Changes reflect immediately on previews, rankings, and future rollovers.</p>
-  </div>
-  <a class="btn btn-ghost" href="/rules">View Public Rules →</a>
+<div class="page-actions">
+  <a href="/admin" class="page-crumb-link">← back to admin</a>
+  <a class="btn btn-sm btn-ghost" href="/rules">View Public Rules →</a>
 </div>
 
 {% match flash_msg %}

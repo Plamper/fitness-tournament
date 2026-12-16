@@ -2,15 +2,11 @@
 {% block title %}Rules & Scoring — Fitness Tournament{% endblock %}
 
 {% block content %}
-<div class="page-header" style="display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 1rem;">
-  <div>
-    <h1>Rules &amp; Scoring</h1>
-    <p class="page-meta">Live tournament scoring rules evaluated by <code>fitness-scoring</code> from organizer settings.</p>
-  </div>
-  {% if nav.is_organizer %}
-  <a class="btn btn-ghost" href="/admin/scoring">Edit Scoring →</a>
-  {% endif %}
+{% if nav.is_organizer %}
+<div class="page-actions page-actions--end">
+  <a class="btn btn-sm btn-ghost" href="/admin/scoring">Edit Scoring →</a>
 </div>
+{% endif %}
 
 <div class="prose">
   <p>

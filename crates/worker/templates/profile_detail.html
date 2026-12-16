@@ -2,11 +2,11 @@
 {% block title %}{{ athlete.display_name }} — Fitness Tournament{% endblock %}
 
 {% block content %}
-<div class="page-header" style="display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 1rem;">
-  <div>
-    <a href="/profiles" style="font-family: var(--font-ui); font-size: 0.85rem; color: var(--fg-muted); text-decoration: none;">← all profiles</a>
-    <h1 style="margin-top: 0.25rem;">{{ athlete.display_name }}</h1>
-    <p class="page-meta">16-week activity heatmap, max progression, and personal points-per-rep cheat sheet.</p>
+<div class="page-actions">
+  <div class="page-crumb">
+    <a href="/profiles">← all profiles</a>
+    <span class="page-crumb-sep">/</span>
+    <strong>{{ athlete.display_name }}</strong>
   </div>
   <a href="/logs?athlete_id={{ athlete.id }}" class="btn btn-ghost btn-sm">View activity logs →</a>
 </div>
