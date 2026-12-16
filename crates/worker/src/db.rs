@@ -97,7 +97,6 @@ pub struct FeedItem {
 #[derive(Debug, Clone)]
 pub struct QuickRepeatPill {
     pub label: String,
-    pub points_fmt: String,
     pub query_string: String,
 }
 
@@ -503,8 +502,6 @@ pub fn build_points_matrix(
 pub async fn load_quick_repeat_pills(
     db: &D1Database,
     athlete_id: i64,
-    athlete_maxes: &[AthleteMaxes],
-    scoring: &ScoringConfig,
 ) -> Result<Vec<QuickRepeatPill>> {
     #[derive(Deserialize)]
     struct RecentRow {
@@ -536,15 +533,6 @@ pub async fn load_quick_repeat_pills(
         if !seen.insert(dedup_key) {
             continue;
         }
-        let breakdown = score_set(
-            scoring,
-            athlete_id,
-            &r.item_name,
-            r.reps,
-            &mods,
-            r.added_load_pct,
-            athlete_maxes,
-        );
         let mod_short = if mods_csv == "Standard" {
             String::new()
         } else {
@@ -556,10 +544,6 @@ pub async fn load_quick_repeat_pills(
             String::new()
         };
         let label = format!("{reps_fmt} × {mod_short}{}{load_short}", r.item_name);
-        let points_fmt = breakdown
-            .points
-            .map(|p| format!("+{} pts", fmt_num(p)))
-            .unwrap_or_else(|| "no max".to_string());
 
         let mut qs = url::form_urlencoded::Serializer::new(String::new());
         qs.append_pair("athlete_id", &athlete_id.to_string())
@@ -571,7 +555,6 @@ pub async fn load_quick_repeat_pills(
 
         pills.push(QuickRepeatPill {
             label,
-            points_fmt,
             query_string: qs.finish(),
         });
         if pills.len() >= 4 {

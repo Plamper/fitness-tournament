@@ -393,8 +393,7 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
         .unwrap_or(1);
 
     let athlete_maxes = get_athlete_maxes(db, &data.active_athletes, &scoring).await?;
-    let quick_repeats =
-        load_quick_repeat_pills(db, default_athlete_id, &athlete_maxes, &scoring).await?;
+    let quick_repeats = load_quick_repeat_pills(db, default_athlete_id).await?;
     let default_exercise = scoring.default_exercise_name().to_string();
     let default_mods = vec!["Standard".to_string()];
     let preview = build_set_preview(
@@ -503,8 +502,7 @@ pub async fn get_log_form_partial(
         .unwrap_or_else(|| vec!["Standard".to_string()]);
 
     let athlete_maxes = get_athlete_maxes(db, &active_athletes, &scoring).await?;
-    let quick_repeats =
-        load_quick_repeat_pills(db, athlete_id, &athlete_maxes, &scoring).await?;
+    let quick_repeats = load_quick_repeat_pills(db, athlete_id).await?;
     let reps_val = reps.parse::<f64>().unwrap_or(0.0).max(0.0);
     let preview = build_set_preview(
         db,
@@ -904,7 +902,7 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
         &scoring,
     )
     .await?;
-    let updated_quick = load_quick_repeat_pills(db, athlete_id, &athlete_maxes, &scoring).await?;
+    let updated_quick = load_quick_repeat_pills(db, athlete_id).await?;
 
     let mut oob = render_daily_status_oob(my_nav_status)?;
     oob.push('\n');
@@ -1085,8 +1083,7 @@ pub async fn post_undo_sets(mut req: Request, db: &D1Database, user: &AuthUser) 
         &scoring,
     )
     .await?;
-    let updated_quick =
-        load_quick_repeat_pills(db, form_athlete_id, &athlete_maxes, &scoring).await?;
+    let updated_quick = load_quick_repeat_pills(db, form_athlete_id).await?;
 
     let mut oob = render_daily_status_oob(my_nav_status)?;
     oob.push('\n');
