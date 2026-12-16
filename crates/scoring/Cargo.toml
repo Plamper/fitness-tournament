@@ -1,0 +1,8 @@
+[package]
+name = "fitness-scoring"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone point calculation formulas and daily quest rotation for Fitness Tournament"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
