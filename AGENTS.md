@@ -67,6 +67,10 @@ Important formula rules preserved from `Fitness Tournament.xlsx`:
   - `fitness_tournament_players`: can log sets, claim quests/challenges, update own maxes, undo own same-day logs.
   - `fitness_tournament_organizers`: all player permissions + `/admin` console (add athletes, pre-assign `kanidm_username`, clear `kanidm_sub`, manage quests/Hall of Fame, delete any log, trigger manual rollovers, export JSON backup).
   - See [docs/kanidm-setup.md](docs/kanidm-setup.md) for delegating `fitness_tournament_players` membership management in Kanidm to `fitness_tournament_organizers`.
+- **In-App Kanidm Onboarding (`crates/worker/src/kanidm_admin.rs`, `POST /admin/onboard`)**:
+  - Organizers can onboard new or existing unlinked athletes via email even with Kanidm self-registration disabled.
+  - Uses a scoped Kanidm 1.12.1 service account (`fitness-tournament-onboarder` in `idm_people_on_boarding` + `fitness_tournament_organizers` as `entry_managed_by` on `fitness_tournament_players`) authenticated with `KANIDM_PROVISIONER_TOKEN`.
+  - Sets `mail` atomically during `POST /v1/person` creation and adds the user to `fitness_tournament_players`; friends complete credential setup via Kanidm's self-service recovery flow.
 - **Local Dev Switcher**: `AUTH_MODE=dev` in `.dev.vars` enables `/auth/dev-login` **only when the request host is `localhost` or `127.0.0.1`**. Never set `AUTH_MODE` in production.
 
 ---

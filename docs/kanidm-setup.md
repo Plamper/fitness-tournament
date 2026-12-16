@@ -4,47 +4,44 @@ This guide covers one-time setup for **Kanidm OIDC**, **co-organizer group deleg
 
 ---
 
-## 1. Kanidm Groups & Co-Organizer Delegation
+## 1. Kanidm 1.12.1 Groups & Onboarding Service Account
 
-Log in to your Kanidm admin account (`idm_admin`) and create the two groups:
+Log in as `idm_admin` and create the organizer and player groups, setting `fitness_tournament_organizers` as the `entry_managed_by` manager of `fitness_tournament_players`:
 
 ```bash
-# 1. Create player and organizer groups
-kanidm group create fitness_tournament_players
+# 1. Create organizer group and add yourself + your co-organizer friend
 kanidm group create fitness_tournament_organizers
-
-# 2. Organizers inherit player access automatically
-kanidm group add-members fitness_tournament_players fitness_tournament_organizers
-
-# 3. Add yourself and your co-organizer friend to organizers
 kanidm group add-members fitness_tournament_organizers felix <friend_username>
 
-# 4. Delegate management of `fitness_tournament_players` to `fitness_tournament_organizers`
-#    (lets your friend onboard/offboard friends in Kanidm without full Kanidm admin rights)
-kanidm system oauth2 --help >/dev/null 2>&1 || true
-kanidm group posix --help >/dev/null 2>&1 || true
-kanidm person posix --help >/dev/null 2>&1 || true
+# 2. Create player group managed by fitness_tournament_organizers (entry_managed_by)
+kanidm group create fitness_tournament_players fitness_tournament_organizers
+
+# 3. Organizers inherit player access automatically
+kanidm group add-members fitness_tournament_players fitness_tournament_organizers
 ```
 
-In Kanidm, grant `fitness_tournament_organizers` permission to modify members of `fitness_tournament_players` via an Access Control Profile (ACP):
+### 1b. Onboarding Service Account (`fitness-tournament-onboarder`)
+
+Because Kanidm's REST API requires a native service-account API token (it does not accept OIDC user JWTs), `/admin` delegates onboarding through a least-privilege service account:
 
 ```bash
-kanidm self whoami
-# Using idm_admin (or kanidm_idm_admins):
-kanidm group account-policy --help >/dev/null 2>&1 || true
+# 1. Create service account managed by idm_admins (only Kanidm admins can rotate its tokens)
+kanidm service-account create fitness-tournament-onboarder "Fitness Tournament Onboarder" idm_admins
+
+# 2. Allow creating new person entries with `mail` set at creation time
+#    (idm_people_on_boarding cannot modify existing accounts or touch idm_high_privilege users)
+kanidm group add-members idm_people_on_boarding fitness-tournament-onboarder
+
+# 3. Allow adding users to fitness_tournament_players via entry_managed_by
+kanidm group add-members fitness_tournament_organizers fitness-tournament-onboarder
+
+# 4. Generate a read-write API token and store it as Cloudflare secret `KANIDM_PROVISIONER_TOKEN`
+kanidm service-account api-token generate fitness-tournament-onboarder "cloudflare-worker" --readwrite
 ```
 
-Create the ACP (Kanidm >= 1.2 CLI / HTTP or `kanidm` CLI):
-- **Receiver group**: `fitness_tournament_organizers`
-- **Target filter**: `name = "fitness_tournament_players"`
-- **Writable attributes**: `member`
+Once your Kanidm instance has `kanidm-mail-sender` running and self-service recovery enabled (`kanidm system domain set-allow-account-recovery true`), newly onboarded friends receive their `mail` attribute on creation and can use Kanidm's password reset / recovery flow themselves to set a password or passkey.
 
-*(Alternatively, in Kanidm, set your friend as an `idm_group_manage_priv` or add an ACP allowing `fitness_tournament_organizers` to write `member` on `fitness_tournament_players`.)*
-
-Once your friend is in `fitness_tournament_organizers`, they can add players directly:
-```bash
-kanidm group add-members fitness_tournament_players <new_friend_username>
-```
+*(If `fitness_tournament_players` was created earlier without `entry_managed_by`, update it as an `idm_access_control_admins` / `admin` user, or add a targeted ACP allowing `fitness_tournament_organizers` to write `member` on `fitness_tournament_players`.)*
 
 ---
 
@@ -105,6 +102,12 @@ nix develop --command wrangler secret put KANIDM_CLIENT_SECRET
 
 nix develop --command wrangler secret put SESSION_SECRET
 # Generate with: openssl rand -hex 32
+
+nix develop --command wrangler secret put KANIDM_PROVISIONER_TOKEN
+# Paste read-write API token from `kanidm service-account api-token generate fitness-tournament-onboarder ...`
+
+# Optional: only needed if Kanidm API origin differs from KANIDM_ISSUER_URL origin
+# nix develop --command wrangler secret put KANIDM_BASE_URL
 ```
 
 ---
@@ -119,8 +122,9 @@ In the Cloudflare Dashboard for the `fitness-tournament` Worker (**Settings → 
 
 ---
 
-## 6. Linking Existing Athletes
+## 6. Onboarding New & Migrated Athletes
 
-1. Open `https://fitness.plamper.org/admin` as an organizer.
-2. Enter each friend's Kanidm username in the **Kanidm Username (pre-link)** column and click **Save**.
-3. When that friend signs in via Kanidm for the first time, their `kanidm_sub` is automatically bound to their existing profile (`Wins`, `Streaks`, `Maxes`, and `4,529` historical logs remain intact!).
+1. Open `https://fitness.plamper.org/admin` as an organizer (`fitness_tournament_organizers`).
+2. In **Onboard Athlete via Kanidm**, either select an existing unlinked athlete from the Excel import (`Seb`, `Oliver`, etc.) or enter a new Display Name, enter their **Email** (and optional Kanidm Username), and submit.
+3. The Worker creates the Kanidm person with their `mail` attribute (`POST /v1/person`), adds them to `fitness_tournament_players`, and pre-links `kanidm_username` in D1.
+4. Tell your friend to open `https://fitness.plamper.org`, follow Sign in -> Kanidm password reset / account recovery to set up their password or passkey, and sign in. On first login their `kanidm_sub` binds automatically to their profile (`Wins`, `Streaks`, `Maxes`, and historical logs stay intact).
