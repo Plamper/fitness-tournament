@@ -87,7 +87,7 @@
       <thead>
         <tr>
           <th>ID</th>
-          <th>Athlete</th>
+          <th>Display Name</th>
           <th>Kanidm Username (pre-link)</th>
           <th>Linked Sub</th>
           <th>Active</th>
@@ -99,13 +99,16 @@
         {% for a in athletes %}
         <tr>
           <td class="mono">{{ a.id }}</td>
-          <td><strong>{{ a.display_name }}</strong></td>
           <td>
             <form id="ath-form-{{ a.id }}" method="post" action="/admin/athletes/{{ a.id }}/update" style="display: contents;">
-              <input type="text" name="kanidm_username" aria-label="Kanidm username for {{ a.display_name }}"
-                     value="{% match a.kanidm_username %}{% when Some with (u) %}{{ u }}{% when None %}{% endmatch %}"
-                     placeholder="username">
+              <input type="text" name="display_name" aria-label="Display name for {{ a.display_name }}"
+                     value="{{ a.display_name }}" required style="min-width: 120px;">
             </form>
+          </td>
+          <td>
+            <input form="ath-form-{{ a.id }}" type="text" name="kanidm_username" aria-label="Kanidm username for {{ a.display_name }}"
+                   value="{% match a.kanidm_username %}{% when Some with (u) %}{{ u }}{% when None %}{% endmatch %}"
+                   placeholder="username" style="min-width: 120px;">
           </td>
           <td class="mono" style="font-size: 0.74rem; color: var(--fg-muted);">
             {% match a.kanidm_sub %}{% when Some with (s) %}{{ s }}{% when None %}<em>not linked</em>{% endmatch %}

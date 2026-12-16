@@ -458,18 +458,88 @@ pub async fn post_update_athlete(
         .into_owned()
         .collect();
 
+    let existing_athletes = list_athletes(db, false).await?;
+    let Some(existing) = existing_athletes.iter().find(|a| a.id == athlete_id) else {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some(format!("Athlete #{athlete_id} was not found.")),
+            "error",
+        )
+        .await;
+    };
+
+    let display_name = match form.get("display_name") {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return render_admin(
+                    &ctx,
+                    db,
+                    user,
+                    Some("Display name cannot be empty.".into()),
+                    "error",
+                )
+                .await;
+            }
+            trimmed
+        }
+        None => existing.display_name.as_str(),
+    };
+
+    if existing_athletes
+        .iter()
+        .any(|a| a.id != athlete_id && a.display_name.eq_ignore_ascii_case(display_name))
+    {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some(format!(
+                "Another athlete named \"{display_name}\" already exists."
+            )),
+            "error",
+        )
+        .await;
+    }
+
     let kanidm_username = form
         .get("kanidm_username")
         .map(|s| s.trim())
         .filter(|s| !s.is_empty());
+
+    if let Some(uname) = kanidm_username {
+        if let Some(conflict) = existing_athletes.iter().find(|a| {
+            a.id != athlete_id
+                && a.kanidm_username
+                    .as_deref()
+                    .map(|u| u.eq_ignore_ascii_case(uname))
+                    .unwrap_or(false)
+        }) {
+            return render_admin(
+                &ctx,
+                db,
+                user,
+                Some(format!(
+                    "Kanidm username \"{uname}\" is already assigned to {}.",
+                    conflict.display_name
+                )),
+                "error",
+            )
+            .await;
+        }
+    }
+
     let is_active: i64 = if form.contains_key("is_active") { 1 } else { 0 };
     let clear_sub = form.contains_key("clear_sub");
 
     if clear_sub {
         db.prepare(
-            "UPDATE athletes SET kanidm_username = ?1, kanidm_sub = NULL, is_active = ?2 WHERE id = ?3",
+            "UPDATE athletes SET display_name = ?1, kanidm_username = ?2, kanidm_sub = NULL, is_active = ?3 WHERE id = ?4",
         )
         .bind(&[
+            JsValue::from_str(display_name),
             opt_str_js(kanidm_username),
             JsValue::from_f64(is_active as f64),
             JsValue::from_f64(athlete_id as f64),
@@ -477,24 +547,41 @@ pub async fn post_update_athlete(
         .run()
         .await?;
     } else {
-        db.prepare("UPDATE athletes SET kanidm_username = ?1, is_active = ?2 WHERE id = ?3")
-            .bind(&[
-                opt_str_js(kanidm_username),
-                JsValue::from_f64(is_active as f64),
-                JsValue::from_f64(athlete_id as f64),
-            ])?
-            .run()
-            .await?;
+        db.prepare(
+            "UPDATE athletes SET display_name = ?1, kanidm_username = ?2, is_active = ?3 WHERE id = ?4",
+        )
+        .bind(&[
+            JsValue::from_str(display_name),
+            opt_str_js(kanidm_username),
+            JsValue::from_f64(is_active as f64),
+            JsValue::from_f64(athlete_id as f64),
+        ])?
+        .run()
+        .await?;
     }
 
-    render_admin(
-        &ctx,
-        db,
-        user,
-        Some(format!("Updated athlete #{athlete_id}.")),
-        "ok",
-    )
-    .await
+    let mut updated_user = user.clone();
+    if let Some(ref mut ath) = updated_user.athlete {
+        if ath.id == athlete_id {
+            ath.display_name = display_name.to_string();
+            ath.kanidm_username = kanidm_username.map(str::to_string);
+            ath.is_active = is_active;
+            if clear_sub {
+                ath.kanidm_sub = None;
+            }
+        }
+    }
+
+    let msg = if existing.display_name != display_name {
+        format!(
+            "Renamed athlete \"{}\" to \"{display_name}\" (#{athlete_id}).",
+            existing.display_name
+        )
+    } else {
+        format!("Updated athlete \"{display_name}\" (#{athlete_id}).")
+    };
+
+    render_admin(&ctx, db, &updated_user, Some(msg), "ok").await
 }
 
 pub async fn post_add_quest(
