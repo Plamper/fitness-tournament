@@ -167,9 +167,8 @@ a:hover {
   color: var(--accent);
 }
 
-.status-streak.is-done .icon-streak,
-.streak-chip.done .icon-streak {
-  color: var(--ok);
+.icon-streak.is-active {
+  color: var(--danger);
 }
 
 .icon-crown {

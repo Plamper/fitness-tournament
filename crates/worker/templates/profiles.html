@@ -14,7 +14,7 @@
   <a href="/profiles/{{ r.id }}" class="roster-card" style="{% if r.is_me %}border-color: rgba(196, 178, 138, 0.55);{% endif %}">
     <div class="roster-top">
       <span class="roster-name">{{ r.display_name }} {% if r.is_me %}<span class="badge badge-accent">you</span>{% endif %}</span>
-      <span class="mono inline-icon" style="color: var(--accent); font-size: 0.85rem;">{{ r.current_streak }}<svg class="icon icon-streak" aria-hidden="true"><use href="#icon-flame"/></svg></span>
+      <span class="mono inline-icon" style="color: var(--accent); font-size: 0.85rem;">{{ r.current_streak }}<svg class="icon icon-streak {% if r.current_streak > 0 %}is-active{% endif %}" aria-hidden="true"><use href="#icon-flame"/></svg></span>
     </div>
 
     <div class="roster-stats">
@@ -58,7 +58,7 @@
             <td><a href="/profiles/{{ p.id }}"><strong>{{ p.display_name }}</strong></a></td>
             <td class="num">{{ p.wins }}</td>
             <td class="num">{{ p.daily_goals_met }}</td>
-            <td class="num"><span class="inline-icon">{{ p.current_streak }}<svg class="icon icon-streak" aria-hidden="true"><use href="#icon-flame"/></svg></span></td>
+            <td class="num"><span class="inline-icon">{{ p.current_streak }}<svg class="icon icon-streak {% if p.current_streak > 0 %}is-active{% endif %}" aria-hidden="true"><use href="#icon-flame"/></svg></span></td>
             {% for cell in p.max_cells %}
             <td class="num">{{ cell }}</td>
             {% endfor %}

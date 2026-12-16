@@ -59,7 +59,7 @@
 
 {% match goal_celebration %}
   {% when Some with (msg) %}
-  <div class="goal-celebration" role="status"><svg class="icon" aria-hidden="true"><use href="#icon-flame"/></svg> {{ msg }}</div>
+  <div class="goal-celebration" role="status"><svg class="icon icon-streak is-active" aria-hidden="true"><use href="#icon-flame"/></svg> {{ msg }}</div>
   {% when None %}{% endmatch %}
 
 <div class="date-nav date-nav--dash">
@@ -89,7 +89,7 @@
     <a href="/profiles/{{ s.athlete_id }}" class="streak-chip {% if s.goal_met %}done{% endif %}" style="text-decoration: none;">
       <span class="dot"></span>
       <span>{{ s.display_name }}</span>
-      <span class="inline-icon">{{ s.live_streak }}<svg class="icon icon-streak" aria-hidden="true"><use href="#icon-flame"/></svg></span>
+      <span class="inline-icon">{{ s.live_streak }}<svg class="icon icon-streak {% if s.live_streak > 0 %}is-active{% endif %}" aria-hidden="true"><use href="#icon-flame"/></svg></span>
     </a>
     {% endfor %}
   </div>
@@ -114,7 +114,7 @@
       <span class="race-meta">
         <span class="race-gap">{{ row.gap_label }}</span>
         <strong style="color: {% if row.goal_met %}var(--ok){% else %}var(--accent){% endif %};">{{ row.points_fmt }} pts</strong>
-        <span class="badge inline-icon">{{ row.live_streak }}<svg class="icon icon-streak" aria-hidden="true"><use href="#icon-flame"/></svg></span>
+        <span class="badge inline-icon">{{ row.live_streak }}<svg class="icon icon-streak {% if row.live_streak > 0 %}is-active{% endif %}" aria-hidden="true"><use href="#icon-flame"/></svg></span>
       </span>
     </div>
 

@@ -9,7 +9,7 @@
         </span>
         <span class="status-meta">
           {% if !st.goal_met %}<span class="status-rem">{{ st.remaining_fmt }} left</span>{% endif %}
-          <span class="status-streak {% if st.goal_met %}is-done{% endif %}">{{ st.live_streak }}<svg class="icon icon-streak" aria-hidden="true"><use href="#icon-flame"/></svg></span>
+          <span class="status-streak {% if st.goal_met %}is-done{% endif %}">{{ st.live_streak }}<svg class="icon icon-streak {% if st.live_streak > 0 %}is-active{% endif %}" aria-hidden="true"><use href="#icon-flame"/></svg></span>
         </span>
       </div>
       <div class="status-bar-track" aria-hidden="true">
