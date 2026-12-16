@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0d0c0c">
   <title>{% block title %}Fitness Tournament{% endblock %}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -27,6 +28,12 @@
           <li><a href="/admin" class="{% if nav.active_tab == "admin" %}is-active{% endif %}">admin</a></li>
           {% endif %}
         </ul>
+        <div class="mobile-top-links">
+          <a href="/rules" class="{% if nav.active_tab == "rules" %}is-active{% endif %}">rules</a>
+          {% if nav.is_organizer %}
+          <a href="/admin" class="{% if nav.active_tab == "admin" %}is-active{% endif %}">admin</a>
+          {% endif %}
+        </div>
         <div class="auth-pill">
           <span>
             {% match nav.athlete_name %}
