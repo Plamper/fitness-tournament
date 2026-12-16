@@ -1,6 +1,7 @@
 use crate::auth::AuthUser;
 use crate::db::{
-    fmt_num, list_athletes, load_nav_daily_status, now_utc_iso, today_berlin, AthleteRow,
+    fmt_num, format_berlin_datetime, list_athletes, load_nav_daily_status, now_utc_iso,
+    today_berlin, AthleteRow,
 };
 use crate::routes::{
     render_daily_status_oob, render_error, render_html, render_html_with_oob, NavContext,
@@ -182,12 +183,7 @@ async fn query_logs(
         .map(|r| {
             let can_delete = user.is_organizer
                 || (my_athlete_id == Some(r.athlete_id) && r.tournament_date == today);
-            let logged_at_short = r
-                .logged_at
-                .replace('T', " ")
-                .chars()
-                .take(16)
-                .collect::<String>();
+            let logged_at_short = format_berlin_datetime(&r.logged_at);
             let load_fmt = if r.added_load_pct > 0.0 {
                 format!("+{}%", fmt_num(r.added_load_pct * 100.0))
             } else {

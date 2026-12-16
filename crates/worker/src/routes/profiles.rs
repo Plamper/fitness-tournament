@@ -1,8 +1,8 @@
 use crate::auth::AuthUser;
 use crate::charts::{render_activity_heatmap_svg, render_sparkline_svg};
 use crate::db::{
-    fmt_num, get_athlete_maxes, list_athletes, load_scoring_config, now_utc_iso, opt_f64_js,
-    today_berlin, AthleteRow,
+    fmt_num, format_berlin_date, get_athlete_maxes, list_athletes, load_scoring_config,
+    now_utc_iso, opt_f64_js, today_berlin, AthleteRow,
 };
 use crate::routes::{render_error, render_html, NavContext};
 use askama::Template;
@@ -287,7 +287,7 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
             display_name: r.display_name,
             exercise: r.exercise,
             max_reps_fmt: fmt_num(r.max_reps),
-            logged_at_short: r.logged_at.get(..10).unwrap_or(&r.logged_at).to_string(),
+            logged_at_short: format_berlin_date(&r.logged_at),
         })
         .collect();
 
@@ -431,7 +431,7 @@ async fn render_profile_detail(
 
     let mut series_by_ex: BTreeMap<String, Vec<(String, f64)>> = BTreeMap::new();
     for m in mhistory {
-        let short_date = m.logged_at.get(..10).unwrap_or(&m.logged_at).to_string();
+        let short_date = format_berlin_date(&m.logged_at);
         series_by_ex
             .entry(m.exercise)
             .or_default()

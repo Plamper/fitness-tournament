@@ -197,6 +197,22 @@ pub fn format_berlin_hhmm(iso_utc: &str) -> String {
         .unwrap_or_else(|_| iso_utc.get(11..16).unwrap_or("—").to_string())
 }
 
+pub fn format_berlin_datetime(iso_utc: &str) -> String {
+    DateTime::parse_from_rfc3339(iso_utc)
+        .map(|dt| {
+            dt.with_timezone(&Berlin)
+                .format("%Y-%m-%d %H:%M")
+                .to_string()
+        })
+        .unwrap_or_else(|_| iso_utc.replace('T', " ").chars().take(16).collect())
+}
+
+pub fn format_berlin_date(iso_utc: &str) -> String {
+    DateTime::parse_from_rfc3339(iso_utc)
+        .map(|dt| dt.with_timezone(&Berlin).format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|_| iso_utc.get(..10).unwrap_or(iso_utc).to_string())
+}
+
 #[allow(dead_code)]
 pub fn date_to_excel_serial(ymd: &str) -> Option<i64> {
     let d = NaiveDate::parse_from_str(ymd, "%Y-%m-%d").ok()?;
