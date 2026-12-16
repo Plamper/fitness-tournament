@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}{{ athlete.display_name }} — Fitness Tournament{% endblock %}
+
+{% block content %}
+<div class="page-header" style="display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 1rem;">
+  <div>
+    <a href="/profiles" style="font-family: var(--font-ui); font-size: 0.85rem; color: var(--fg-muted); text-decoration: none;">← all profiles</a>
+    <h1 style="margin-top: 0.25rem;">{{ athlete.display_name }}</h1>
+    <p class="page-meta">16-week activity heatmap, max progression, and personal points-per-rep cheat sheet.</p>
+  </div>
+  <a href="/logs?athlete_id={{ athlete.id }}" class="btn btn-ghost btn-sm">View activity logs →</a>
+</div>
+
+{% match flash_msg %}
+  {% when Some with (msg) %}
+  <div class="notice notice-{{ flash_kind }}">{{ msg }}</div>
+  {% when None %}{% endmatch %}
+
+{% if !beaten_exercises.is_empty() %}
+<div class="notice notice-accent notice-row">
+  <span>
+    New personal record(s): <strong>{% for b in beaten_exercises %}{{ b }}{% if !loop.last %}, {% endif %}{% endfor %}</strong>!
+  </span>
+  {% match beat_max_quest_id %}
+    {% when Some with (qid) %}
+    <div id="beat-max-claim">
+      <button type="button" class="btn btn-sm"
+              hx-post="/quests/{{ qid }}/claim"
+              hx-vals='{"athlete_id": "{{ athlete.id }}"}'
+              hx-target="#beat-max-claim"
+              hx-swap="innerHTML">
+        Claim "Beat a Max" (+1000 pts)
+      </button>
+    </div>
+    {% when None %}{% endmatch %}
+</div>
+{% endif %}
+
+<div class="grid-4">
+  <div class="stat-card">
+    <div class="stat-label">Wins</div>
+    <div class="stat-val">{{ athlete.wins }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Goals Met</div>
+    <div class="stat-val">{{ athlete.daily_goals_met }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Streak / Best</div>
+    <div class="stat-val">{{ athlete.current_streak }} / {{ best_streak }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">30d Pts · Sets</div>
+    <div class="stat-val" style="font-size: 1.15rem;">{{ pts_30d_fmt }} · {{ total_sets }}</div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title">16-Week Activity Heatmap</div>
+  <div class="heatmap-wrap">
+    {{ heatmap_svg|safe }}
+  </div>
+  <div class="heatmap-legend">
+    <span>Less</span>
+    <span class="legend-swatch" style="background: #1d1c19; border: 1px solid #282727;" title="0 pts"></span>
+    <span class="legend-swatch" style="background: #544d3c;" title="1-249 pts"></span>
+    <span class="legend-swatch" style="background: #c4b28a;" title="250-499 pts"></span>
+    <span class="legend-swatch" style="background: #87a987;" title="500+ goal met"></span>
+    <span class="legend-swatch" style="background: #87a987; border: 1.5px solid #e6c384;" title="Day Win"></span>
+    <span>Goal (500+) · Gold border = Day Win</span>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title">Core Maxes &amp; Progression</div>
+  {% if can_edit %}
+  <form method="post" action="/profiles/maxes">
+    <input type="hidden" name="athlete_id" value="{{ athlete.id }}">
+  {% endif %}
+    <div class="spark-grid">
+      {% for card in spark_cards %}
+      <div class="spark-card">
+        <div class="spark-head">
+          <span class="spark-name">{{ card.exercise }}</span>
+          <strong class="mono" style="color: var(--accent);">{{ card.current_fmt }}</strong>
+        </div>
+        {% if !card.delta_label.is_empty() %}
+        <span class="spark-delta">{{ card.delta_label }}</span>
+        {% endif %}
+        {{ card.sparkline_svg|safe }}
+        {% if can_edit %}
+        <input name="max_{{ card.idx }}" type="number" step="1" min="1" placeholder="unset" value="{{ card.input_value }}" aria-label="{{ card.exercise }} max">
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  {% if can_edit %}
+    <div style="margin-top: 1rem;">
+      <button type="submit" class="btn">Save Maxes</button>
+    </div>
+  </form>
+  {% endif %}
+</div>
+
+<figure class="table-card">
+  <figcaption class="table-header">
+    <span>Personal Points-per-Rep Cheat Sheet ({{ athlete.display_name }})</span>
+    <span>{{ cheat_sheet.len() }} exercises</span>
+  </figcaption>
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr>
+          <th>Exercise</th>
+          <th class="num">Base Pts</th>
+          <th class="num">Personal Scaler</th>
+          <th class="num">Your Pts / Eff. Rep</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in cheat_sheet %}
+        <tr>
+          <td>{{ row.exercise }}</td>
+          <td class="num">{{ row.base_pts_fmt }}</td>
+          <td class="num">{{ row.scaler_fmt }}</td>
+          <td class="num"><strong>{{ row.pts_per_rep_fmt }}</strong></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</figure>
+{% endblock %}

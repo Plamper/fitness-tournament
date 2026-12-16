@@ -1,0 +1,159 @@
+use crate::db::fmt_num;
+use chrono::{Datelike, Duration, NaiveDate};
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write;
+
+/// Render a GitHub-style `weeks`-column (7 rows) SVG activity heatmap in Kanagawa Dragon colors.
+pub fn render_activity_heatmap_svg(
+    daily_points: &HashMap<String, f64>,
+    win_dates: &HashSet<String>,
+    end_date: NaiveDate,
+    weeks: usize,
+) -> String {
+    let weeks = weeks.max(4);
+    // Align the rightmost column's Sunday/end or align Monday-top columns ending on `end_date`'s week
+    let end_weekday = end_date.weekday().num_days_from_monday() as i64; // Mon=0 .. Sun=6
+    let last_monday = end_date - Duration::days(end_weekday);
+    let start_monday = last_monday - Duration::days(((weeks - 1) * 7) as i64);
+
+    let cell = 13i32;
+    let gap = 3i32;
+    let step = cell + gap;
+    let left_pad = 28i32;
+    let top_pad = 18i32;
+    let width = left_pad + (weeks as i32) * step + 4;
+    let height = top_pad + 7 * step + 4;
+
+    let mut svg = String::with_capacity(4096);
+    let _ = write!(
+        svg,
+        "<svg viewBox=\"0 0 {width} {height}\" width=\"{width}\" height=\"{height}\" role=\"img\" aria-label=\"{weeks}-week activity heatmap\" style=\"max-width:100%;height:auto;display:block;\">"
+    );
+
+    // Day-of-week labels (Mon, Wed, Fri)
+    for (row, label) in [(0, "Mon"), (2, "Wed"), (4, "Fri")] {
+        let y = top_pad + row * step + 10;
+        let _ = write!(
+            svg,
+            "<text x=\"0\" y=\"{y}\" fill=\"#a6a69c\" font-family=\"Inconsolata, monospace\" font-size=\"9\">{label}</text>"
+        );
+    }
+
+    let mut prev_month = 0u32;
+    for w in 0..weeks {
+        let col_monday = start_monday + Duration::days((w * 7) as i64);
+        if col_monday.month() != prev_month {
+            prev_month = col_monday.month();
+            let x = left_pad + (w as i32) * step;
+            let mon_label = col_monday.format("%b");
+            let _ = write!(
+                svg,
+                "<text x=\"{x}\" y=\"11\" fill=\"#a6a69c\" font-family=\"Inconsolata, monospace\" font-size=\"9\">{mon_label}</text>"
+            );
+        }
+
+        for d in 0..7 {
+            let cur = col_monday + Duration::days(d);
+            if cur > end_date {
+                continue;
+            }
+            let ymd = cur.format("%Y-%m-%d").to_string();
+            let pts = daily_points.get(&ymd).copied().unwrap_or(0.0);
+            let is_win = win_dates.contains(&ymd);
+
+            let fill = if pts >= 500.0 {
+                "#87a987"
+            } else if pts >= 250.0 {
+                "#c4b28a"
+            } else if pts > 0.0 {
+                "#544d3c"
+            } else {
+                "#1d1c19"
+            };
+            let stroke = if is_win { "#e6c384" } else { "#282727" };
+            let sw = if is_win { "1.5" } else { "1" };
+
+            let x = left_pad + (w as i32) * step;
+            let y = top_pad + (d as i32) * step;
+            let win_note = if is_win { " (Day Win)" } else { "" };
+            let _ = write!(
+                svg,
+                "<rect x=\"{x}\" y=\"{y}\" width=\"{cell}\" height=\"{cell}\" rx=\"2.5\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"{sw}\"><title>{ymd}: {} pts{win_note}</title></rect>",
+                fmt_num(pts)
+            );
+        }
+    }
+
+    svg.push_str("</svg>");
+    svg
+}
+
+/// Render a compact `180x44` inline SVG sparkline for max-rep progression.
+pub fn render_sparkline_svg(points: &[(String, f64)]) -> String {
+    let w = 180.0_f64;
+    let h = 44.0_f64;
+    let pad = 5.0_f64;
+
+    if points.is_empty() {
+        return "<svg viewBox=\"0 0 180 44\" width=\"180\" height=\"44\" style=\"max-width:100%;height:auto;display:block;\"><line x1=\"4\" y1=\"22\" x2=\"176\" y2=\"22\" stroke=\"#282727\" stroke-dasharray=\"3 3\"/></svg>".to_string();
+    }
+
+    if points.len() == 1 {
+        let (_, val) = &points[0];
+        return format!(
+            "<svg viewBox=\"0 0 180 44\" width=\"180\" height=\"44\" style=\"max-width:100%;height:auto;display:block;\"><line x1=\"6\" y1=\"22\" x2=\"174\" y2=\"22\" stroke=\"#c4b28a\" stroke-width=\"1.8\"/><circle cx=\"174\" cy=\"22\" r=\"3.2\" fill=\"#c4b28a\"><title>{}: {}</title></circle></svg>",
+            points[0].0,
+            fmt_num(*val)
+        );
+    }
+
+    let min_v = points.iter().map(|(_, v)| *v).fold(f64::INFINITY, f64::min);
+    let max_v = points
+        .iter()
+        .map(|(_, v)| *v)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let span = (max_v - min_v).max(1.0);
+
+    let n = points.len();
+    let mut coords: Vec<(f64, f64)> = Vec::with_capacity(n);
+    for (i, (_, val)) in points.iter().enumerate() {
+        let x = pad + (i as f64 / ((n - 1) as f64)) * (w - 2.0 * pad);
+        let y = (h - pad) - ((*val - min_v) / span) * (h - 2.0 * pad);
+        coords.push((x, y));
+    }
+
+    let poly_pts: String = coords
+        .iter()
+        .map(|(x, y)| format!("{x:.1},{y:.1}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    let first_val = points.first().map(|p| p.1).unwrap_or(0.0);
+    let last_val = points.last().map(|p| p.1).unwrap_or(0.0);
+    let stroke = if last_val > first_val {
+        "#87a987"
+    } else if last_val < first_val {
+        "#c4746e"
+    } else {
+        "#c4b28a"
+    };
+    let (lx, ly) = coords.last().copied().unwrap_or((w - pad, h / 2.0));
+
+    let mut svg = String::with_capacity(512);
+    let _ = write!(
+        svg,
+        "<svg viewBox=\"0 0 180 44\" width=\"180\" height=\"44\" style=\"max-width:100%;height:auto;display:block;\">"
+    );
+    let _ = write!(
+        svg,
+        "<polyline fill=\"none\" stroke=\"{stroke}\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" points=\"{poly_pts}\"/>"
+    );
+    let _ = write!(
+        svg,
+        "<circle cx=\"{lx:.1}\" cy=\"{ly:.1}\" r=\"3.2\" fill=\"{stroke}\"><title>{}: {}</title></circle>",
+        points.last().map(|p| p.0.as_str()).unwrap_or(""),
+        fmt_num(last_val)
+    );
+    svg.push_str("</svg>");
+    svg
+}

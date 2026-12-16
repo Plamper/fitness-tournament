@@ -1,4 +1,5 @@
 mod auth;
+mod charts;
 mod cron;
 mod db;
 mod routes;
@@ -122,6 +123,10 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
         }
 
         (worker::Method::Get, "/profiles") => routes::profiles::get_profiles(req, &db, &user).await,
+        (worker::Method::Get, p) if p.starts_with("/profiles/") => {
+            let id_str = p.trim_start_matches("/profiles/");
+            routes::profiles::get_profile_detail(&db, &user, id_str).await
+        }
         (worker::Method::Post, "/profiles/maxes") => {
             routes::profiles::post_update_maxes(req, &db, &user).await
         }

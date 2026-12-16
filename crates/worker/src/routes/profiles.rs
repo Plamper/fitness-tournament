@@ -1,28 +1,47 @@
 use crate::auth::AuthUser;
+use crate::charts::{render_activity_heatmap_svg, render_sparkline_svg};
 use crate::db::{
     fmt_num, get_athlete_maxes, list_athletes, now_utc_iso, opt_f64_js, today_berlin, AthleteRow,
 };
 use crate::routes::{render_error, render_html, NavContext};
 use askama::Template;
-use fitness_scoring::CORE_EXERCISE_NAMES;
+use chrono::{Duration, NaiveDate};
+use fitness_scoring::{
+    compute_base_points, compute_personal_scalers, points_per_exercise_display,
+    ALL_EXERCISE_NAMES, CORE_EXERCISE_NAMES, DAILY_GOAL_POINTS,
+};
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use wasm_bindgen::JsValue;
 use worker::{D1Database, D1PreparedStatement, Request, Response, Result};
 
 #[derive(Debug, Clone)]
+pub struct RibbonDay {
+    pub date: String,
+    pub status: &'static str, // "empty" | "partial" | "done" | "win"
+    pub points_fmt: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct RosterCardView {
+    pub id: i64,
+    pub display_name: String,
+    pub is_me: bool,
+    pub wins: i64,
+    pub daily_goals_met: i64,
+    pub current_streak: i64,
+    pub pts_30d_fmt: String,
+    pub ribbon: Vec<RibbonDay>,
+}
+
+#[derive(Debug, Clone)]
 pub struct ProfileRowView {
+    pub id: i64,
     pub display_name: String,
     pub wins: i64,
     pub daily_goals_met: i64,
     pub current_streak: i64,
     pub max_cells: Vec<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct EditableMaxField {
-    pub exercise: &'static str,
-    pub value: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -41,36 +60,183 @@ pub struct MaxLogView {
     pub logged_at_short: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct SparkCardView {
+    pub idx: usize,
+    pub exercise: &'static str,
+    pub current_fmt: String,
+    pub input_value: String,
+    pub delta_label: String,
+    pub sparkline_svg: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct CheatSheetRow {
+    pub exercise: String,
+    pub base_pts_fmt: String,
+    pub scaler_fmt: String,
+    pub pts_per_rep_fmt: String,
+}
+
 #[derive(Template)]
 #[template(path = "profiles.html")]
 struct ProfilesTemplate {
     nav: NavContext,
+    my_athlete_id: Option<i64>,
+    roster: Vec<RosterCardView>,
     core_exercises: Vec<&'static str>,
     profiles: Vec<ProfileRowView>,
     max_logs: Vec<MaxLogView>,
-    editable_athletes: Vec<AthleteRow>,
-    edit_athlete_id: i64,
-    edit_athlete_name: String,
-    edit_fields: Vec<EditableMaxField>,
-    can_edit_any: bool,
+}
+
+#[derive(Template)]
+#[template(path = "profile_detail.html")]
+struct ProfileDetailTemplate {
+    nav: NavContext,
+    athlete: AthleteRow,
+    best_streak: i64,
+    total_sets: usize,
+    pts_30d_fmt: String,
+    heatmap_svg: String,
+    spark_cards: Vec<SparkCardView>,
+    cheat_sheet: Vec<CheatSheetRow>,
+    can_edit: bool,
     beaten_exercises: Vec<String>,
     beat_max_quest_id: Option<i64>,
     flash_msg: Option<String>,
     flash_kind: String,
 }
 
-async fn render_profiles_page(
-    db: &D1Database,
-    user: &AuthUser,
-    edit_athlete_id_override: Option<i64>,
-    beaten_exercises: Vec<String>,
-    flash_msg: Option<String>,
-    flash_kind: &str,
-) -> Result<Response> {
+#[derive(Deserialize)]
+struct RolloverWinnerRow {
+    tournament_date: String,
+    winner_athlete_ids: String,
+}
+
+#[derive(Deserialize)]
+struct CompactLogRow {
+    tournament_date: String,
+    athlete_id: i64,
+    entry_type: String,
+    item_name: String,
+    reps: f64,
+    effective_reps: f64,
+}
+
+pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Result<Response> {
     let athletes = list_athletes(db, true).await?;
     let maxes = get_athlete_maxes(db, &athletes).await?;
     let maxes_map: HashMap<i64, &HashMap<String, Option<f64>>> =
         maxes.iter().map(|m| (m.athlete_id, &m.maxes)).collect();
+
+    let today_str = today_berlin();
+    let today_date = NaiveDate::parse_from_str(&today_str, "%Y-%m-%d")
+        .unwrap_or_else(|_| NaiveDate::from_ymd_opt(2026, 12, 16).unwrap());
+    let since_30d = (today_date - Duration::days(29))
+        .format("%Y-%m-%d")
+        .to_string();
+
+    let recent_logs = db
+        .prepare(
+            "SELECT tournament_date, athlete_id, entry_type, item_name, reps, effective_reps \
+             FROM activity_logs WHERE tournament_date >= ?1 AND deleted_at IS NULL",
+        )
+        .bind(&[JsValue::from_str(&since_30d)])?
+        .all()
+        .await?
+        .results::<CompactLogRow>()?;
+
+    let base_points = compute_base_points(&maxes);
+    let scalers = compute_personal_scalers(&maxes);
+
+    let mut daily_pts_by_aid: HashMap<i64, HashMap<String, f64>> = HashMap::new();
+    let mut total_30d_by_aid: HashMap<i64, f64> = HashMap::new();
+    for log in recent_logs {
+        let pts = match log.entry_type.as_str() {
+            "quest" | "challenge" => log.reps,
+            _ => {
+                let bp = base_points.get(&log.item_name).copied().unwrap_or(0.0);
+                let sc = scalers
+                    .get(&(log.athlete_id, log.item_name.clone()))
+                    .copied()
+                    .flatten()
+                    .unwrap_or(0.0);
+                log.effective_reps * bp * sc
+            }
+        };
+        if pts > 0.0 {
+            *daily_pts_by_aid
+                .entry(log.athlete_id)
+                .or_default()
+                .entry(log.tournament_date)
+                .or_insert(0.0) += pts;
+            *total_30d_by_aid.entry(log.athlete_id).or_insert(0.0) += pts;
+        }
+    }
+
+    let rollovers = db
+        .prepare("SELECT tournament_date, winner_athlete_ids FROM daily_rollovers WHERE tournament_date >= ?1")
+        .bind(&[JsValue::from_str(&since_30d)])?
+        .all()
+        .await?
+        .results::<RolloverWinnerRow>()?;
+    let mut win_dates_by_aid: HashMap<i64, HashSet<String>> = HashMap::new();
+    for r in rollovers {
+        let ids: Vec<i64> = serde_json::from_str(&r.winner_athlete_ids).unwrap_or_default();
+        for id in ids {
+            win_dates_by_aid
+                .entry(id)
+                .or_default()
+                .insert(r.tournament_date.clone());
+        }
+    }
+
+    let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
+    let mut roster: Vec<RosterCardView> = athletes
+        .iter()
+        .map(|a| {
+            let dmap = daily_pts_by_aid.get(&a.id);
+            let wset = win_dates_by_aid.get(&a.id);
+            let mut ribbon = Vec::with_capacity(14);
+            for offset in (0..14).rev() {
+                let d = (today_date - Duration::days(offset))
+                    .format("%Y-%m-%d")
+                    .to_string();
+                let pts = dmap.and_then(|m| m.get(&d).copied()).unwrap_or(0.0);
+                let is_win = wset.map(|s| s.contains(&d)).unwrap_or(false);
+                let status = if is_win {
+                    "win"
+                } else if pts >= DAILY_GOAL_POINTS {
+                    "done"
+                } else if pts > 0.0 {
+                    "partial"
+                } else {
+                    "empty"
+                };
+                ribbon.push(RibbonDay {
+                    date: d,
+                    status,
+                    points_fmt: fmt_num(pts),
+                });
+            }
+            RosterCardView {
+                id: a.id,
+                display_name: a.display_name.clone(),
+                is_me: my_athlete_id == Some(a.id),
+                wins: a.wins,
+                daily_goals_met: a.daily_goals_met,
+                current_streak: a.current_streak,
+                pts_30d_fmt: fmt_num(total_30d_by_aid.get(&a.id).copied().unwrap_or(0.0)),
+                ribbon,
+            }
+        })
+        .collect();
+    roster.sort_by(|a, b| {
+        b.current_streak
+            .cmp(&a.current_streak)
+            .then_with(|| b.wins.cmp(&a.wins))
+            .then_with(|| a.id.cmp(&b.id))
+    });
 
     let profiles: Vec<ProfileRowView> = athletes
         .iter()
@@ -84,6 +250,7 @@ async fn render_profiles_page(
                 })
                 .collect();
             ProfileRowView {
+                id: a.id,
                 display_name: a.display_name.clone(),
                 wins: a.wins,
                 daily_goals_met: a.daily_goals_met,
@@ -97,7 +264,7 @@ async fn render_profiles_page(
         .prepare(
             "SELECT a.display_name, m.exercise, m.max_reps, m.logged_at \
              FROM max_logs m JOIN athletes a ON a.id = m.athlete_id \
-             ORDER BY m.logged_at DESC, m.id DESC LIMIT 40",
+             ORDER BY m.logged_at DESC, m.id DESC LIMIT 30",
         )
         .all()
         .await?
@@ -112,36 +279,216 @@ async fn render_profiles_page(
         })
         .collect();
 
-    let edit_athlete_id = if user.is_organizer {
-        edit_athlete_id_override
-            .filter(|id| athletes.iter().any(|a| a.id == *id))
-            .or_else(|| user.athlete.as_ref().map(|a| a.id))
-            .or_else(|| athletes.first().map(|a| a.id))
-            .unwrap_or(1)
-    } else {
-        user.athlete.as_ref().map(|a| a.id).unwrap_or(0)
+    let tpl = ProfilesTemplate {
+        nav: NavContext::from_user(user, "profiles"),
+        my_athlete_id,
+        roster,
+        core_exercises: CORE_EXERCISE_NAMES.to_vec(),
+        profiles,
+        max_logs,
+    };
+    render_html(&tpl, 200)
+}
+
+async fn render_profile_detail(
+    db: &D1Database,
+    user: &AuthUser,
+    athlete_id: i64,
+    beaten_exercises: Vec<String>,
+    flash_msg: Option<String>,
+    flash_kind: &str,
+) -> Result<Response> {
+    let athletes = list_athletes(db, true).await?;
+    let Some(athlete) = athletes.iter().find(|a| a.id == athlete_id).cloned() else {
+        return render_error(Some(user), 404, "Not Found", "Athlete profile not found.");
     };
 
-    let edit_athlete_name = athletes
+    let all_maxes = get_athlete_maxes(db, &athletes).await?;
+    let base_points = compute_base_points(&all_maxes);
+    let scalers = compute_personal_scalers(&all_maxes);
+    let this_maxes = all_maxes
         .iter()
-        .find(|a| a.id == edit_athlete_id)
-        .map(|a| a.display_name.clone())
-        .unwrap_or_else(|| "Unlinked".to_string());
+        .find(|m| m.athlete_id == athlete_id)
+        .map(|m| &m.maxes);
 
-    let edit_fields: Vec<EditableMaxField> = CORE_EXERCISE_NAMES
+    // Load all logs for this athlete to build heatmap, best streak, 30d points, and total sets
+    let logs = db
+        .prepare(
+            "SELECT tournament_date, athlete_id, entry_type, item_name, reps, effective_reps \
+             FROM activity_logs WHERE athlete_id = ?1 AND deleted_at IS NULL ORDER BY tournament_date ASC",
+        )
+        .bind(&[JsValue::from_f64(athlete_id as f64)])?
+        .all()
+        .await?
+        .results::<CompactLogRow>()?;
+
+    let mut daily_points: HashMap<String, f64> = HashMap::new();
+    let mut total_sets = 0usize;
+    for log in &logs {
+        if log.entry_type == "exercise" {
+            total_sets += 1;
+        }
+        let pts = match log.entry_type.as_str() {
+            "quest" | "challenge" => log.reps,
+            _ => {
+                let bp = base_points.get(&log.item_name).copied().unwrap_or(0.0);
+                let sc = scalers
+                    .get(&(athlete_id, log.item_name.clone()))
+                    .copied()
+                    .flatten()
+                    .unwrap_or(0.0);
+                log.effective_reps * bp * sc
+            }
+        };
+        if pts > 0.0 {
+            *daily_points
+                .entry(log.tournament_date.clone())
+                .or_insert(0.0) += pts;
+        }
+    }
+
+    // Compute best streak across sorted goal-met dates
+    let mut goal_dates: Vec<NaiveDate> = daily_points
         .iter()
-        .map(|ex| {
-            let val = maxes_map
-                .get(&edit_athlete_id)
-                .and_then(|m| m.get(*ex).copied().flatten())
-                .map(fmt_num)
-                .unwrap_or_default();
-            EditableMaxField {
+        .filter(|(_, p)| **p >= DAILY_GOAL_POINTS)
+        .filter_map(|(d, _)| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
+        .collect();
+    goal_dates.sort();
+    let mut best_streak = 0i64;
+    let mut run = 0i64;
+    let mut prev: Option<NaiveDate> = None;
+    for d in goal_dates {
+        if prev.map(|p| (d - p).num_days() == 1).unwrap_or(false) {
+            run += 1;
+        } else {
+            run = 1;
+        }
+        if run > best_streak {
+            best_streak = run;
+        }
+        prev = Some(d);
+    }
+    best_streak = best_streak.max(athlete.current_streak);
+
+    let today_str = today_berlin();
+    let today_date = NaiveDate::parse_from_str(&today_str, "%Y-%m-%d")
+        .unwrap_or_else(|_| NaiveDate::from_ymd_opt(2026, 12, 16).unwrap());
+    let since_30d = (today_date - Duration::days(29))
+        .format("%Y-%m-%d")
+        .to_string();
+    let pts_30d: f64 = daily_points
+        .iter()
+        .filter(|(d, _)| d.as_str() >= since_30d.as_str())
+        .map(|(_, p)| *p)
+        .sum();
+
+    // Win dates
+    let rollovers = db
+        .prepare("SELECT tournament_date, winner_athlete_ids FROM daily_rollovers")
+        .all()
+        .await?
+        .results::<RolloverWinnerRow>()?;
+    let mut win_dates: HashSet<String> = HashSet::new();
+    for r in rollovers {
+        let ids: Vec<i64> = serde_json::from_str(&r.winner_athlete_ids).unwrap_or_default();
+        if ids.contains(&athlete_id) {
+            win_dates.insert(r.tournament_date);
+        }
+    }
+
+    let heatmap_svg = render_activity_heatmap_svg(&daily_points, &win_dates, today_date, 16);
+
+    // Core max progression sparklines
+    #[derive(Deserialize)]
+    struct AthleteMaxHistoryRow {
+        exercise: String,
+        max_reps: f64,
+        logged_at: String,
+    }
+    let mhistory = db
+        .prepare(
+            "SELECT exercise, max_reps, logged_at FROM max_logs WHERE athlete_id = ?1 ORDER BY logged_at ASC, id ASC",
+        )
+        .bind(&[JsValue::from_f64(athlete_id as f64)])?
+        .all()
+        .await?
+        .results::<AthleteMaxHistoryRow>()?;
+
+    let mut series_by_ex: BTreeMap<String, Vec<(String, f64)>> = BTreeMap::new();
+    for m in mhistory {
+        let short_date = m.logged_at.get(..10).unwrap_or(&m.logged_at).to_string();
+        series_by_ex
+            .entry(m.exercise)
+            .or_default()
+            .push((short_date, m.max_reps));
+    }
+
+    let spark_cards: Vec<SparkCardView> = CORE_EXERCISE_NAMES
+        .iter()
+        .enumerate()
+        .map(|(idx, ex)| {
+            let current = this_maxes.and_then(|m| m.get(*ex).copied().flatten());
+            let mut pts = series_by_ex.get(*ex).cloned().unwrap_or_default();
+            if pts.is_empty() {
+                if let Some(c) = current {
+                    pts.push((today_str.clone(), c));
+                }
+            }
+            let delta_label = if pts.len() >= 2 {
+                let first = pts.first().unwrap().1;
+                let last = pts.last().unwrap().1;
+                let diff = last - first;
+                if diff > 0.0 {
+                    format!("{} → {} (+{})", fmt_num(first), fmt_num(last), fmt_num(diff))
+                } else if diff < 0.0 {
+                    format!("{} → {} ({})", fmt_num(first), fmt_num(last), fmt_num(diff))
+                } else {
+                    format!("{} (steady)", fmt_num(last))
+                }
+            } else {
+                String::new()
+            };
+            SparkCardView {
+                idx,
                 exercise: ex,
-                value: val,
+                current_fmt: current.map(fmt_num).unwrap_or_else(|| "unset".to_string()),
+                input_value: current.map(fmt_num).unwrap_or_default(),
+                delta_label,
+                sparkline_svg: render_sparkline_svg(&pts),
             }
         })
         .collect();
+
+    // Personal "Points per Rep" cheat sheet sorted descending
+    let mut cheat_items: Vec<(f64, CheatSheetRow)> = ALL_EXERCISE_NAMES
+        .iter()
+        .map(|ex| {
+            let bp = base_points.get(*ex).copied().unwrap_or(0.0);
+            let sc = scalers
+                .get(&(athlete_id, (*ex).to_string()))
+                .copied()
+                .flatten();
+            let ppr = sc.map(|s| points_per_exercise_display(bp, s)).unwrap_or(-1.0);
+            (
+                ppr,
+                CheatSheetRow {
+                    exercise: (*ex).to_string(),
+                    base_pts_fmt: fmt_num(bp),
+                    scaler_fmt: sc.map(|s| format!("{s:.2}x")).unwrap_or_else(|| "—".to_string()),
+                    pts_per_rep_fmt: if ppr >= 0.0 {
+                        fmt_num(ppr)
+                    } else {
+                        "—".to_string()
+                    },
+                },
+            )
+        })
+        .collect();
+    cheat_items.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let cheat_sheet = cheat_items.into_iter().map(|(_, row)| row).collect();
+
+    let can_edit =
+        user.is_organizer || user.athlete.as_ref().map(|a| a.id) == Some(athlete_id);
 
     #[derive(Deserialize)]
     struct IdRow {
@@ -156,16 +503,16 @@ async fn render_profiles_page(
         .next()
         .map(|r| r.id);
 
-    let tpl = ProfilesTemplate {
+    let tpl = ProfileDetailTemplate {
         nav: NavContext::from_user(user, "profiles"),
-        core_exercises: CORE_EXERCISE_NAMES.to_vec(),
-        profiles,
-        max_logs,
-        editable_athletes: athletes,
-        edit_athlete_id,
-        edit_athlete_name,
-        edit_fields,
-        can_edit_any: user.is_organizer,
+        athlete,
+        best_streak,
+        total_sets,
+        pts_30d_fmt: fmt_num(pts_30d),
+        heatmap_svg,
+        spark_cards,
+        cheat_sheet,
+        can_edit,
         beaten_exercises,
         beat_max_quest_id,
         flash_msg,
@@ -174,16 +521,15 @@ async fn render_profiles_page(
     render_html(&tpl, 200)
 }
 
-pub async fn get_profiles(req: Request, db: &D1Database, user: &AuthUser) -> Result<Response> {
-    let selected = req
-        .url()
-        .ok()
-        .and_then(|u| {
-            u.query_pairs()
-                .find(|(k, _)| k == "athlete_id")
-                .and_then(|(_, v)| v.parse::<i64>().ok())
-        });
-    render_profiles_page(db, user, selected, vec![], None, "ok").await
+pub async fn get_profile_detail(
+    db: &D1Database,
+    user: &AuthUser,
+    id_str: &str,
+) -> Result<Response> {
+    let athlete_id: i64 = id_str
+        .parse()
+        .map_err(|_| worker::Error::RustError("Invalid athlete id".into()))?;
+    render_profile_detail(db, user, athlete_id, vec![], None, "ok").await
 }
 
 pub async fn post_update_maxes(
@@ -234,10 +580,10 @@ pub async fn post_update_maxes(
             match raw.parse::<f64>() {
                 Ok(v) if v > 0.0 && v.is_finite() => Some(v),
                 _ => {
-                    return render_profiles_page(
+                    return render_profile_detail(
                         db,
                         user,
-                        Some(target_id),
+                        target_id,
                         vec![],
                         Some(format!("Invalid max value for {ex}. Leave blank or enter a positive number.")),
                         "error",
@@ -298,12 +644,11 @@ pub async fn post_update_maxes(
     } else {
         format!("Updated {} max(es) for {}.", updated_count, athlete.display_name)
     };
-    let _ = today_berlin();
 
-    render_profiles_page(
+    render_profile_detail(
         db,
         user,
-        Some(target_id),
+        target_id,
         beaten,
         Some(flash),
         "ok",
