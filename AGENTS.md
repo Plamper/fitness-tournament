@@ -14,7 +14,7 @@ Architectural notes, invariants, and developer workflows for future sessions and
   - Static assets (`public/assets/css/style.css`, `public/assets/js/htmx.min.js`) are served via Cloudflare Workers Static Assets with `"run_worker_first": true` so authentication runs before everything except `/login`, `/auth/*`, `/assets/css/*`, and `/assets/js/htmx.min.js`.
   - Why `workers-rs` + Askama + HTMX instead of `tola-ssg` or a WASM SPA: 100% of pages are behind authentication and backed by live D1 state; HTMX + Askama keeps the codebase pure Rust + HTML/CSS (~540 KB gzipped WASM, well below Cloudflare Free Tier's 3 MB compressed Worker limit).
 - **Database**: **Cloudflare D1** (`DB` binding, SQLite). Schema in `migrations/0001_init.sql`.
-- **Design System**: Ported directly from `~/Projects/blog/static/web-assets/css/style.css` (Kanagawa Dragon palette `#0d0c0c`, `#181616`, `#1d1c19`, `#c5c9c5`, `#a6a69c`, `#c4b28a`, `#87a987`, `#c4746e`; fonts `Alegreya`, `Alegreya Sans`, `Inconsolata`; `.table-card` and `.terminal` UI widgets).
+- **Design System**: Kanagawa Dragon palette ported from `~/Projects/blog/static/web-assets/css/style.css` (`#0d0c0c`, `#181616`, `#1d1c19`, `#c5c9c5`, `#a6a69c`, `#c4b28a`, `#87a987`, `#c4746e`; fonts `Alegreya`, `Alegreya Sans`, `Inconsolata`; `.table-card`, `.card`, and pure-Rust inline SVGs).
 
 ---
 

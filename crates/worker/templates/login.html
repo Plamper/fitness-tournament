@@ -7,16 +7,6 @@
   <p class="page-meta">Private group tracker — authentication required.</p>
 </div>
 
-<div class="terminal">
-  <div class="terminal-body">
-    <div class="terminal-line">
-      <span class="t-prompt">~ $</span>
-      <span class="t-cmd"><span class="bash-cmd">kanidm</span> <span class="bash-flag">login</span> <span class="bash-arg">--oidc fitness.plamper.org</span></span>
-    </div>
-    <div class="t-total">status: authentication required (fitness_tournament_players)</div>
-  </div>
-</div>
-
 {% match error_msg %}
   {% when Some with (msg) %}
   <div class="notice notice-error">{{ msg }}</div>
