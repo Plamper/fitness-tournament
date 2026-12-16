@@ -44,11 +44,16 @@
     <main>
       {% block content %}{% endblock %}
     </main>
-
-    <footer class="site-footer">
-      <span>fitness tournament — kanagawa dragon</span>
-      <span>built with rust + workers-rs + htmx + d1</span>
-    </footer>
   </div>
+
+  {% if nav.is_authenticated %}
+  <nav class="mobile-nav" aria-label="Mobile navigation">
+    <a href="/" class="{% if nav.active_tab == "dashboard" %}is-active{% endif %}">Dashboard</a>
+    <a href="/quests" class="{% if nav.active_tab == "quests" %}is-active{% endif %}">Quests</a>
+    <a href="/profiles" class="{% if nav.active_tab == "profiles" %}is-active{% endif %}">Profiles</a>
+    <a href="/logs" class="{% if nav.active_tab == "logs" %}is-active{% endif %}">Logs</a>
+    <a href="/hall-of-fame" class="{% if nav.active_tab == "hof" %}is-active{% endif %}">HoF</a>
+  </nav>
+  {% endif %}
 </body>
 </html>

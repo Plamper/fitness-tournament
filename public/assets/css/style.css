@@ -705,18 +705,500 @@ details.collapsible > summary {
   padding: 0.1em 0.35em;
 }
 
-/* ── Footer ───────────────────────────────────────────── */
-.site-footer {
-  margin-top: 4rem;
-  padding-top: 1.5rem;
-  border-top: 1px solid var(--border-subtle);
-  font-family: var(--font-ui);
-  font-size: 0.82rem;
-  color: var(--fg-faint);
+/* ── Mobile Bottom Nav ────────────────────────────────── */
+.mobile-nav {
+  display: none;
+}
+
+@media (max-width: 680px) {
+  .site-wrap {
+    padding-bottom: 5.5rem;
+  }
+
+  .mobile-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 50;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    background: rgba(24, 22, 22, 0.96);
+    border-top: 1px solid var(--border-subtle);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    padding: 0.35rem 0.25rem calc(0.35rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .mobile-nav a {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.5rem 0.25rem;
+    font-family: var(--font-ui);
+    font-size: 0.78rem;
+    color: var(--fg-muted);
+    text-decoration: none;
+    border-radius: 5px;
+  }
+
+  .mobile-nav a.is-active {
+    color: var(--accent);
+    background: rgba(196, 178, 138, 0.1);
+    font-weight: 500;
+  }
+}
+
+/* ── Notice with inline actions ───────────────────────── */
+.notice-row {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 0.75rem;
+  gap: 0.5rem 1rem;
+}
+
+/* ── Quick Repeat & Preset Pills ──────────────────────── */
+.quick-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.85rem;
+}
+
+.quick-label {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--fg-muted);
+  margin-right: 0.2rem;
+}
+
+.quick-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.22rem 0.58rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.quick-pill:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: rgba(196, 178, 138, 0.08);
+}
+
+.quick-pill .qp-pts {
+  color: var(--fg-faint);
+}
+
+/* ── Date Navigation ──────────────────────────────────── */
+.date-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+/* ── Visual Race Leaderboard ──────────────────────────── */
+.race-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  margin-bottom: 1.5rem;
+}
+
+.race-card {
+  background: var(--bg-code);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+}
+
+.race-card.is-me {
+  border-color: rgba(196, 178, 138, 0.55);
+}
+
+.race-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.8rem;
+  margin-bottom: 0.45rem;
+}
+
+.race-athlete {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-weight: 500;
+}
+
+.race-athlete a {
+  text-decoration: none;
+}
+
+.race-athlete a:hover {
+  color: var(--accent);
+}
+
+.race-rank {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--fg-faint);
+  min-width: 1.8rem;
+}
+
+.race-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+}
+
+.race-gap {
+  font-size: 0.74rem;
+  color: var(--fg-muted);
+}
+
+.race-track {
+  position: relative;
+  width: 100%;
+  height: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  overflow: visible;
+}
+
+.race-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+.race-fill.done {
+  background: var(--ok);
+}
+
+.race-goal-line {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  background: var(--fg-muted);
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+.race-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.55rem;
+}
+
+.race-chip {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--fg-muted);
+  background: var(--bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 0.08rem 0.42rem;
+}
+
+/* ── Live Terminal Feed ───────────────────────────────── */
+.feed-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-top: 0.45rem;
+}
+
+.feed-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  padding: 0.15rem 0;
+  border-bottom: 1px solid rgba(40, 39, 39, 0.55);
+}
+
+.feed-row:last-child {
+  border-bottom: none;
+}
+
+.feed-time {
+  color: var(--fg-muted);
+  min-width: 3.1rem;
+}
+
+.feed-who {
+  color: var(--accent);
+  min-width: 5.5rem;
+}
+
+.feed-item {
+  color: var(--fg);
+  flex: 1;
+}
+
+.feed-pts {
+  color: var(--ok);
+  margin-left: auto;
+}
+
+/* ── Roster, Consistency Ribbon & Profile Charts ──────── */
+.roster-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
+  gap: 0.9rem;
+  margin-bottom: 1.75rem;
+}
+
+.roster-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  background: var(--bg-code);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 0.9rem 1rem;
+  text-decoration: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.roster-card:hover {
+  border-color: var(--accent);
+  background: var(--bg-hover);
+}
+
+.roster-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.roster-name {
+  font-size: 1.05rem;
+  font-weight: 500;
+  color: var(--fg);
+}
+
+.roster-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.75rem;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--fg-muted);
+}
+
+.mini-ribbon {
+  display: grid;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  gap: 3px;
+  margin-top: 0.15rem;
+}
+
+.mini-sq {
+  height: 10px;
+  border-radius: 2px;
+  background: var(--bg);
+  border: 1px solid var(--border-subtle);
+}
+
+.mini-sq.partial {
+  background: var(--accent);
+  border-color: var(--accent);
+  opacity: 0.75;
+}
+
+.mini-sq.done {
+  background: var(--ok);
+  border-color: var(--ok);
+}
+
+.mini-sq.win {
+  background: var(--ok);
+  border-color: #e6c384;
+}
+
+.heatmap-wrap {
+  overflow-x: auto;
+  padding: 0.25rem 0;
+}
+
+.heatmap-legend {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.55rem;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--fg-muted);
+}
+
+.legend-swatch {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+}
+
+.spark-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 0.85rem;
+}
+
+.spark-card {
+  background: var(--bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 0.75rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.spark-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+
+.spark-name {
+  font-family: var(--font-ui);
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--fg);
+}
+
+.spark-delta {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--ok);
+}
+
+/* ── Burpees Challenge & Quests ───────────────────────── */
+.burpee-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.burpee-row {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr) 92px;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+@media (max-width: 560px) {
+  .burpee-row {
+    grid-template-columns: 88px minmax(0, 1fr) 76px;
+    gap: 0.45rem;
+  }
+}
+
+.burpee-track {
+  position: relative;
+  height: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.burpee-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), var(--ok));
+  border-radius: 999px;
+}
+
+.quest-card--done {
+  border-color: rgba(135, 169, 135, 0.55);
+}
+
+.ppl-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.45rem;
+}
+
+/* ── Hall of Fame Trophy Cards ────────────────────────── */
+.trophy-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.trophy-card {
+  background: var(--bg-code);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 0.9rem 1.05rem;
+}
+
+.trophy-card h3 {
+  font-size: 1.02rem;
+  font-weight: 500;
+  color: var(--accent);
+  margin-bottom: 0.6rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.trophy-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding: 0.32rem 0;
+  border-bottom: 1px solid rgba(40, 39, 39, 0.5);
+  font-size: 0.9rem;
+}
+
+.trophy-item:last-child {
+  border-bottom: none;
+}
+
+.trophy-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.trophy-date {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--fg-muted);
+}
+
+.trophy-val {
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  color: var(--fg);
+  font-weight: 500;
 }
 
 @media (prefers-reduced-motion: reduce) {
