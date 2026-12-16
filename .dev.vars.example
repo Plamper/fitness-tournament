@@ -1,0 +1,13 @@
+# Local-only wrangler dev secrets (.dev.vars is gitignored)
+# Copy this file to `.dev.vars` for local testing.
+
+# Local dev auth switcher (ONLY honored on localhost / 127.0.0.1)
+AUTH_MODE=dev
+
+# Cookie signing & state HMAC secret (32+ random bytes hex/base64)
+SESSION_SECRET=dev-only-change-me-32-bytes-minimum-secret-value
+
+# Production Kanidm OIDC settings (set via `wrangler secret put` in Cloudflare)
+# KANIDM_ISSUER_URL=https://idm.plamper.org/oauth2/openid/fitness-tournament
+# KANIDM_CLIENT_ID=fitness-tournament
+# KANIDM_CLIENT_SECRET=replace-with-kanidm-client-secret

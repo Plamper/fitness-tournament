@@ -1,0 +1,11 @@
+*.xlsx
+data/seed.sql
+/target/
+/build/
+.wrangler/
+.dev.vars
+result*
+/.direnv/
+.env*
+!.env.example
+!.dev.vars.example
