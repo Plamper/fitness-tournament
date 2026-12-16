@@ -61,4 +61,38 @@
     </table>
   </div>
 </figure>
+
+<details class="collapsible">
+  <summary>Full Group Points per Exercise Matrix (18 exercises × {{ matrix_athletes.len() }} athletes)</summary>
+  <figure class="table-card">
+    <figcaption class="table-header">
+      <span>Points per Effective Rep by Athlete (rounded to 0.5)</span>
+      <span>{{ matrix_rows.len() }} exercises</span>
+    </figcaption>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Exercise</th>
+            <th class="num">Base</th>
+            {% for name in matrix_athletes %}
+            <th class="num">{{ name }}</th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in matrix_rows %}
+          <tr>
+            <td>{{ row.exercise }}</td>
+            <td class="num">{{ row.base_points_fmt }}</td>
+            {% for cell in row.cells %}
+            <td class="num">{{ cell }}</td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </figure>
+</details>
 {% endblock %}

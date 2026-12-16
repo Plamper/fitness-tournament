@@ -1,13 +1,45 @@
-<div class="preview-box">
-  <span>
-    Effective Reps: <strong>{{ eff_reps_fmt }}</strong>
-    {% if high_rep_bonus %}<span class="badge badge-ok" style="margin-left: 0.4rem;">high-rep bonus</span>{% endif %}
-  </span>
-  <span>
-    {% if has_max %}
-      Per set: <strong>{{ per_set_fmt }} pts</strong> · Total ({{ sets }}×): <strong>{{ total_pts_fmt }} pts</strong>
-    {% else %}
-      <span style="color: var(--danger);">Set your core max in <a href="/profiles">Profiles</a> to earn points</span>
-    {% endif %}
-  </span>
+<div class="preview-box" style="flex-direction: column; gap: 0.45rem;">
+  <div style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.4rem 1.25rem; width: 100%;">
+    <span>
+      Eff. Reps: <strong>{{ eff_reps_fmt }}</strong>
+      {% if high_rep_bonus %}<span class="badge badge-ok" style="margin-left: 0.35rem;">fatigue bonus</span>{% endif %}
+    </span>
+    <span>
+      {% if has_max %}
+        Per set: <strong>{{ per_set_fmt }} pts</strong> · Total ({{ sets }}×): <strong>{{ total_pts_fmt }} pts</strong>
+      {% else %}
+        <span style="color: var(--danger);">Set your core max in <a href="/profiles">Profiles</a> to earn points</span>
+      {% endif %}
+    </span>
+  </div>
+
+  {% if has_max %}
+  <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.4rem 1rem; width: 100%; font-size: 0.76rem; border-top: 1px solid var(--border-subtle); padding-top: 0.4rem;">
+    <span>
+      Today: <strong>{{ cur_today_fmt }}</strong> → <strong style="color: {% if proj_goal_met %}var(--ok){% else %}var(--accent){% endif %};">{{ proj_today_fmt }} / {{ daily_goal_fmt }} pts</strong>
+      {% if proj_goal_met && !already_goal_met %}<span class="badge badge-ok" style="margin-left: 0.3rem;">hits 500 goal!</span>{% endif %}
+      {% match reps_to_goal %}
+        {% when Some with (r) %} · Need <strong>{{ r }}</strong> reps of {{ exercise }} to reach {{ daily_goal_fmt }}{% when None %}{% endmatch %}
+    </span>
+
+    <span>
+      {% match bonus_threshold %}
+        {% when Some with (t) %}Bonus ≥ <strong>{{ t }}</strong> reps{% when None %}{% endmatch %}
+    </span>
+  </div>
+  {% endif %}
+
+  {% if !presets.is_empty() %}
+  <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; width: 100%;">
+    <span style="font-size: 0.72rem; color: var(--fg-muted);">Prefill reps:</span>
+    {% for p in presets %}
+    <button type="button" class="quick-pill"
+            hx-get="/partials/log-form?{{ p.query_string }}"
+            hx-target="#log-set-form-wrap"
+            hx-swap="innerHTML">
+      {{ p.label }}
+    </button>
+    {% endfor %}
+  </div>
+  {% endif %}
 </div>

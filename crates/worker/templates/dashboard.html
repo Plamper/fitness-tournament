@@ -5,130 +5,31 @@
 <div class="page-header" style="display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 1rem;">
   <div>
     <h1>Dashboard</h1>
-    <p class="page-meta">Log sets, track the 500-point daily goal, and view live standings.</p>
+    <p class="page-meta">Between-sets logger, live 500-point race, and tournament feed.</p>
   </div>
-  <form method="get" action="/" style="display: flex; gap: 0.5rem; align-items: center;">
-    <input type="date" name="date" value="{{ data.date }}" aria-label="Tournament date" style="width: auto;">
-    <button type="submit" class="btn btn-sm btn-ghost">View date</button>
+  <div class="date-nav">
+    <a href="/?date={{ data.prev_date }}" class="btn btn-sm btn-ghost">← Prev</a>
+    <form method="get" action="/" style="display: flex; gap: 0.35rem; align-items: center;">
+      <input type="date" name="date" value="{{ data.date }}" aria-label="Tournament date" style="width: auto;">
+      <button type="submit" class="btn btn-sm btn-ghost">Go</button>
+    </form>
+    {% if data.has_next_date %}
+    <a href="/?date={{ data.next_date }}" class="btn btn-sm btn-ghost">Next →</a>
+    {% endif %}
     {% if !data.is_today %}
     <a href="/" class="btn btn-sm">Today</a>
     {% endif %}
-  </form>
+  </div>
 </div>
 
 <div class="card">
   <div class="card-title">Log a Set</div>
-  <form hx-post="/sets" hx-target="#dashboard-body" hx-swap="innerHTML" hx-indicator="#log-spinner">
-    <div class="form-grid">
-      {% if can_select_any_athlete %}
-      <div class="field">
-        <label for="athlete_id">Athlete</label>
-        <select id="athlete_id" name="athlete_id"
-                hx-post="/partials/preview" hx-trigger="change" hx-target="#set-preview" hx-include="closest form">
-          {% for a in data.active_athletes %}
-          <option value="{{ a.id }}" {% if a.id == default_athlete_id %}selected{% endif %}>{{ a.display_name }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      {% else %}
-      <input type="hidden" name="athlete_id" value="{{ default_athlete_id }}">
-      {% endif %}
-
-      <div class="field">
-        <label for="exercise">Exercise</label>
-        <select id="exercise" name="exercise"
-                hx-post="/partials/preview" hx-trigger="change" hx-target="#set-preview" hx-include="closest form">
-          <optgroup label="Core Exercises">
-            {% for ex in core_exercises %}
-            <option value="{{ ex }}">{{ ex }}</option>
-            {% endfor %}
-          </optgroup>
-          <optgroup label="Variations">
-            {% for ex in variation_exercises %}
-            <option value="{{ ex }}">{{ ex }}</option>
-            {% endfor %}
-          </optgroup>
-        </select>
-      </div>
-
-      <div class="field">
-        <label for="sets">Sets</label>
-        <input id="sets" name="sets" type="number" min="1" max="20" value="1"
-               hx-post="/partials/preview" hx-trigger="input changed delay:150ms" hx-target="#set-preview" hx-include="closest form">
-      </div>
-
-      <div class="field">
-        <label for="reps">Reps (or sec)</label>
-        <input id="reps" name="reps" type="number" step="1" min="1" value="10" required
-               hx-post="/partials/preview" hx-trigger="input changed delay:150ms" hx-target="#set-preview" hx-include="closest form">
-      </div>
-
-      <div class="field">
-        <label for="added_load_pct">Added Load (% BW)</label>
-        <input id="added_load_pct" name="added_load_pct" type="number" step="1" min="0" value="0"
-               hx-post="/partials/preview" hx-trigger="input changed delay:150ms" hx-target="#set-preview" hx-include="closest form">
-      </div>
-
-      <div class="field">
-        <button type="submit" class="btn">
-          Log Set <span id="log-spinner" class="htmx-indicator">...</span>
-        </button>
-      </div>
-    </div>
-
-    <div class="mod-pills" aria-label="Exercise Modifiers">
-      {% for (mod_name, mod_label) in modifiers %}
-        {% if *mod_name != "Standard" %}
-        <label class="mod-pill">
-          <input type="checkbox" name="modifiers" value="{{ mod_name }}"
-                 hx-post="/partials/preview" hx-trigger="change" hx-target="#set-preview" hx-include="closest form">
-          <span>{{ mod_label }}</span>
-        </label>
-        {% endif %}
-      {% endfor %}
-    </div>
-
-    <div id="set-preview" hx-post="/partials/preview" hx-trigger="load" hx-include="closest form">
-      <div class="preview-box"><span>Calculating preview...</span></div>
-    </div>
-  </form>
+  <div id="log-set-form-wrap">
+    {% include "partials/log_form.html" %}
+  </div>
 </div>
 
 <div id="dashboard-body">
   {% include "partials/dashboard_body.html" %}
 </div>
-
-<details class="collapsible">
-  <summary>Points per Exercise Reference Matrix (rounded to 0.5)</summary>
-  <figure class="table-card">
-    <figcaption class="table-header">
-      <span>Points per Effective Rep by Athlete</span>
-      <span>18 exercises</span>
-    </figcaption>
-    <div class="table-scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>Exercise</th>
-            <th class="num">Base</th>
-            {% for name in data.matrix_athletes %}
-            <th class="num">{{ name }}</th>
-            {% endfor %}
-          </tr>
-        </thead>
-        <tbody>
-          {% for row in data.matrix_rows %}
-          <tr>
-            <td>{{ row.exercise }}</td>
-            <td class="num">{{ row.base_points_fmt }}</td>
-            {% for cell in row.cells %}
-            <td class="num">{{ cell }}</td>
-            {% endfor %}
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </figure>
-</details>
 {% endblock %}

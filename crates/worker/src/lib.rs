@@ -92,10 +92,16 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
     let trimmed = if trimmed.is_empty() { "/" } else { trimmed };
     match (req.method(), trimmed) {
         (worker::Method::Get, "/") => routes::dashboard::get_dashboard(req, &db, &user).await,
+        (worker::Method::Get, "/partials/log-form") => {
+            routes::dashboard::get_log_form_partial(req, &db, &user).await
+        }
         (worker::Method::Post, "/partials/preview") => {
             routes::dashboard::post_preview(req, &db, &user).await
         }
         (worker::Method::Post, "/sets") => routes::dashboard::post_log_set(req, &db, &user).await,
+        (worker::Method::Post, "/sets/undo") => {
+            routes::dashboard::post_undo_sets(req, &db, &user).await
+        }
 
         (worker::Method::Get, "/quests") => routes::quests::get_quests(&db, &user).await,
         (worker::Method::Post, p)

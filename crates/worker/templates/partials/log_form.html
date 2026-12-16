@@ -1,0 +1,90 @@
+{% if !form.quick_repeats.is_empty() %}
+<div class="quick-pills">
+  <span class="quick-label">Quick prefill:</span>
+  {% for qp in form.quick_repeats %}
+  <button type="button" class="quick-pill"
+          hx-get="/partials/log-form?{{ qp.query_string }}"
+          hx-target="#log-set-form-wrap"
+          hx-swap="innerHTML">
+    <span>{{ qp.label }}</span>
+    <span class="qp-pts">{{ qp.points_fmt }}</span>
+  </button>
+  {% endfor %}
+</div>
+{% endif %}
+
+<form hx-post="/sets" hx-target="#dashboard-body" hx-swap="innerHTML" hx-indicator="#log-spinner">
+  <div class="form-grid">
+    {% if form.can_select_any_athlete %}
+    <div class="field">
+      <label for="athlete_id">Athlete</label>
+      <select id="athlete_id" name="athlete_id"
+              hx-get="/partials/log-form" hx-trigger="change" hx-target="#log-set-form-wrap" hx-include="closest form">
+        {% for a in form.active_athletes %}
+        <option value="{{ a.id }}" {% if a.id == form.default_athlete_id %}selected{% endif %}>{{ a.display_name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% else %}
+    <input type="hidden" name="athlete_id" value="{{ form.default_athlete_id }}">
+    {% endif %}
+
+    <div class="field">
+      <label for="exercise">Exercise</label>
+      <select id="exercise" name="exercise"
+              hx-post="/partials/preview" hx-trigger="change" hx-target="#set-preview" hx-include="closest form">
+        <optgroup label="Core Exercises">
+          {% for ex in form.core_exercises %}
+          <option value="{{ ex }}" {% if *ex == form.selected_exercise %}selected{% endif %}>{{ ex }}</option>
+          {% endfor %}
+        </optgroup>
+        <optgroup label="Variations">
+          {% for ex in form.variation_exercises %}
+          <option value="{{ ex }}" {% if *ex == form.selected_exercise %}selected{% endif %}>{{ ex }}</option>
+          {% endfor %}
+        </optgroup>
+      </select>
+    </div>
+
+    <div class="field">
+      <label for="sets">Sets</label>
+      <input id="sets" name="sets" type="number" min="1" max="20" value="{{ form.sets }}"
+             hx-post="/partials/preview" hx-trigger="input changed delay:150ms" hx-target="#set-preview" hx-include="closest form">
+    </div>
+
+    <div class="field">
+      <label for="reps">Reps (or sec)</label>
+      <input id="reps" name="reps" type="number" step="1" min="1" value="{{ form.reps }}" required
+             hx-post="/partials/preview" hx-trigger="input changed delay:150ms" hx-target="#set-preview" hx-include="closest form">
+    </div>
+
+    <div class="field">
+      <label for="added_load_pct">Added Load (% BW)</label>
+      <input id="added_load_pct" name="added_load_pct" type="number" step="1" min="0" value="{{ form.added_load_pct }}"
+             hx-post="/partials/preview" hx-trigger="input changed delay:150ms" hx-target="#set-preview" hx-include="closest form">
+    </div>
+
+    <div class="field">
+      <button type="submit" class="btn">
+        Log Set <span id="log-spinner" class="htmx-indicator">...</span>
+      </button>
+    </div>
+  </div>
+
+  <div class="mod-pills" aria-label="Exercise Modifiers">
+    {% for (mod_name, mod_label) in form.modifiers %}
+      {% if *mod_name != "Standard" %}
+      <label class="mod-pill">
+        <input type="checkbox" name="modifiers" value="{{ mod_name }}"
+               {% if form.has_mod(mod_name) %}checked{% endif %}
+               hx-post="/partials/preview" hx-trigger="change" hx-target="#set-preview" hx-include="closest form">
+        <span>{{ mod_label }}</span>
+      </label>
+      {% endif %}
+    {% endfor %}
+  </div>
+
+  <div id="set-preview" hx-post="/partials/preview" hx-trigger="load" hx-include="closest form">
+    <div class="preview-box"><span>Calculating preview...</span></div>
+  </div>
+</form>

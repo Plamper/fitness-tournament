@@ -1,5 +1,5 @@
 use crate::auth::AuthUser;
-use crate::db::{fmt_num, get_athlete_maxes, list_athletes};
+use crate::db::{build_points_matrix, fmt_num, get_athlete_maxes, list_athletes, MatrixRow};
 use crate::routes::{render_html, NavContext};
 use askama::Template;
 use fitness_scoring::{
@@ -28,12 +28,15 @@ struct RulesTemplate {
     high_rep_min_pct: String,
     exercises: Vec<RuleExerciseRow>,
     modifiers: Vec<(&'static str, String)>,
+    matrix_athletes: Vec<String>,
+    matrix_rows: Vec<MatrixRow>,
 }
 
 pub async fn get_rules(db: &D1Database, user: &AuthUser) -> Result<Response> {
     let athletes = list_athletes(db, true).await?;
     let maxes = get_athlete_maxes(db, &athletes).await?;
     let bp = compute_base_points(&maxes);
+    let (matrix_athletes, matrix_rows) = build_points_matrix(&athletes, &maxes);
 
     let mut exercises = Vec::new();
     for c in CORE_EXERCISES {
@@ -78,6 +81,8 @@ pub async fn get_rules(db: &D1Database, user: &AuthUser) -> Result<Response> {
             .iter()
             .map(|m| (m.name, format!("{}x", fmt_num(m.multiplier))))
             .collect(),
+        matrix_athletes,
+        matrix_rows,
     };
     render_html(&tpl, 200)
 }

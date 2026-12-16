@@ -1,6 +1,18 @@
 {% match flash_msg %}
   {% when Some with (msg) %}
-  <div class="notice notice-{{ flash_kind }}">{{ msg }}</div>
+  <div class="notice notice-{{ flash_kind }} notice-row">
+    <span>{{ msg }}</span>
+    {% match undo_ids %}
+      {% when Some with (ids) %}
+      <button type="button" class="btn btn-sm btn-danger"
+              hx-post="/sets/undo"
+              hx-vals='{"ids": "{{ ids }}"}'
+              hx-target="#dashboard-body"
+              hx-swap="innerHTML">
+        Undo
+      </button>
+      {% when None %}{% endmatch %}
+  </div>
   {% when None %}{% endmatch %}
 
 <div class="terminal">
@@ -31,84 +43,73 @@
 
     <div class="streak-strip">
       {% for s in data.streaks %}
-      <span class="streak-chip {% if s.goal_met %}done{% endif %}">
+      <a href="/profiles/{{ s.athlete_id }}" class="streak-chip {% if s.goal_met %}done{% endif %}" style="text-decoration: none;">
         <span class="dot"></span>
         <span>{{ s.display_name }}</span>
         <span>{{ s.live_streak }}🔥</span>
-      </span>
+      </a>
       {% endfor %}
     </div>
   </div>
 </div>
 
-<div class="grid-2">
-  <figure class="table-card" style="margin: 0;">
-    <figcaption class="table-header">
-      <span>Leaderboard ({{ data.date }})</span>
-      <span>{{ data.leaderboard.len() }} active</span>
-    </figcaption>
-    <div class="table-scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>#</th>
-            <th>Athlete</th>
-            <th class="num">Points</th>
-            <th class="num">Goal</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% if data.leaderboard.is_empty() %}
-          <tr>
-            <td colspan="4" style="color: var(--fg-muted);">No points logged on {{ data.date }} yet.</td>
-          </tr>
-          {% else %}
-            {% for row in data.leaderboard %}
-            <tr>
-              <td class="mono">{{ row.rank }}</td>
-              <td>{{ row.display_name }}</td>
-              <td class="num"><strong>{{ row.points_fmt }}</strong></td>
-              <td class="num">{% if row.goal_met %}<span class="badge badge-ok">Done</span>{% else %}<span class="badge">Pending</span>{% endif %}</td>
-            </tr>
-            {% endfor %}
-          {% endif %}
-        </tbody>
-      </table>
-    </div>
-  </figure>
-
-  <figure class="table-card" style="margin: 0;">
-    <figcaption class="table-header">
-      <span>Reps / Claims Breakdown</span>
-      <span>{{ data.pivot_rows.len() }} items</span>
-    </figcaption>
-    <div class="table-scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>Exercise / Quest</th>
-            {% for name in data.pivot_athletes %}
-            <th class="num">{{ name }}</th>
-            {% endfor %}
-          </tr>
-        </thead>
-        <tbody>
-          {% if data.pivot_rows.is_empty() %}
-          <tr>
-            <td colspan="2" style="color: var(--fg-muted);">No logs on {{ data.date }} yet.</td>
-          </tr>
-          {% else %}
-            {% for row in data.pivot_rows %}
-            <tr>
-              <td>{{ row.item_name }}</td>
-              {% for cell in row.cells %}
-              <td class="num">{{ cell }}</td>
-              {% endfor %}
-            </tr>
-            {% endfor %}
-          {% endif %}
-        </tbody>
-      </table>
-    </div>
-  </figure>
+<h2 class="section-title" style="margin-top: 1.5rem;">Daily Race ({{ data.date }})</h2>
+{% if data.leaderboard.is_empty() %}
+<div class="card">
+  <p style="color: var(--fg-muted);">No points logged on {{ data.date }} yet. Log a set above to take the lead!</p>
 </div>
+{% else %}
+<div class="race-list">
+  {% for row in data.leaderboard %}
+  <div class="race-card {% if row.is_me %}is-me{% endif %}">
+    <div class="race-top">
+      <span class="race-athlete">
+        <span class="race-rank">#{{ row.rank }}</span>
+        <a href="/profiles/{{ row.athlete_id }}">{{ row.display_name }}</a>
+        {% if row.is_winner %}<span title="Day Winner">👑</span>{% endif %}
+        {% if row.goal_met %}<span class="badge badge-ok">500+</span>{% endif %}
+      </span>
+      <span class="race-meta">
+        <span class="race-gap">{{ row.gap_label }}</span>
+        <strong style="color: {% if row.goal_met %}var(--ok){% else %}var(--accent){% endif %};">{{ row.points_fmt }} pts</strong>
+        <span class="badge">{{ row.live_streak }}🔥</span>
+      </span>
+    </div>
+
+    <div class="race-track" title="{{ row.points_fmt }} pts (500 pt goal marker)">
+      <div class="race-fill {% if row.goal_met %}done{% endif %}" style="width: {{ row.bar_pct }}%;"></div>
+      <div class="race-goal-line" style="left: {{ data.goal_line_pct }}%;"></div>
+    </div>
+
+    {% if !row.exercise_chips.is_empty() %}
+    <div class="race-chips">
+      {% for chip in row.exercise_chips %}
+      <span class="race-chip">{{ chip }}</span>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if !data.feed.is_empty() %}
+<div class="terminal" style="margin-top: 1.25rem;">
+  <div class="terminal-body">
+    <div class="terminal-line">
+      <span class="t-prompt">~ $</span>
+      <span class="t-cmd"><span class="bash-cmd">tail</span> <span class="bash-flag">-n 10</span> <span class="bash-arg">activity.log</span></span>
+    </div>
+    <div class="feed-list">
+      {% for f in data.feed %}
+      <div class="feed-row">
+        <span class="feed-time">{{ f.time_hhmm }}</span>
+        <span class="feed-who">{{ f.athlete_name }}</span>
+        <span class="feed-item">{{ f.summary }}</span>
+        <span class="feed-pts">{{ f.points_fmt }}</span>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endif %}
