@@ -48,12 +48,16 @@ Important formula rules preserved from `Fitness Tournament.xlsx`:
 
 ---
 
-## 3. Timezone & Daily Midnight Rollover (`crates/worker/src/cron.rs`)
+## 3. Timezone, Daily Win (21:30), Midnight Streaks & Push Queue (`crates/worker/src/cron.rs`, `crates/worker/src/push.rs`)
 
-- All tournament days ("today", streaks, quests) use `Europe/Berlin` (`TOURNAMENT_TIMEZONE`).
-- `wrangler.jsonc` runs a Cloudflare Cron Trigger hourly (`"5 * * * *"`).
-- `run_scheduled_rollover` checks `yesterday_berlin()`. If not yet recorded in `daily_rollovers`, it atomically awards `wins` to the day's top scorer(s), increments `daily_goals_met` and `current_streak` for athletes with `>= 500` pts (or resets `current_streak` to `0`), inserts into `daily_rollovers`, and prunes expired `sessions`.
-- Hourly execution ensures CET/CEST daylight saving shifts never miss or double-process a day.
+- All tournament days ("today", wins, streaks, quests) use `Europe/Berlin` (`TOURNAMENT_TIMEZONE`).
+- `wrangler.jsonc` runs two Cloudflare Cron Triggers:
+  - **`"30 19,20,21 * * *"` (21:30 Daily Win & Push Dispatch)**: Checks `is_berlin_win_cutoff_reached()` (`>= 21:30` Berlin across both CET/UTC+1 and CEST/UTC+2). If `today_berlin()` does not yet have `win_processed_at` in `daily_rollovers`, it atomically awards `wins` to the 21:30 top scorer(s), records `win_processed_at` + `win_scores_snapshot_json`, and enqueues PWA Web Push notifications onto the Cloudflare Queue (`PUSH_QUEUE`, `fitness-push-notifications`) for the winner(s) and every active subscribed athlete still below the daily goal (combined into one notification if the winner is also `< 500` pts).
+  - **`"5 * * * *"` (00:05 Midnight Streak Rollover)**: Checks `yesterday_berlin()`. If `streak_processed_at` is not yet set in `daily_rollovers`, it settles `daily_goals_met` and `current_streak` using full-day scores (`00:00`–`23:59:59`), preserving the 21:30 winner (only settling wins as a fallback if `win_processed_at` was missed), updates `scores_snapshot_json` + `streak_processed_at`, and prunes expired `sessions`.
+- **Web Push Queue Consumer (`#[event(queue)]` in `crates/worker/src/lib.rs`)**:
+  - Consumes `PushJob` messages from `PUSH_QUEUE` (`max_batch_size = 1`, `max_retries = 3`) so every encrypted Web Push runs in its own 10 ms Free Tier CPU budget using native WebCrypto (`crypto.subtle`) for VAPID `ES256` JWT signing (RFC 8292) and `aes128gcm` encryption (RFC 8291).
+  - Deletes expired subscriptions from `push_subscriptions` on `404`/`410` and retries transient `429`/`5xx` failures automatically.
+  - Requires Cloudflare secrets `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` (generate with `python3 scripts/generate-vapid-keys.py`) and one-time Free Tier queue creation (`wrangler queues create fitness-push-notifications --message-retention-period-secs 86400`).
 
 ---
 
