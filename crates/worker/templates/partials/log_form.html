@@ -114,30 +114,85 @@
     {% endfor %}
 
     <button type="button"
-            class="mod-pill load-toggle-pill {% if form.added_load_pct > 0 %}is-active{% endif %}"
+            class="mod-pill load-toggle-pill {% if form.load_active %}is-active{% endif %}"
             data-load-toggle
-            aria-expanded="{% if form.added_load_pct > 0 %}true{% else %}false{% endif %}"
+            aria-expanded="{% if form.load_active %}true{% else %}false{% endif %}"
             aria-controls="load-tray">
-      <span data-load-badge>{% if form.added_load_pct > 0 %}Load: +{{ form.added_load_pct }}%{% else %}+ Load{% endif %}</span>
+      <span data-load-badge>{{ form.load_badge_label }}</span>
     </button>
   </div>
 
-  <div id="load-tray" class="load-tray" {% if form.added_load_pct == 0 %}hidden{% endif %}>
-    <div class="load-tray-inline">
+  <div id="load-tray"
+       class="load-tray"
+       data-is-own-athlete="{% if form.is_own_athlete %}1{% else %}0{% endif %}"
+       {% if !form.load_active %}hidden{% endif %}>
+    <input type="hidden" id="load_mode" name="load_mode" value="{{ form.load_mode }}"
+           hx-post="/partials/preview" hx-trigger="change" hx-target="#set-preview" hx-include="closest form">
+
+    <div class="load-tray-header">
+      <div class="load-mode-toggle" role="group" aria-label="Added load input unit">
+        <button type="button"
+                class="load-mode-btn {% if !form.is_kg_mode() %}is-selected{% endif %}"
+                data-load-mode-btn="pct"
+                aria-pressed="{% if !form.is_kg_mode() %}true{% else %}false{% endif %}">% BW</button>
+        <button type="button"
+                class="load-mode-btn {% if form.is_kg_mode() %}is-selected{% endif %}"
+                data-load-mode-btn="kg"
+                aria-pressed="{% if form.is_kg_mode() %}true{% else %}false{% endif %}">Weight (kg)</button>
+      </div>
+      <span class="load-computed-readout mono"
+            data-load-computed
+            {% if !form.is_kg_mode() %}hidden{% endif %}>{{ form.load_computed_label }}</span>
+    </div>
+
+    <div class="load-tray-inline" data-load-panel="pct" {% if form.is_kg_mode() %}hidden{% endif %}>
       <div class="load-chips">
         {% for pct in [0, 5, 10, 15, 20, 25] %}
         <button type="button"
-                class="load-chip {% if form.added_load_pct == *pct %}is-selected{% endif %}"
+                class="load-chip {% if form.is_pct_chip_selected(pct) %}is-selected{% endif %}"
                 data-set-target="#added_load_pct"
                 data-set-value="{{ pct }}">{% if *pct == 0 %}0%{% else %}+{{ pct }}%{% endif %}</button>
         {% endfor %}
       </div>
       <div class="stepper-row stepper-row--load">
         <button type="button" class="stepper-btn" data-step-target="#added_load_pct" data-step="-5" aria-label="Decrease load 5 percent">−5%</button>
-        <input id="added_load_pct" name="added_load_pct" type="number" inputmode="numeric" step="1" min="0" max="200" value="{{ form.added_load_pct }}"
+        <input id="added_load_pct" name="added_load_pct" type="number" inputmode="decimal" step="any" min="0" value="{{ form.added_load_pct_fmt }}"
                class="stepper-input stepper-input--compact"
+               aria-label="Added load percent of bodyweight"
                hx-post="/partials/preview" hx-trigger="input changed delay:150ms" hx-target="#set-preview" hx-include="closest form">
         <button type="button" class="stepper-btn" data-step-target="#added_load_pct" data-step="5" aria-label="Increase load 5 percent">+5%</button>
+      </div>
+    </div>
+
+    <div class="load-kg-grid" data-load-panel="kg" {% if !form.is_kg_mode() %}hidden{% endif %}>
+      <div class="field load-kg-field">
+        <label for="added_load_kg">Added weight (kg)</label>
+        <div class="stepper-row stepper-row--kg">
+          <button type="button" class="stepper-btn stepper-btn--big"
+                  data-step-target="#added_load_kg" data-step="-5"
+                  aria-label="Decrease added weight 5 kg">−5</button>
+          <button type="button" class="stepper-btn"
+                  data-step-target="#added_load_kg" data-step="-0.5"
+                  aria-label="Decrease added weight 0.5 kg">−0.5</button>
+          <input id="added_load_kg" name="added_load_kg" type="number" inputmode="decimal" step="any" min="0" value="{{ form.added_load_kg_fmt }}"
+                 class="stepper-input stepper-input--compact"
+                 hx-post="/partials/preview" hx-trigger="input changed delay:150ms" hx-target="#set-preview" hx-include="closest form">
+          <button type="button" class="stepper-btn"
+                  data-step-target="#added_load_kg" data-step="0.5"
+                  aria-label="Increase added weight 0.5 kg">+0.5</button>
+          <button type="button" class="stepper-btn stepper-btn--big"
+                  data-step-target="#added_load_kg" data-step="5"
+                  aria-label="Increase added weight 5 kg">+5</button>
+        </div>
+      </div>
+
+      <div class="field load-bw-field">
+        <label for="bodyweight_kg">Bodyweight (kg)</label>
+        <input id="bodyweight_kg" name="bodyweight_kg" type="number" inputmode="decimal" step="any" min="1"
+               placeholder="e.g. 75"
+               value="{{ form.bodyweight_kg_fmt }}"
+               class="stepper-input stepper-input--compact load-bw-input"
+               hx-post="/partials/preview" hx-trigger="input changed delay:150ms" hx-target="#set-preview" hx-include="closest form">
       </div>
     </div>
   </div>

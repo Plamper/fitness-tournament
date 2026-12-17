@@ -1,8 +1,9 @@
 use crate::auth::AuthUser;
 use crate::db::{
-    build_dashboard_data, compute_day_points_by_athlete, compute_preview, fmt_num, fmt_rounded,
-    get_athlete_maxes, get_logs_for_date, is_valid_ymd, list_athletes, load_quick_repeat_pills,
-    load_scoring_config, now_utc_iso, opt_f64_js, today_berlin, ActivityLogRow, AthleteRow,
+    build_dashboard_data, compute_day_points_by_athlete, compute_preview, fmt_num, fmt_pct_display,
+    fmt_rounded, get_athlete_maxes, get_logs_for_date, is_valid_ymd, list_athletes,
+    load_athlete_load_prefs, load_quick_repeat_pills, load_scoring_config, now_utc_iso, opt_f64_js,
+    save_athlete_load_prefs, today_berlin, ActivityLogRow, AthleteLoadPrefs, AthleteRow,
     DashboardData, NavDailyStatus, QuickRepeatPill,
 };
 use crate::routes::{
@@ -24,11 +25,19 @@ pub struct LogFormView {
     pub active_athletes: Vec<AthleteRow>,
     pub default_athlete_id: i64,
     pub can_select_any_athlete: bool,
+    pub is_own_athlete: bool,
     pub selected_exercise: String,
     pub is_hang: bool,
     pub sets: i64,
     pub reps: String,
-    pub added_load_pct: i64,
+    pub load_mode: String,
+    pub added_load_pct: f64,
+    pub added_load_pct_fmt: String,
+    pub added_load_kg_fmt: String,
+    pub bodyweight_kg_fmt: String,
+    pub load_active: bool,
+    pub load_badge_label: String,
+    pub load_computed_label: String,
     pub selected_modifiers: Vec<String>,
     pub core_exercises: Vec<String>,
     pub variation_exercises: Vec<String>,
@@ -41,6 +50,14 @@ impl LogFormView {
         self.selected_modifiers
             .iter()
             .any(|m| m.eq_ignore_ascii_case(name))
+    }
+
+    pub fn is_pct_chip_selected(&self, pct: &i64) -> bool {
+        (self.added_load_pct - (*pct as f64)).abs() < 1e-6
+    }
+
+    pub fn is_kg_mode(&self) -> bool {
+        self.load_mode == "kg"
     }
 }
 
@@ -69,7 +86,7 @@ pub struct RepeatPayload {
     pub exercise: String,
     pub sets: i64,
     pub reps: String,
-    pub added_load_pct: i64,
+    pub added_load_pct: String,
     pub modifiers: String,
 }
 
@@ -202,29 +219,137 @@ fn resolve_target_athlete(
     })
 }
 
+fn parse_nonneg_f64(raw: Option<&String>) -> Option<f64> {
+    let s = raw?.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let normalized = s.replace(',', ".");
+    let v: f64 = normalized.parse().ok()?;
+    if v.is_finite() && v >= 0.0 {
+        Some(v)
+    } else {
+        None
+    }
+}
+
+fn parse_positive_f64(raw: Option<&String>) -> Option<f64> {
+    parse_nonneg_f64(raw).filter(|v| *v > 0.0)
+}
+
+fn normalize_load_mode(raw: Option<&str>) -> &'static str {
+    if raw == Some("kg") {
+        "kg"
+    } else {
+        "pct"
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum ResolvedLoad {
+    Pct(f64),
+    MissingBodyweight,
+}
+
+fn resolve_load_from_form(form: &HashMap<String, String>) -> ResolvedLoad {
+    let mode = normalize_load_mode(form.get("load_mode").map(String::as_str));
+    if mode == "kg" {
+        let kg = parse_nonneg_f64(form.get("added_load_kg")).unwrap_or(0.0);
+        if kg <= 0.0 {
+            return ResolvedLoad::Pct(0.0);
+        }
+        match parse_positive_f64(form.get("bodyweight_kg")) {
+            Some(bw) => ResolvedLoad::Pct((kg / bw) * 100.0),
+            None => ResolvedLoad::MissingBodyweight,
+        }
+    } else {
+        let pct = parse_nonneg_f64(form.get("added_load_pct")).unwrap_or(0.0);
+        ResolvedLoad::Pct(pct)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_log_form_view(
     active_athletes: Vec<AthleteRow>,
     default_athlete_id: i64,
     can_select_any_athlete: bool,
+    is_own_athlete: bool,
     selected_exercise: String,
     sets: i64,
     reps: String,
-    added_load_pct: i64,
+    added_load_pct: f64,
+    saved_prefs: Option<&AthleteLoadPrefs>,
     selected_modifiers: Vec<String>,
     quick_repeats: Vec<QuickRepeatPill>,
     scoring: &ScoringConfig,
 ) -> LogFormView {
     let is_hang = selected_exercise == "Hang (sec)";
+    let pct_clean = added_load_pct.max(0.0);
+    let bodyweight_kg = if is_own_athlete {
+        saved_prefs
+            .and_then(|p| p.bodyweight_kg)
+            .filter(|v| v.is_finite() && *v > 0.0)
+    } else {
+        None
+    };
+    let preferred_mode = if is_own_athlete {
+        saved_prefs.map(|p| p.load_input_mode.as_str())
+    } else {
+        None
+    };
+    let load_mode = if pct_clean > 1e-6 && bodyweight_kg.is_none() && preferred_mode == Some("kg") {
+        "pct"
+    } else {
+        normalize_load_mode(preferred_mode)
+    };
+    let added_load_kg = match bodyweight_kg {
+        Some(bw) if pct_clean > 1e-6 => ((pct_clean / 100.0) * bw * 10.0).round() / 10.0,
+        _ => 0.0,
+    };
+
+    let pct_display = fmt_pct_display(pct_clean);
+    let kg_display = fmt_num(added_load_kg);
+    let load_active = pct_clean > 1e-6;
+
+    let (load_badge_label, load_computed_label) = if load_mode == "kg" {
+        if added_load_kg > 1e-6 {
+            if bodyweight_kg.is_some() {
+                (
+                    format!("Load: +{kg_display} kg ({pct_display}%)"),
+                    format!("= +{pct_display}% BW"),
+                )
+            } else {
+                (
+                    format!("Load: +{kg_display} kg"),
+                    "Enter bodyweight".to_string(),
+                )
+            }
+        } else {
+            ("+ Load".to_string(), "= 0% BW".to_string())
+        }
+    } else if load_active {
+        (format!("Load: +{pct_display}%"), String::new())
+    } else {
+        ("+ Load".to_string(), String::new())
+    };
+
     LogFormView {
         active_athletes,
         default_athlete_id,
         can_select_any_athlete,
+        is_own_athlete,
         selected_exercise,
         is_hang,
         sets,
         reps,
-        added_load_pct,
+        load_mode: load_mode.to_string(),
+        added_load_pct: pct_clean,
+        added_load_pct_fmt: fmt_pct_display(pct_clean),
+        added_load_kg_fmt: kg_display,
+        bodyweight_kg_fmt: bodyweight_kg.map(fmt_num).unwrap_or_default(),
+        load_active,
+        load_badge_label,
+        load_computed_label,
         selected_modifiers,
         core_exercises: scoring
             .active_core_exercises()
@@ -260,13 +385,13 @@ async fn build_set_preview(
     exercise: &str,
     sets: i64,
     reps: f64,
-    load_pct_int: i64,
+    load_pct_val: f64,
     modifiers: &[String],
     athlete_maxes: &[AthleteMaxes],
     logs_today_opt: Option<&[ActivityLogRow]>,
     scoring: &ScoringConfig,
 ) -> Result<SetPreviewView> {
-    let added_load_pct = (load_pct_int.max(0) as f64) / 100.0;
+    let added_load_pct = load_pct_val.max(0.0) / 100.0;
     let (eff_reps, per_set, total, high_rep_bonus) = compute_preview(
         athlete_id,
         exercise,
@@ -402,6 +527,12 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
 
     let athlete_maxes = get_athlete_maxes(db, &data.active_athletes, &scoring).await?;
     let quick_repeats = load_quick_repeat_pills(db, default_athlete_id).await?;
+    let is_own_athlete = my_athlete_id == Some(default_athlete_id);
+    let saved_prefs = if is_own_athlete {
+        load_athlete_load_prefs(db, default_athlete_id).await?
+    } else {
+        None
+    };
     let default_exercise = scoring.default_exercise_name().to_string();
     let default_mods = vec!["Standard".to_string()];
     let preview = build_set_preview(
@@ -410,7 +541,7 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
         &default_exercise,
         1,
         10.0,
-        0,
+        0.0,
         &default_mods,
         &athlete_maxes,
         None,
@@ -422,10 +553,12 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
         data.active_athletes.clone(),
         default_athlete_id,
         user.is_organizer,
+        is_own_athlete,
         default_exercise,
         1,
         "10".to_string(),
-        0,
+        0.0,
+        saved_prefs.as_ref(),
         default_mods,
         quick_repeats,
         &scoring,
@@ -499,15 +632,18 @@ pub async fn get_log_form_partial(
         .cloned()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "10".to_string());
-    let added_load_pct = params
-        .get("added_load_pct")
-        .and_then(|s| s.parse::<i64>().ok())
-        .unwrap_or(0)
-        .max(0);
+    let added_load_pct = parse_nonneg_f64(params.get("added_load_pct")).unwrap_or(0.0);
     let selected_modifiers = params
         .get("modifiers")
         .map(|s| parse_modifiers(s))
         .unwrap_or_else(|| vec!["Standard".to_string()]);
+
+    let is_own_athlete = user.athlete.as_ref().map(|a| a.id) == Some(athlete_id);
+    let saved_prefs = if is_own_athlete {
+        load_athlete_load_prefs(db, athlete_id).await?
+    } else {
+        None
+    };
 
     let athlete_maxes = get_athlete_maxes(db, &active_athletes, &scoring).await?;
     let quick_repeats = load_quick_repeat_pills(db, athlete_id).await?;
@@ -531,10 +667,12 @@ pub async fn get_log_form_partial(
             active_athletes,
             athlete_id,
             user.is_organizer,
+            is_own_athlete,
             selected_exercise,
             sets,
             reps,
             added_load_pct,
+            saved_prefs.as_ref(),
             selected_modifiers,
             quick_repeats,
             &scoring,
@@ -542,6 +680,41 @@ pub async fn get_log_form_partial(
         preview,
     };
     render_html(&tpl, 200)
+}
+
+pub async fn post_save_load_prefs(
+    mut req: Request,
+    db: &D1Database,
+    user: &AuthUser,
+) -> Result<Response> {
+    let Some(me) = user.athlete.as_ref() else {
+        return Ok(Response::empty()?.with_status(204));
+    };
+    let body = req.text().await?;
+    let (form, _) = parse_form_pairs(&body);
+
+    let mode_update = form
+        .get("load_mode")
+        .map(String::as_str)
+        .filter(|m| *m == "kg" || *m == "pct");
+
+    let bw_update = if let Some(raw_bw) = form.get("bodyweight_kg") {
+        let trimmed = raw_bw.trim();
+        if trimmed.is_empty() {
+            Some(None)
+        } else {
+            parse_positive_f64(Some(raw_bw))
+                .filter(|v| *v <= 1000.0)
+                .map(Some)
+        }
+    } else {
+        None
+    };
+
+    if mode_update.is_some() || bw_update.is_some() {
+        save_athlete_load_prefs(db, me.id, bw_update, mode_update).await?;
+    }
+    Ok(Response::empty()?.with_status(204))
 }
 
 pub async fn post_preview(mut req: Request, db: &D1Database, user: &AuthUser) -> Result<Response> {
@@ -574,11 +747,10 @@ pub async fn post_preview(mut req: Request, db: &D1Database, user: &AuthUser) ->
         .and_then(|s| s.parse::<f64>().ok())
         .unwrap_or(0.0)
         .max(0.0);
-    let load_pct_int: i64 = form
-        .get("added_load_pct")
-        .and_then(|s| s.parse::<i64>().ok())
-        .unwrap_or(0)
-        .max(0);
+    let load_pct_val = match resolve_load_from_form(&form) {
+        ResolvedLoad::Pct(p) => p,
+        ResolvedLoad::MissingBodyweight => 0.0,
+    };
 
     let athlete_maxes = get_athlete_maxes(db, &athletes_rows, &scoring).await?;
     let preview = build_set_preview(
@@ -587,7 +759,7 @@ pub async fn post_preview(mut req: Request, db: &D1Database, user: &AuthUser) ->
         exercise,
         sets,
         reps,
-        load_pct_int,
+        load_pct_val,
         &modifiers,
         &athlete_maxes,
         None,
@@ -645,12 +817,43 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
         return render_html(&tpl, 200);
     }
 
-    let added_load_pct: f64 = form
-        .get("added_load_pct")
-        .and_then(|s| s.parse::<f64>().ok())
-        .unwrap_or(0.0)
-        .max(0.0)
-        / 100.0;
+    let added_load_pct_val = match resolve_load_from_form(&form) {
+        ResolvedLoad::Pct(p) => p,
+        ResolvedLoad::MissingBodyweight => {
+            let today = today_berlin();
+            let data =
+                build_dashboard_data(db, &today, user.athlete.as_ref().map(|a| a.id), &scoring)
+                    .await?;
+            let tpl = DashboardBodyPartial {
+                daily_goal_fmt: fmt_rounded(scoring.settings.daily_goal_points),
+                data,
+                flash_msg: Some(
+                    "Enter your bodyweight (kg) in the Load picker to calculate added load."
+                        .to_string(),
+                ),
+                flash_kind: "error".to_string(),
+                pr_banner: None,
+                goal_celebration: None,
+                undo: None,
+                repeat: None,
+            };
+            return render_html(&tpl, 200);
+        }
+    };
+    let added_load_pct: f64 = added_load_pct_val / 100.0;
+
+    if user.athlete.as_ref().map(|a| a.id) == Some(athlete_id) {
+        let mode_update = form
+            .get("load_mode")
+            .map(String::as_str)
+            .filter(|m| *m == "kg" || *m == "pct");
+        let bw_update = parse_positive_f64(form.get("bodyweight_kg"))
+            .filter(|v| *v <= 1000.0)
+            .map(Some);
+        if mode_update.is_some() || bw_update.is_some() {
+            let _ = save_athlete_load_prefs(db, athlete_id, bw_update, mode_update).await;
+        }
+    }
 
     let now_iso = now_utc_iso();
     let today = today_berlin();
@@ -873,13 +1076,12 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
         None
     };
 
-    let load_pct_int = (added_load_pct * 100.0).round() as i64;
     let repeat = Some(RepeatPayload {
         athlete_id,
         exercise: exercise.to_string(),
         sets,
         reps: fmt_num(reps),
-        added_load_pct: load_pct_int,
+        added_load_pct: fmt_num(added_load_pct_val),
         modifiers: modifiers.join(","),
     });
 
@@ -900,7 +1102,7 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
         exercise,
         sets,
         reps,
-        load_pct_int,
+        added_load_pct_val,
         &modifiers,
         &athlete_maxes,
         Some(&post_logs),
@@ -1075,11 +1277,10 @@ pub async fn post_undo_sets(
         .and_then(|s| s.parse::<f64>().ok())
         .unwrap_or(10.0)
         .max(0.0);
-    let form_load = form
-        .get("added_load_pct")
-        .and_then(|s| s.parse::<i64>().ok())
-        .unwrap_or(0)
-        .max(0);
+    let form_load = match resolve_load_from_form(&form) {
+        ResolvedLoad::Pct(p) => p,
+        ResolvedLoad::MissingBodyweight => 0.0,
+    };
     let (_, form_mods) = parse_form_pairs(&body);
 
     let updated_preview = build_set_preview(
@@ -1197,14 +1398,20 @@ mod tests {
     #[test]
     fn test_log_form_and_payload_json_helpers() {
         let scoring = ScoringConfig::default();
+        let prefs = AthleteLoadPrefs {
+            bodyweight_kg: Some(80.0),
+            load_input_mode: "kg".to_string(),
+        };
         let form = build_log_form_view(
             vec![],
             1,
             false,
+            true,
             "Hang (sec)".to_string(),
             1,
             "60".to_string(),
-            0,
+            250.0,
+            Some(&prefs),
             vec!["Rings".to_string()],
             vec![],
             &scoring,
@@ -1212,18 +1419,44 @@ mod tests {
         assert!(form.is_hang);
         assert!(form.has_mod("rings"));
         assert!(!form.has_mod("Explosive"));
+        assert!(form.is_kg_mode());
+        assert_eq!(form.added_load_pct_fmt, "250");
+        assert_eq!(form.added_load_kg_fmt, "200");
+        assert_eq!(form.bodyweight_kg_fmt, "80");
+        assert_eq!(form.load_badge_label, "Load: +200 kg (250%)");
+        assert_eq!(form.load_computed_label, "= +250% BW");
+
+        // Organizer logging for someone else never sees saved bodyweight
+        let other_form = build_log_form_view(
+            vec![],
+            2,
+            true,
+            false,
+            "Calf Raises".to_string(),
+            1,
+            "20".to_string(),
+            250.0,
+            Some(&prefs),
+            vec!["Standard".to_string()],
+            vec![],
+            &scoring,
+        );
+        assert!(!other_form.is_kg_mode());
+        assert_eq!(other_form.bodyweight_kg_fmt, "");
+        assert_eq!(other_form.load_badge_label, "Load: +250%");
 
         let repeat = RepeatPayload {
             athlete_id: 1,
             exercise: "Dips".to_string(),
             sets: 3,
             reps: "15".to_string(),
-            added_load_pct: 10,
+            added_load_pct: "250".to_string(),
             modifiers: "Rings".to_string(),
         };
         let repeat_json: serde_json::Value = serde_json::from_str(&repeat.hx_vals_json()).unwrap();
         assert_eq!(repeat_json["exercise"], "Dips");
         assert_eq!(repeat_json["sets"], 3);
+        assert_eq!(repeat_json["added_load_pct"], "250");
 
         let undo = UndoPayload {
             ids: "10,11".to_string(),
@@ -1235,5 +1468,38 @@ mod tests {
         let undo_json: serde_json::Value = serde_json::from_str(&undo.hx_vals_json()).unwrap();
         assert_eq!(undo_json["ids"], "10,11");
         assert_eq!(undo_json["revert_max_log_id"], 5);
+    }
+
+    #[test]
+    fn test_resolve_load_from_form_pct_and_kg_without_200_cap() {
+        // Percentage mode allows > 200% (e.g. heavy calf raises) and decimals
+        let (f_pct, _) = parse_form_pairs("load_mode=pct&added_load_pct=275.5");
+        assert_eq!(resolve_load_from_form(&f_pct), ResolvedLoad::Pct(275.5));
+
+        // Legacy/RepeatPayload without load_mode defaults to pct
+        let (f_repeat, _) = parse_form_pairs("added_load_pct=320");
+        assert_eq!(resolve_load_from_form(&f_repeat), ResolvedLoad::Pct(320.0));
+
+        // Weight + bodyweight mode calculates exact % BW with no upper cap
+        let (f_kg, _) = parse_form_pairs("load_mode=kg&added_load_kg=200&bodyweight_kg=80");
+        assert_eq!(resolve_load_from_form(&f_kg), ResolvedLoad::Pct(250.0));
+
+        // Decimal added weight (0.5kg increments) and comma decimal support
+        let (f_half, _) = parse_form_pairs("load_mode=kg&added_load_kg=10.5&bodyweight_kg=70");
+        assert_eq!(resolve_load_from_form(&f_half), ResolvedLoad::Pct(15.0));
+
+        let (f_comma, _) = parse_form_pairs("load_mode=kg&added_load_kg=10,5&bodyweight_kg=70");
+        assert_eq!(resolve_load_from_form(&f_comma), ResolvedLoad::Pct(15.0));
+
+        // Zero added weight in kg mode does not require bodyweight
+        let (f_zero, _) = parse_form_pairs("load_mode=kg&added_load_kg=0&bodyweight_kg=");
+        assert_eq!(resolve_load_from_form(&f_zero), ResolvedLoad::Pct(0.0));
+
+        // Positive added weight without bodyweight flags MissingBodyweight
+        let (f_missing_bw, _) = parse_form_pairs("load_mode=kg&added_load_kg=50&bodyweight_kg=");
+        assert_eq!(
+            resolve_load_from_form(&f_missing_bw),
+            ResolvedLoad::MissingBodyweight
+        );
     }
 }

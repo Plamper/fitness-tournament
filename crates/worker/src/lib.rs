@@ -141,6 +141,9 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
         (Method::Post, "/partials/preview") => {
             routes::dashboard::post_preview(req, &db, &user).await
         }
+        (Method::Post, "/partials/load-prefs") => {
+            routes::dashboard::post_save_load_prefs(req, &db, &user).await
+        }
         (Method::Post, "/sets") => routes::dashboard::post_log_set(req, &db, &user).await,
         (Method::Post, "/sets/undo") => routes::dashboard::post_undo_sets(req, &db, &user).await,
 

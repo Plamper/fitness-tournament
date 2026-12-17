@@ -24,6 +24,12 @@ pub struct AthleteRow {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct AthleteLoadPrefs {
+    pub bodyweight_kg: Option<f64>,
+    pub load_input_mode: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct AthleteMaxRow {
     pub athlete_id: i64,
     pub exercise: String,
@@ -245,6 +251,11 @@ pub fn fmt_rounded(v: f64) -> String {
     format!("{}", v.round() as i64)
 }
 
+pub fn fmt_pct_display(pct: f64) -> String {
+    let rounded = (pct.max(0.0) * 10.0).round() / 10.0;
+    fmt_num(rounded)
+}
+
 pub fn opt_str_js(val: Option<&str>) -> JsValue {
     match val {
         Some(s) => JsValue::from_str(s),
@@ -411,6 +422,62 @@ pub async fn list_athletes(db: &D1Database, active_only: bool) -> Result<Vec<Ath
     db.prepare(sql).all().await?.results::<AthleteRow>()
 }
 
+pub async fn load_athlete_load_prefs(
+    db: &D1Database,
+    athlete_id: i64,
+) -> Result<Option<AthleteLoadPrefs>> {
+    let rows = db
+        .prepare(
+            "SELECT bodyweight_kg, load_input_mode \
+             FROM athlete_load_prefs WHERE athlete_id = ?1 LIMIT 1",
+        )
+        .bind(&[JsValue::from_f64(athlete_id as f64)])?
+        .all()
+        .await?
+        .results::<AthleteLoadPrefs>()?;
+    Ok(rows.into_iter().next())
+}
+
+pub async fn save_athlete_load_prefs(
+    db: &D1Database,
+    athlete_id: i64,
+    bodyweight_update: Option<Option<f64>>,
+    mode_update: Option<&str>,
+) -> Result<()> {
+    let existing = load_athlete_load_prefs(db, athlete_id).await?;
+    let next_bw = match bodyweight_update {
+        Some(bw) => bw,
+        None => existing.as_ref().and_then(|p| p.bodyweight_kg),
+    };
+    let next_mode = match mode_update {
+        Some("kg") => "kg",
+        Some("pct") => "pct",
+        _ => existing
+            .as_ref()
+            .map(|p| p.load_input_mode.as_str())
+            .filter(|m| *m == "kg" || *m == "pct")
+            .unwrap_or("pct"),
+    };
+    let now_iso = now_utc_iso();
+    db.prepare(
+        "INSERT INTO athlete_load_prefs (athlete_id, bodyweight_kg, load_input_mode, updated_at) \
+         VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT(athlete_id) DO UPDATE SET \
+           bodyweight_kg = excluded.bodyweight_kg, \
+           load_input_mode = excluded.load_input_mode, \
+           updated_at = excluded.updated_at",
+    )
+    .bind(&[
+        JsValue::from_f64(athlete_id as f64),
+        opt_f64_js(next_bw),
+        JsValue::from_str(next_mode),
+        JsValue::from_str(&now_iso),
+    ])?
+    .run()
+    .await?;
+    Ok(())
+}
+
 pub async fn get_athlete_maxes(
     db: &D1Database,
     athletes: &[AthleteRow],
@@ -549,10 +616,15 @@ pub async fn load_quick_repeat_pills(
     let mut pills = Vec::new();
     for r in rows {
         let reps_fmt = fmt_num(r.reps);
-        let load_pct_int = (r.added_load_pct * 100.0).round() as i64;
+        let load_pct_raw = (r.added_load_pct * 100.0).max(0.0);
+        let load_pct_qs = fmt_num(load_pct_raw);
+        let load_pct_label = fmt_pct_display(load_pct_raw);
         let mods = parse_modifiers(&r.modifiers);
         let mods_csv = mods.join(",");
-        let dedup_key = format!("{}|{}|{}|{}", r.item_name, reps_fmt, mods_csv, load_pct_int);
+        let dedup_key = format!(
+            "{}|{}|{}|{}",
+            r.item_name, reps_fmt, mods_csv, load_pct_label
+        );
         if !seen.insert(dedup_key) {
             continue;
         }
@@ -561,8 +633,8 @@ pub async fn load_quick_repeat_pills(
         } else {
             format!("{} ", mods.join(" + "))
         };
-        let load_short = if load_pct_int > 0 {
-            format!(" +{load_pct_int}%")
+        let load_short = if load_pct_raw > 1e-6 {
+            format!(" +{load_pct_label}%")
         } else {
             String::new()
         };
@@ -573,7 +645,7 @@ pub async fn load_quick_repeat_pills(
             .append_pair("exercise", &r.item_name)
             .append_pair("sets", "1")
             .append_pair("reps", &reps_fmt)
-            .append_pair("added_load_pct", &load_pct_int.to_string())
+            .append_pair("added_load_pct", &load_pct_qs)
             .append_pair("modifiers", &mods_csv);
 
         pills.push(QuickRepeatPill {
@@ -840,7 +912,7 @@ pub async fn build_dashboard_data(
                         String::new()
                     };
                     let load_note = if log.added_load_pct > 0.0 {
-                        format!(" +{}%", fmt_rounded(log.added_load_pct * 100.0))
+                        format!(" +{}%", fmt_pct_display(log.added_load_pct * 100.0))
                     } else {
                         String::new()
                     };
@@ -1028,6 +1100,11 @@ mod tests {
         assert_eq!(fmt_rounded(0.0), "0");
         assert_eq!(fmt_rounded(499.4), "499");
         assert_eq!(fmt_rounded(499.5), "500");
+        assert_eq!(fmt_pct_display(0.0), "0");
+        assert_eq!(fmt_pct_display(25.0), "25");
+        assert_eq!(fmt_pct_display(12.5), "12.5");
+        assert_eq!(fmt_pct_display(266.6666), "266.7");
+        assert_eq!(fmt_pct_display(-5.0), "0");
     }
 
     #[test]
