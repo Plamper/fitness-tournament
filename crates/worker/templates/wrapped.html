@@ -45,6 +45,20 @@
   </div>
   {% endif %}
 
+  {% if is_shared_view %}
+  <div class="wr-shared-bar" role="region" aria-label="Shared Wrapped notice">
+    <div class="wr-admin-bar-inner">
+      <div class="wr-admin-badges">
+        <span class="wr-pill wr-pill--live">SHARED BY {{ athlete_name }}</span>
+        <span class="wr-shared-note">Members only</span>
+      </div>
+      <div class="wr-admin-links">
+        <a href="/wrapped/{{ slug }}" class="wr-admin-link">Open Your Own Wrapped →</a>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
   <div class="wr-stage" id="wr-stage">
     <div class="wr-deck" id="wr-deck" tabindex="0" aria-roledescription="carousel" aria-label="{{ title }} story">
       <header class="wr-chrome">
@@ -440,6 +454,12 @@
             <div class="wr-share-actions wr-anim" style="--d: 210ms">
               <button type="button" class="wr-cta" id="wr-download-png">Save PNG Card</button>
               <button type="button" class="wr-btn-ghost" id="wr-copy-text">Copy Recap Text</button>
+              {% match share_url %}
+                {% when Some with (surl) %}
+                <button type="button" class="wr-btn-ghost wr-share-link-btn" id="wr-copy-link" data-share-url="{{ surl }}">
+                  Copy Share Link (Members Only)
+                </button>
+                {% when None %}{% endmatch %}
             </div>
             <div class="wr-share-status" id="wr-share-status" role="status" aria-live="polite"></div>
             <div class="wr-end-links wr-anim" style="--d: 290ms">

@@ -214,7 +214,7 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
         (Method::Get, "/wrapped") => routes::wrapped::get_wrapped_index(req, &db, &user).await,
         (Method::Get, p) if p.starts_with("/wrapped/") => {
             let slug = p.trim_start_matches("/wrapped/");
-            routes::wrapped::get_wrapped_edition(req, &db, &user, slug).await
+            routes::wrapped::get_wrapped_edition(req, &env, &db, &user, slug).await
         }
 
         (Method::Get, "/push/config") => routes::push::get_push_config(&env, &db, &user).await,

@@ -12,6 +12,7 @@
   var counterEl = document.getElementById("wr-counter");
   var replayBtn = document.getElementById("wr-replay-btn");
   var copyBtn = document.getElementById("wr-copy-text");
+  var copyLinkBtn = document.getElementById("wr-copy-link");
   var pngBtn = document.getElementById("wr-download-png");
   var statusEl = document.getElementById("wr-share-status");
 
@@ -247,6 +248,41 @@
     }, 3200);
   }
 
+  function copyPlainText(text, okMsg) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(
+        function () {
+          showStatus(okMsg);
+        },
+        function () {
+          showStatus("Could not access clipboard.");
+        }
+      );
+    } else {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+        showStatus(okMsg);
+      } catch (_err) {
+        showStatus("Could not copy text.");
+      }
+      document.body.removeChild(ta);
+    }
+  }
+
+  if (copyLinkBtn) {
+    copyLinkBtn.addEventListener("click", function () {
+      var url = copyLinkBtn.getAttribute("data-share-url");
+      if (!url) return;
+      copyPlainText(url, "Member-only share link copied!");
+    });
+  }
+
   if (copyBtn) {
     copyBtn.addEventListener("click", function () {
       var d = readShareData();
@@ -264,32 +300,7 @@
         }
       }
       lines.push(d.site_label || "fitness.plamper.org");
-      var text = lines.join("\n");
-
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(
-          function () {
-            showStatus("Recap copied to clipboard!");
-          },
-          function () {
-            showStatus("Could not access clipboard.");
-          }
-        );
-      } else {
-        var ta = document.createElement("textarea");
-        ta.value = text;
-        ta.style.position = "fixed";
-        ta.style.opacity = "0";
-        document.body.appendChild(ta);
-        ta.select();
-        try {
-          document.execCommand("copy");
-          showStatus("Recap copied to clipboard!");
-        } catch (_err) {
-          showStatus("Could not copy text.");
-        }
-        document.body.removeChild(ta);
-      }
+      copyPlainText(lines.join("\n"), "Recap copied to clipboard!");
     });
   }
 

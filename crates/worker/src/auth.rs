@@ -114,6 +114,47 @@ fn session_secret(env: &Env) -> Result<Vec<u8>> {
     Ok(s.into_bytes())
 }
 
+pub fn wrapped_share_secret(env: &Env) -> Option<Vec<u8>> {
+    env_str(env, "SESSION_SECRET").map(String::into_bytes)
+}
+
+pub fn sign_wrapped_share_token(
+    secret: &[u8],
+    edition_id: i64,
+    athlete_id: i64,
+) -> std::result::Result<String, String> {
+    let mut mac =
+        HmacSha256::new_from_slice(secret).map_err(|e| format!("HMAC init failed: {e}"))?;
+    let msg = format!("wshare:{edition_id}:{athlete_id}");
+    mac.update(msg.as_bytes());
+    let full = mac.finalize().into_bytes();
+    let sig = URL_SAFE_NO_PAD.encode(&full[..16]);
+    Ok(format!("{athlete_id}.{sig}"))
+}
+
+pub fn verify_wrapped_share_token(secret: &[u8], edition_id: i64, token: &str) -> Option<i64> {
+    let (aid_str, sig_str) = token.trim().split_once('.')?;
+    let athlete_id: i64 = aid_str.parse().ok()?;
+    let provided = URL_SAFE_NO_PAD.decode(sig_str).ok()?;
+    if provided.len() != 16 {
+        return None;
+    }
+    let mut mac = HmacSha256::new_from_slice(secret).ok()?;
+    let msg = format!("wshare:{edition_id}:{athlete_id}");
+    mac.update(msg.as_bytes());
+    let expected = mac.finalize().into_bytes();
+    // Constant-time comparison on the 16-byte MAC prefix
+    let mut diff = 0u8;
+    for (a, b) in expected[..16].iter().zip(provided.iter()) {
+        diff |= a ^ b;
+    }
+    if diff == 0 {
+        Some(athlete_id)
+    } else {
+        None
+    }
+}
+
 fn sha256_hex(input: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(input.as_bytes());
@@ -864,5 +905,23 @@ mod tests {
             validate_id_token_claims(&bad_aud, "nonce-abc", "fitness-app", 1_900_000_000),
             Err("OIDC audience mismatch")
         );
+    }
+
+    #[test]
+    fn test_wrapped_share_token_roundtrip_and_isolation() {
+        let secret = b"super-secret-key";
+        let tok = sign_wrapped_share_token(secret, 7, 4).unwrap();
+        assert!(tok.starts_with("4."));
+        assert_eq!(verify_wrapped_share_token(secret, 7, &tok), Some(4));
+        // Wrong edition ID must fail
+        assert_eq!(verify_wrapped_share_token(secret, 8, &tok), None);
+        // Wrong secret must fail
+        assert_eq!(verify_wrapped_share_token(b"other-secret", 7, &tok), None);
+        // Tampered athlete ID must fail
+        let tampered = tok.replacen("4.", "1.", 1);
+        assert_eq!(verify_wrapped_share_token(secret, 7, &tampered), None);
+        // Malformed tokens must fail
+        assert_eq!(verify_wrapped_share_token(secret, 7, "4"), None);
+        assert_eq!(verify_wrapped_share_token(secret, 7, "abc.def"), None);
     }
 }

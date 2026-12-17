@@ -1,4 +1,6 @@
-use crate::auth::AuthUser;
+use crate::auth::{
+    sign_wrapped_share_token, verify_wrapped_share_token, wrapped_share_secret, AuthUser,
+};
 use crate::charts::{
     render_sparkline_svg, render_wrapped_category_bars_svg, render_wrapped_hourly_histogram_svg,
     render_wrapped_period_bars_svg,
@@ -13,7 +15,7 @@ use crate::wrapped::{
 use askama::Template;
 use serde::Serialize;
 use url::Url;
-use worker::{D1Database, Request, Response, Result};
+use worker::{D1Database, Env, Request, Response, Result};
 
 #[derive(Debug, Clone)]
 pub struct ArchiveEditionView {
@@ -93,6 +95,8 @@ struct WrappedStoryTemplate {
     period_label: String,
     is_test: bool,
     is_organizer: bool,
+    is_shared_view: bool,
+    share_url: Option<String>,
     preview_athletes: Vec<AthleteRow>,
     viewed_athlete_id: i64,
     athlete_name: String,
@@ -279,6 +283,7 @@ pub async fn get_wrapped_index(req: Request, db: &D1Database, user: &AuthUser) -
 
 pub async fn get_wrapped_edition(
     req: Request,
+    env: &Env,
     db: &D1Database,
     user: &AuthUser,
     slug: &str,
@@ -306,7 +311,30 @@ pub async fn get_wrapped_edition(
 
     let all_athletes = list_athletes(db, false).await?;
     let url: Url = req.url()?;
-    let requested_as: Option<i64> = if user.is_organizer {
+    let share_secret = wrapped_share_secret(env);
+    let share_param = url
+        .query_pairs()
+        .find(|(k, _)| k == "share")
+        .map(|(_, v)| v.into_owned());
+
+    let shared_athlete_id: Option<i64> = if let Some(ref token) = share_param {
+        let verified = share_secret
+            .as_deref()
+            .and_then(|sec| verify_wrapped_share_token(sec, edition.id, token));
+        let Some(aid) = verified else {
+            return render_error(
+                Some(user),
+                403,
+                "Invalid Share Link",
+                "This Wrapped share link is invalid or does not match this edition.",
+            );
+        };
+        Some(aid)
+    } else {
+        None
+    };
+
+    let requested_as: Option<i64> = if user.is_organizer && shared_athlete_id.is_none() {
         url.query_pairs()
             .find(|(k, _)| k == "as")
             .and_then(|(_, v)| v.parse::<i64>().ok())
@@ -314,13 +342,11 @@ pub async fn get_wrapped_edition(
         None
     };
 
-    let target_athlete: Option<&AthleteRow> = requested_as
+    let my_athlete_id = user.athlete.as_ref().map(|me| me.id);
+    let target_athlete: Option<&AthleteRow> = shared_athlete_id
         .and_then(|id| all_athletes.iter().find(|a| a.id == id))
-        .or_else(|| {
-            user.athlete
-                .as_ref()
-                .and_then(|me| all_athletes.iter().find(|a| a.id == me.id))
-        })
+        .or_else(|| requested_as.and_then(|id| all_athletes.iter().find(|a| a.id == id)))
+        .or_else(|| my_athlete_id.and_then(|me_id| all_athletes.iter().find(|a| a.id == me_id)))
         .or_else(|| {
             if user.is_organizer {
                 group
@@ -340,6 +366,25 @@ pub async fn get_wrapped_edition(
             "Profile Not Linked",
             "Your account is not linked to an athlete profile yet. Ask an organizer to link your account in Admin Console.",
         );
+    };
+
+    let is_shared_view = shared_athlete_id.is_some() && my_athlete_id != Some(target.id);
+    let is_own_wrapped = my_athlete_id == Some(target.id);
+    let share_url = if edition.status != "test" && is_own_wrapped {
+        share_secret.as_deref().and_then(|sec| {
+            let token = sign_wrapped_share_token(sec, edition.id, target.id).ok()?;
+            let port = url.port().map(|p| format!(":{p}")).unwrap_or_default();
+            Some(format!(
+                "{}://{}{}/wrapped/{}?share={}",
+                url.scheme(),
+                url.host_str().unwrap_or("fitness.plamper.org"),
+                port,
+                edition.slug,
+                token
+            ))
+        })
+    } else {
+        None
     };
 
     let athlete = load_athlete_snapshot(db, edition.id, target.id)
@@ -480,6 +525,8 @@ pub async fn get_wrapped_edition(
         period_label,
         is_test: edition.status == "test",
         is_organizer: user.is_organizer,
+        is_shared_view,
+        share_url,
         preview_athletes,
         viewed_athlete_id: athlete.athlete_id,
         athlete_name: athlete.display_name,

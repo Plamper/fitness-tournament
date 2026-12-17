@@ -49,6 +49,25 @@ html, body {
   z-index: 30;
 }
 
+.wr-shared-bar {
+  background: rgba(24, 22, 22, 0.96);
+  border-bottom: 1px solid rgba(135, 169, 135, 0.35);
+  padding: 0.45rem 0.85rem;
+  padding-top: calc(0.45rem + env(safe-area-inset-top, 0px));
+  z-index: 29;
+}
+
+.wr-admin-bar + .wr-shared-bar {
+  padding-top: 0.45rem;
+}
+
+.wr-shared-note {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--fg-muted);
+  margin-left: 0.4rem;
+}
+
 .wr-admin-bar-inner {
   max-width: 780px;
   margin: 0 auto;
@@ -859,6 +878,10 @@ html, body {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0.55rem;
+}
+
+.wr-share-link-btn {
+  grid-column: 1 / -1;
 }
 
 .wr-share-status {
