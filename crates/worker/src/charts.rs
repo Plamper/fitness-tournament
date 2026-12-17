@@ -176,5 +176,76 @@ mod tests {
         let start = heatmap_start_date(end, 16);
         assert_eq!(start, NaiveDate::from_ymd_opt(2026, 8, 31).unwrap());
         assert_eq!(start.weekday(), chrono::Weekday::Mon);
+
+        // Monday end date and minimum 4-week clamp
+        let mon = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+        assert_eq!(
+            heatmap_start_date(mon, 1),
+            NaiveDate::from_ymd_opt(2026, 11, 23).unwrap()
+        );
+
+        // Sunday end date still starts on Monday of 3 weeks prior for weeks=4
+        let sun = NaiveDate::from_ymd_opt(2026, 12, 20).unwrap();
+        assert_eq!(
+            heatmap_start_date(sun, 4),
+            NaiveDate::from_ymd_opt(2026, 11, 23).unwrap()
+        );
+    }
+
+    #[test]
+    fn test_render_activity_heatmap_svg_colors_wins_and_cutoff() {
+        let end = NaiveDate::from_ymd_opt(2026, 12, 17).unwrap(); // Thursday
+        let daily_points = HashMap::from([
+            ("2026-12-14".to_string(), 620.0), // >= 500 goal -> green (#87a987) + win
+            ("2026-12-15".to_string(), 300.0), // >= 250 half -> gold (#c4b28a)
+            ("2026-12-16".to_string(), 80.0),  // > 0 -> muted (#544d3c)
+            ("2026-12-18".to_string(), 999.0), // future date after end_date -> excluded
+        ]);
+        let win_dates = HashSet::from(["2026-12-14".to_string()]);
+
+        let svg = render_activity_heatmap_svg(&daily_points, &win_dates, end, 4, 500.0);
+        assert!(svg.starts_with("<svg "));
+        assert!(svg.ends_with("</svg>"));
+        assert!(svg.contains("2026-12-14: 620 pts (Day Win)"));
+        assert!(svg.contains("fill=\"#87a987\" stroke=\"#e6c384\""));
+        assert!(svg.contains("fill=\"#c4b28a\""));
+        assert!(svg.contains("fill=\"#544d3c\""));
+        assert!(svg.contains("fill=\"#1d1c19\""));
+        assert!(!svg.contains("2026-12-18"));
+    }
+
+    #[test]
+    fn test_render_sparkline_svg_cases() {
+        // Empty renders dashed placeholder
+        let empty = render_sparkline_svg(&[]);
+        assert!(empty.contains("stroke-dasharray=\"3 3\""));
+
+        // Single point renders flat line and circle with tooltip
+        let single = render_sparkline_svg(&[("2026-12-16".to_string(), 42.0)]);
+        assert!(single.contains("<circle"));
+        assert!(single.contains("2026-12-16: 42"));
+
+        // Rising trend -> green
+        let rising = render_sparkline_svg(&[
+            ("2026-12-01".to_string(), 30.0),
+            ("2026-12-16".to_string(), 45.0),
+        ]);
+        assert!(rising.contains("stroke=\"#87a987\""));
+        assert!(rising.contains("<polyline"));
+
+        // Falling trend -> red
+        let falling = render_sparkline_svg(&[
+            ("2026-12-01".to_string(), 45.0),
+            ("2026-12-16".to_string(), 30.0),
+        ]);
+        assert!(falling.contains("stroke=\"#c4746e\""));
+
+        // Flat trend (zero span) -> gold and no NaN coordinates
+        let flat = render_sparkline_svg(&[
+            ("2026-12-01".to_string(), 40.0),
+            ("2026-12-16".to_string(), 40.0),
+        ]);
+        assert!(flat.contains("stroke=\"#c4b28a\""));
+        assert!(!flat.contains("NaN"));
     }
 }

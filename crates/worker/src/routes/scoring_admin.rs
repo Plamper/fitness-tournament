@@ -1099,3 +1099,51 @@ pub async fn post_delete_modifier(
     )
     .await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_scoring_form_and_categories_csv() {
+        let (fields, cats) = parse_scoring_form(
+            "name=Burpee&categories=Push&categories=PULL&categories=push&categories=invalid",
+        );
+        assert_eq!(fields.get("name").map(String::as_str), Some("Burpee"));
+        assert_eq!(cats, vec!["push", "pull", "invalid"]);
+        assert_eq!(parse_categories_csv(&cats), "push,pull");
+    }
+
+    #[test]
+    fn test_numeric_form_parsers_and_fmt_input() {
+        let form = HashMap::from([
+            ("pos".to_string(), " 12.5 ".to_string()),
+            ("zero".to_string(), "0".to_string()),
+            ("neg".to_string(), "-3".to_string()),
+            ("nan".to_string(), "NaN".to_string()),
+            ("inf".to_string(), "inf".to_string()),
+            ("blank".to_string(), "   ".to_string()),
+        ]);
+
+        assert_eq!(parse_pos_f64(&form, "pos"), Ok(12.5));
+        assert!(parse_pos_f64(&form, "zero").is_err());
+        assert!(parse_pos_f64(&form, "neg").is_err());
+        assert!(parse_pos_f64(&form, "nan").is_err());
+        assert!(parse_pos_f64(&form, "inf").is_err());
+        assert!(parse_pos_f64(&form, "missing").is_err());
+
+        assert_eq!(parse_nonneg_f64(&form, "zero"), Ok(0.0));
+        assert_eq!(parse_nonneg_f64(&form, "pos"), Ok(12.5));
+        assert!(parse_nonneg_f64(&form, "neg").is_err());
+        assert!(parse_nonneg_f64(&form, "nan").is_err());
+
+        assert_eq!(parse_opt_pos_f64(&form, "blank"), Ok(None));
+        assert_eq!(parse_opt_pos_f64(&form, "missing"), Ok(None));
+        assert_eq!(parse_opt_pos_f64(&form, "pos"), Ok(Some(12.5)));
+        assert!(parse_opt_pos_f64(&form, "zero").is_err());
+        assert!(parse_opt_pos_f64(&form, "neg").is_err());
+
+        assert_eq!(fmt_input_f64(500.0), "500");
+        assert_eq!(fmt_input_f64(0.25), "0.25");
+    }
+}

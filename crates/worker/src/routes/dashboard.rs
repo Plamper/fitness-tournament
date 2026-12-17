@@ -1122,3 +1122,118 @@ pub async fn post_undo_sets(
     };
     render_html_with_oob(&tpl, &oob, 200)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn athlete(id: i64, name: &str) -> AthleteRow {
+        AthleteRow {
+            id,
+            display_name: name.to_string(),
+            kanidm_sub: None,
+            kanidm_username: None,
+            is_active: 1,
+            wins: 0,
+            daily_goals_met: 0,
+            current_streak: 0,
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+        }
+    }
+
+    fn auth_user(is_organizer: bool, linked: Option<AthleteRow>) -> AuthUser {
+        AuthUser {
+            sub: "sub-1".to_string(),
+            username: "tester".to_string(),
+            display_name: "Tester".to_string(),
+            groups: vec![],
+            is_player: true,
+            is_organizer,
+            athlete: linked,
+            is_dev_mode: false,
+        }
+    }
+
+    #[test]
+    fn test_parse_form_pairs_modifiers_and_dedup() {
+        let (fields, mods) = parse_form_pairs(
+            "exercise=Pull-ups&reps=12&modifiers=Standard&modifiers=Explosive,Rings&modifiers=Explosive",
+        );
+        assert_eq!(fields.get("exercise").map(String::as_str), Some("Pull-ups"));
+        assert_eq!(fields.get("reps").map(String::as_str), Some("12"));
+        assert_eq!(mods, vec!["Explosive", "Rings"]);
+
+        let (_, default_mods) = parse_form_pairs("exercise=Squats&modifiers=Standard");
+        assert_eq!(default_mods, vec!["Standard"]);
+    }
+
+    #[test]
+    fn test_resolve_target_athlete_authorization() {
+        let athletes = vec![athlete(1, "Seb"), athlete(2, "Oliver")];
+
+        // Regular player always resolves to own athlete, ignoring requested_id
+        let player = auth_user(false, Some(athletes[0].clone()));
+        assert_eq!(resolve_target_athlete(&player, Some(2), &athletes), Some(1));
+
+        // Unlinked regular player cannot log for anyone
+        let unlinked_player = auth_user(false, None);
+        assert_eq!(
+            resolve_target_athlete(&unlinked_player, Some(1), &athletes),
+            None
+        );
+
+        // Organizer can pick any valid athlete, or falls back to own / first athlete
+        let org = auth_user(true, Some(athletes[0].clone()));
+        assert_eq!(resolve_target_athlete(&org, Some(2), &athletes), Some(2));
+        assert_eq!(resolve_target_athlete(&org, Some(999), &athletes), Some(1));
+
+        let unlinked_org = auth_user(true, None);
+        assert_eq!(
+            resolve_target_athlete(&unlinked_org, None, &athletes),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn test_log_form_and_payload_json_helpers() {
+        let scoring = ScoringConfig::default();
+        let form = build_log_form_view(
+            vec![],
+            1,
+            false,
+            "Hang (sec)".to_string(),
+            1,
+            "60".to_string(),
+            0,
+            vec!["Rings".to_string()],
+            vec![],
+            &scoring,
+        );
+        assert!(form.is_hang);
+        assert!(form.has_mod("rings"));
+        assert!(!form.has_mod("Explosive"));
+
+        let repeat = RepeatPayload {
+            athlete_id: 1,
+            exercise: "Dips".to_string(),
+            sets: 3,
+            reps: "15".to_string(),
+            added_load_pct: 10,
+            modifiers: "Rings".to_string(),
+        };
+        let repeat_json: serde_json::Value = serde_json::from_str(&repeat.hx_vals_json()).unwrap();
+        assert_eq!(repeat_json["exercise"], "Dips");
+        assert_eq!(repeat_json["sets"], 3);
+
+        let undo = UndoPayload {
+            ids: "10,11".to_string(),
+            revert_athlete_id: Some(1),
+            revert_exercise: Some("Dips".to_string()),
+            revert_prev_max: Some("20".to_string()),
+            revert_max_log_id: Some(5),
+        };
+        let undo_json: serde_json::Value = serde_json::from_str(&undo.hx_vals_json()).unwrap();
+        assert_eq!(undo_json["ids"], "10,11");
+        assert_eq!(undo_json["revert_max_log_id"], 5);
+    }
+}
