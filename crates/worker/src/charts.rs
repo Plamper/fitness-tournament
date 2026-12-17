@@ -3,6 +3,15 @@ use chrono::{Datelike, Duration, NaiveDate};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
+/// Compute the Monday starting a `weeks`-column activity heatmap ending on `end_date`.
+pub fn heatmap_start_date(end_date: NaiveDate, weeks: usize) -> NaiveDate {
+    let weeks = weeks.max(4);
+    // Align Monday-top columns ending on `end_date`'s week
+    let end_weekday = end_date.weekday().num_days_from_monday() as i64; // Mon=0 .. Sun=6
+    let last_monday = end_date - Duration::days(end_weekday);
+    last_monday - Duration::days(((weeks - 1) * 7) as i64)
+}
+
 /// Render a GitHub-style `weeks`-column (7 rows) SVG activity heatmap in Kanagawa Dragon colors.
 pub fn render_activity_heatmap_svg(
     daily_points: &HashMap<String, f64>,
@@ -12,10 +21,7 @@ pub fn render_activity_heatmap_svg(
     daily_goal_points: f64,
 ) -> String {
     let weeks = weeks.max(4);
-    // Align the rightmost column's Sunday/end or align Monday-top columns ending on `end_date`'s week
-    let end_weekday = end_date.weekday().num_days_from_monday() as i64; // Mon=0 .. Sun=6
-    let last_monday = end_date - Duration::days(end_weekday);
-    let start_monday = last_monday - Duration::days(((weeks - 1) * 7) as i64);
+    let start_monday = heatmap_start_date(end_date, weeks);
 
     let cell = 13i32;
     let gap = 3i32;
@@ -157,4 +163,18 @@ pub fn render_sparkline_svg(points: &[(String, f64)]) -> String {
     );
     svg.push_str("</svg>");
     svg
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_heatmap_start_date_aligns_to_monday() {
+        // 2026-12-17 is Thursday -> last Monday is 2026-12-14 -> 15 weeks earlier is 2026-08-31
+        let end = NaiveDate::from_ymd_opt(2026, 12, 17).unwrap();
+        let start = heatmap_start_date(end, 16);
+        assert_eq!(start, NaiveDate::from_ymd_opt(2026, 8, 31).unwrap());
+        assert_eq!(start.weekday(), chrono::Weekday::Mon);
+    }
 }

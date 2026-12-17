@@ -1,5 +1,5 @@
 use crate::auth::AuthUser;
-use crate::charts::{render_activity_heatmap_svg, render_sparkline_svg};
+use crate::charts::{heatmap_start_date, render_activity_heatmap_svg, render_sparkline_svg};
 use crate::db::{
     fmt_num, fmt_rounded, format_berlin_date, get_athlete_maxes, list_athletes,
     load_scoring_config, now_utc_iso, opt_f64_js, today_berlin, AthleteRow,
@@ -115,6 +115,8 @@ struct ProfileDetailTemplate {
 struct RolloverWinnerRow {
     tournament_date: String,
     winner_athlete_ids: String,
+    winner_points: f64,
+    scores_snapshot_json: String,
 }
 
 #[derive(Deserialize)]
@@ -125,6 +127,94 @@ struct CompactLogRow {
     item_name: String,
     reps: f64,
     effective_reps: f64,
+}
+
+const HEATMAP_WEEKS: usize = 16;
+
+fn score_compact_log(
+    log: &CompactLogRow,
+    base_points: &HashMap<String, f64>,
+    scalers: &HashMap<(i64, String), Option<f64>>,
+) -> f64 {
+    match log.entry_type.as_str() {
+        "quest" | "challenge" => log.reps,
+        _ => {
+            let bp = base_points.get(&log.item_name).copied().unwrap_or(0.0);
+            let sc = scalers
+                .get(&(log.athlete_id, log.item_name.clone()))
+                .copied()
+                .flatten()
+                .unwrap_or(0.0);
+            log.effective_reps * bp * sc
+        }
+    }
+}
+
+/// Returns true for synthetic cutover watermark rows inserted by `scripts/import-xlsx.py`
+/// (`winner_athlete_ids = '[]'`, `winner_points = 0`, `scores_snapshot_json = '{"imported": true}'`).
+/// Real rollover rows (including quiet days with 0 points) store a JSON array snapshot and remain authoritative.
+fn is_imported_placeholder_rollover(
+    winner_ids: &[i64],
+    winner_points: f64,
+    snapshot_json: &str,
+) -> bool {
+    if !winner_ids.is_empty() || winner_points > 0.0 {
+        return false;
+    }
+    serde_json::from_str::<serde_json::Value>(snapshot_json)
+        .ok()
+        .and_then(|v| v.get("imported").and_then(|b| b.as_bool()))
+        .unwrap_or(false)
+}
+
+/// Parse authoritative `daily_rollovers` rows into `(recorded_dates, win_dates_by_aid)`.
+/// Imported placeholder rows are ignored so callers can infer pre-import winners from `activity_logs`.
+fn parse_recorded_rollovers(
+    rollovers: Vec<RolloverWinnerRow>,
+) -> (HashSet<String>, HashMap<i64, HashSet<String>>) {
+    let mut recorded_dates: HashSet<String> = HashSet::new();
+    let mut win_dates_by_aid: HashMap<i64, HashSet<String>> = HashMap::new();
+    for r in rollovers {
+        let ids: Vec<i64> = serde_json::from_str(&r.winner_athlete_ids).unwrap_or_default();
+        if is_imported_placeholder_rollover(&ids, r.winner_points, &r.scores_snapshot_json) {
+            continue;
+        }
+        recorded_dates.insert(r.tournament_date.clone());
+        for id in ids {
+            win_dates_by_aid
+                .entry(id)
+                .or_default()
+                .insert(r.tournament_date.clone());
+        }
+    }
+    (recorded_dates, win_dates_by_aid)
+}
+
+/// For past dates (`date < today_str`) without an authoritative rollover row, infer daily
+/// winner(s) from computed per-day points (matching `cron.rs` tie handling).
+fn merge_inferred_past_wins(
+    daily_pts_by_date: &HashMap<String, HashMap<i64, f64>>,
+    recorded_dates: &HashSet<String>,
+    today_str: &str,
+    win_dates_by_aid: &mut HashMap<i64, HashSet<String>>,
+) {
+    for (date, scores) in daily_pts_by_date {
+        if date.as_str() >= today_str || recorded_dates.contains(date) {
+            continue;
+        }
+        let max_pts = scores.values().copied().fold(0.0_f64, f64::max);
+        if max_pts <= 0.0 {
+            continue;
+        }
+        for (&aid, &pts) in scores {
+            if (pts - max_pts).abs() < 1e-6 {
+                win_dates_by_aid
+                    .entry(aid)
+                    .or_default()
+                    .insert(date.clone());
+            }
+        }
+    }
 }
 
 pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Result<Response> {
@@ -155,47 +245,46 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
     let scalers = compute_personal_scalers(&scoring, &maxes);
     let daily_goal = scoring.settings.daily_goal_points;
 
+    let active_ids: HashSet<i64> = athletes.iter().map(|a| a.id).collect();
     let mut daily_pts_by_aid: HashMap<i64, HashMap<String, f64>> = HashMap::new();
+    let mut daily_pts_by_date: HashMap<String, HashMap<i64, f64>> = HashMap::new();
     let mut total_30d_by_aid: HashMap<i64, f64> = HashMap::new();
     for log in recent_logs {
-        let pts = match log.entry_type.as_str() {
-            "quest" | "challenge" => log.reps,
-            _ => {
-                let bp = base_points.get(&log.item_name).copied().unwrap_or(0.0);
-                let sc = scalers
-                    .get(&(log.athlete_id, log.item_name.clone()))
-                    .copied()
-                    .flatten()
-                    .unwrap_or(0.0);
-                log.effective_reps * bp * sc
-            }
-        };
+        if !active_ids.contains(&log.athlete_id) {
+            continue;
+        }
+        let pts = score_compact_log(&log, &base_points, &scalers);
         if pts > 0.0 {
             *daily_pts_by_aid
                 .entry(log.athlete_id)
                 .or_default()
+                .entry(log.tournament_date.clone())
+                .or_insert(0.0) += pts;
+            *daily_pts_by_date
                 .entry(log.tournament_date)
+                .or_default()
+                .entry(log.athlete_id)
                 .or_insert(0.0) += pts;
             *total_30d_by_aid.entry(log.athlete_id).or_insert(0.0) += pts;
         }
     }
 
     let rollovers = db
-        .prepare("SELECT tournament_date, winner_athlete_ids FROM daily_rollovers WHERE tournament_date >= ?1")
+        .prepare(
+            "SELECT tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json \
+             FROM daily_rollovers WHERE tournament_date >= ?1",
+        )
         .bind(&[JsValue::from_str(&since_30d)])?
         .all()
         .await?
         .results::<RolloverWinnerRow>()?;
-    let mut win_dates_by_aid: HashMap<i64, HashSet<String>> = HashMap::new();
-    for r in rollovers {
-        let ids: Vec<i64> = serde_json::from_str(&r.winner_athlete_ids).unwrap_or_default();
-        for id in ids {
-            win_dates_by_aid
-                .entry(id)
-                .or_default()
-                .insert(r.tournament_date.clone());
-        }
-    }
+    let (recorded_dates, mut win_dates_by_aid) = parse_recorded_rollovers(rollovers);
+    merge_inferred_past_wins(
+        &daily_pts_by_date,
+        &recorded_dates,
+        &today_str,
+        &mut win_dates_by_aid,
+    );
 
     let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
     let mut roster: Vec<RosterCardView> = athletes
@@ -343,18 +432,7 @@ async fn render_profile_detail(
         if log.entry_type == "exercise" {
             total_sets += 1;
         }
-        let pts = match log.entry_type.as_str() {
-            "quest" | "challenge" => log.reps,
-            _ => {
-                let bp = base_points.get(&log.item_name).copied().unwrap_or(0.0);
-                let sc = scalers
-                    .get(&(athlete_id, log.item_name.clone()))
-                    .copied()
-                    .flatten()
-                    .unwrap_or(0.0);
-                log.effective_reps * bp * sc
-            }
-        };
+        let pts = score_compact_log(log, &base_points, &scalers);
         if pts > 0.0 {
             *daily_points
                 .entry(log.tournament_date.clone())
@@ -397,21 +475,85 @@ async fn render_profile_detail(
         .map(|(_, p)| *p)
         .sum();
 
-    // Win dates
+    // Win dates for the 16-week heatmap: prefer authoritative `daily_rollovers`,
+    // and infer pre-import past winners from `activity_logs` where no rollover exists.
+    let heatmap_start_ymd = heatmap_start_date(today_date, HEATMAP_WEEKS)
+        .format("%Y-%m-%d")
+        .to_string();
     let rollovers = db
-        .prepare("SELECT tournament_date, winner_athlete_ids FROM daily_rollovers")
+        .prepare(
+            "SELECT tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json \
+             FROM daily_rollovers WHERE tournament_date >= ?1",
+        )
+        .bind(&[JsValue::from_str(&heatmap_start_ymd)])?
         .all()
         .await?
         .results::<RolloverWinnerRow>()?;
-    let mut win_dates: HashSet<String> = HashSet::new();
-    for r in rollovers {
-        let ids: Vec<i64> = serde_json::from_str(&r.winner_athlete_ids).unwrap_or_default();
-        if ids.contains(&athlete_id) {
-            win_dates.insert(r.tournament_date);
+    let (recorded_dates, mut win_dates_by_aid) = parse_recorded_rollovers(rollovers);
+
+    let candidate_dates: HashSet<String> = daily_points
+        .iter()
+        .filter(|(d, pts)| {
+            **pts > 0.0
+                && d.as_str() >= heatmap_start_ymd.as_str()
+                && d.as_str() < today_str.as_str()
+                && !recorded_dates.contains(d.as_str())
+        })
+        .map(|(d, _)| d.clone())
+        .collect();
+
+    if !candidate_dates.is_empty() {
+        let min_candidate = candidate_dates.iter().min().unwrap().as_str();
+        let max_candidate = candidate_dates.iter().max().unwrap().as_str();
+        let active_ids: HashSet<i64> = athletes.iter().map(|a| a.id).collect();
+        let window_logs = db
+            .prepare(
+                "SELECT tournament_date, athlete_id, entry_type, item_name, \
+                        SUM(reps) AS reps, SUM(effective_reps) AS effective_reps \
+                 FROM activity_logs \
+                 WHERE tournament_date >= ?1 AND tournament_date <= ?2 AND deleted_at IS NULL \
+                 GROUP BY tournament_date, athlete_id, entry_type, item_name",
+            )
+            .bind(&[
+                JsValue::from_str(min_candidate),
+                JsValue::from_str(max_candidate),
+            ])?
+            .all()
+            .await?
+            .results::<CompactLogRow>()?;
+
+        let mut daily_pts_by_date: HashMap<String, HashMap<i64, f64>> = HashMap::new();
+        for log in window_logs {
+            if !active_ids.contains(&log.athlete_id)
+                || !candidate_dates.contains(&log.tournament_date)
+            {
+                continue;
+            }
+            let pts = score_compact_log(&log, &base_points, &scalers);
+            if pts > 0.0 {
+                *daily_pts_by_date
+                    .entry(log.tournament_date)
+                    .or_default()
+                    .entry(log.athlete_id)
+                    .or_insert(0.0) += pts;
+            }
         }
+        merge_inferred_past_wins(
+            &daily_pts_by_date,
+            &recorded_dates,
+            &today_str,
+            &mut win_dates_by_aid,
+        );
     }
 
-    let heatmap_svg = render_activity_heatmap_svg(&daily_points, &win_dates, today_date, 16, daily_goal);
+    let win_dates = win_dates_by_aid.remove(&athlete_id).unwrap_or_default();
+    let heatmap_svg = render_activity_heatmap_svg(
+        &daily_points,
+        &win_dates,
+        today_date,
+        HEATMAP_WEEKS,
+        daily_goal,
+    );
 
     // Core max progression sparklines
     #[derive(Deserialize)]
@@ -694,4 +836,81 @@ pub async fn post_update_maxes(
         "ok",
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_recorded_rollovers_ignores_imported_watermark() {
+        let rollovers = vec![
+            RolloverWinnerRow {
+                tournament_date: "2026-12-15".into(),
+                winner_athlete_ids: "[]".into(),
+                winner_points: 0.0,
+                scores_snapshot_json: r#"{"imported": true}"#.into(),
+            },
+            RolloverWinnerRow {
+                tournament_date: "2026-12-16".into(),
+                winner_athlete_ids: "[2]".into(),
+                winner_points: 710.0,
+                scores_snapshot_json: r#"[{"athlete_id":2,"points":710.0,"winner":true}]"#.into(),
+            },
+            RolloverWinnerRow {
+                tournament_date: "2026-12-17".into(),
+                winner_athlete_ids: "[]".into(),
+                winner_points: 0.0,
+                scores_snapshot_json: r#"[{"athlete_id":1,"points":0.0,"winner":false}]"#.into(),
+            },
+        ];
+
+        let (recorded, wins) = parse_recorded_rollovers(rollovers);
+        assert!(!recorded.contains("2026-12-15"));
+        assert!(recorded.contains("2026-12-16"));
+        assert!(recorded.contains("2026-12-17"));
+        assert!(wins.get(&2).unwrap().contains("2026-12-16"));
+        assert!(!wins.contains_key(&1));
+    }
+
+    #[test]
+    fn test_merge_inferred_past_wins_respects_recorded_today_and_ties() {
+        let mut daily_pts_by_date: HashMap<String, HashMap<i64, f64>> = HashMap::new();
+        // Pre-import day with clear winner (athlete 1)
+        daily_pts_by_date.insert("2026-12-14".into(), HashMap::from([(1, 900.0), (2, 700.0)]));
+        // Imported watermark date (not in recorded_dates) with tie between 1 and 3
+        daily_pts_by_date.insert(
+            "2026-12-15".into(),
+            HashMap::from([(1, 800.0), (3, 800.0), (2, 500.0)]),
+        );
+        // Authoritative rollover date: should NOT be overwritten even if recomputed scores differ
+        daily_pts_by_date.insert("2026-12-16".into(), HashMap::from([(1, 999.0), (2, 710.0)]));
+        // Today: live day must NEVER be marked as a win
+        daily_pts_by_date.insert("2026-12-17".into(), HashMap::from([(1, 1200.0)]));
+
+        let recorded_dates = HashSet::from(["2026-12-16".to_string()]);
+        let mut win_dates_by_aid: HashMap<i64, HashSet<String>> =
+            HashMap::from([(2, HashSet::from(["2026-12-16".to_string()]))]);
+
+        merge_inferred_past_wins(
+            &daily_pts_by_date,
+            &recorded_dates,
+            "2026-12-17",
+            &mut win_dates_by_aid,
+        );
+
+        let w1 = win_dates_by_aid.get(&1).unwrap();
+        assert!(w1.contains("2026-12-14"));
+        assert!(w1.contains("2026-12-15"));
+        assert!(!w1.contains("2026-12-16"));
+        assert!(!w1.contains("2026-12-17"));
+
+        let w2 = win_dates_by_aid.get(&2).unwrap();
+        assert!(w2.contains("2026-12-16"));
+        assert_eq!(w2.len(), 1);
+
+        let w3 = win_dates_by_aid.get(&3).unwrap();
+        assert!(w3.contains("2026-12-15"));
+        assert_eq!(w3.len(), 1);
+    }
 }
