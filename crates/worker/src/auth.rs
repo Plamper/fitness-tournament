@@ -189,7 +189,10 @@ pub fn unauthenticated_response(req: &Request) -> Result<Response> {
         return Response::error("Unauthorized", 401);
     }
     let origin_url = req.url()?;
-    let port = origin_url.port().map(|p| format!(":{p}")).unwrap_or_default();
+    let port = origin_url
+        .port()
+        .map(|p| format!(":{p}"))
+        .unwrap_or_default();
     let login_url = Url::parse(&format!(
         "{}://{}{}/login",
         origin_url.scheme(),
@@ -311,11 +314,10 @@ async fn find_athlete_for_identity(
 async fn fetch_discovery(issuer: &str) -> Result<OidcDiscovery> {
     let base = issuer.trim_end_matches('/');
     let url = format!("{base}/.well-known/openid-configuration");
-    let mut resp = Fetch::Url(
-        Url::parse(&url).map_err(|e| worker::Error::RustError(e.to_string()))?,
-    )
-    .send()
-    .await?;
+    let mut resp =
+        Fetch::Url(Url::parse(&url).map_err(|e| worker::Error::RustError(e.to_string()))?)
+            .send()
+            .await?;
     if resp.status_code() >= 400 {
         return Err(worker::Error::RustError(format!(
             "OIDC discovery failed ({})",
@@ -627,10 +629,7 @@ pub async fn handle_dev_login(mut req: Request, env: Env, db: &D1Database) -> Re
         .get("athlete_id")
         .and_then(|s| s.parse().ok())
         .unwrap_or(1);
-    let role = form
-        .get("role")
-        .map(String::as_str)
-        .unwrap_or("organizer");
+    let role = form.get("role").map(String::as_str).unwrap_or("organizer");
 
     let rows = db
         .prepare(
@@ -653,13 +652,16 @@ pub async fn handle_dev_login(mut req: Request, env: Env, db: &D1Database) -> Re
         .unwrap_or_else(|| athlete.display_name.to_lowercase().replace(' ', "_"));
     if athlete.kanidm_sub.as_deref() != Some(&sub) {
         db.prepare("UPDATE athletes SET kanidm_sub = ?1 WHERE id = ?2")
-            .bind(&[JsValue::from_str(&sub), JsValue::from_f64(athlete.id as f64)])?
+            .bind(&[
+                JsValue::from_str(&sub),
+                JsValue::from_f64(athlete.id as f64),
+            ])?
             .run()
             .await?;
     }
 
-    let players_group =
-        env_str(&env, "KANIDM_PLAYERS_GROUP").unwrap_or_else(|| "fitness_tournament_players".into());
+    let players_group = env_str(&env, "KANIDM_PLAYERS_GROUP")
+        .unwrap_or_else(|| "fitness_tournament_players".into());
     let organizers_group = env_str(&env, "KANIDM_ORGANIZERS_GROUP")
         .unwrap_or_else(|| "fitness_tournament_organizers".into());
     let mut groups = vec![players_group];

@@ -5,6 +5,24 @@ members = [
   "crates/worker",
 ]
 
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused_extern_crates = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+explicit_iter_loop = "warn"
+inefficient_to_string = "warn"
+manual_let_else = "warn"
+needless_pass_by_ref_mut = "warn"
+redundant_clone = "warn"
+semicolon_if_nothing_returned = "warn"
+todo = "warn"
+unimplemented = "warn"
+uninlined_format_args = "warn"
+
 [profile.release]
 lto = true
 opt-level = "s"

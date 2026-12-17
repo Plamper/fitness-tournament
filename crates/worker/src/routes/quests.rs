@@ -194,7 +194,9 @@ async fn load_completions_and_ppl(
                 }
             }
             if let Some(aname) = name_by_id.get(&log.athlete_id) {
-                map.entry(log.item_name).or_default().push((*aname).to_string());
+                map.entry(log.item_name)
+                    .or_default()
+                    .push((*aname).to_string());
             }
         } else if log.entry_type == "exercise" && Some(log.athlete_id) == my_athlete_id {
             for cat in exercise_categories(scoring, &log.item_name) {
@@ -211,15 +213,19 @@ async fn load_completions_and_ppl(
     Ok((map, ppl, my_latest_log_by_quest))
 }
 
+struct ChallengeViewFeedback<'a> {
+    undo_athlete_override: Option<i64>,
+    flash_msg: Option<String>,
+    flash_kind: &'a str,
+}
+
 async fn load_challenge_view(
     db: &D1Database,
     slug: &str,
     today: &str,
     athletes: &[AthleteRow],
     my_athlete_id: Option<i64>,
-    undo_athlete_override: Option<i64>,
-    flash_msg: Option<String>,
-    flash_kind: &str,
+    feedback: ChallengeViewFeedback<'_>,
     scoring: &ScoringConfig,
 ) -> Result<Option<ChallengeView>> {
     let crows = db
@@ -283,13 +289,14 @@ async fn load_challenge_view(
         ),
     };
 
-    let undo_athlete_id = undo_athlete_override
+    let undo_athlete_id = feedback
+        .undo_athlete_override
         .filter(|aid| {
             participants
                 .iter()
                 .any(|p| p.athlete_id == *aid && p.logged_today)
         })
-        .or_else(|| if my_logged_today { my_athlete_id } else { None });
+        .or(if my_logged_today { my_athlete_id } else { None });
 
     Ok(Some(ChallengeView {
         slug: c.slug,
@@ -300,8 +307,8 @@ async fn load_challenge_view(
         undo_athlete_id,
         my_next_day,
         my_next_points_fmt,
-        flash_msg,
-        flash_kind: flash_kind.to_string(),
+        flash_msg: feedback.flash_msg,
+        flash_kind: feedback.flash_kind.to_string(),
     }))
 }
 
@@ -348,11 +355,8 @@ async fn render_quests_counter_oob(
         })
         .collect();
     let serial = date_to_excel_serial(today).unwrap_or(46372);
-    let chosen_ids = select_daily_variable_quests(
-        &refs,
-        serial,
-        scoring.settings.daily_variable_quests_count,
-    );
+    let chosen_ids =
+        select_daily_variable_quests(&refs, serial, scoring.settings.daily_variable_quests_count);
     let random_total = chosen_ids.len();
     let random_done = chosen_ids
         .iter()
@@ -391,14 +395,11 @@ pub async fn get_quests(req: Request, db: &D1Database, user: &AuthUser) -> Resul
         .await?
         .results::<QuestRow>()?;
 
-    let requested_id = req
-        .url()
-        .ok()
-        .and_then(|u| {
-            u.query_pairs()
-                .find(|(k, _)| k == "athlete_id")
-                .and_then(|(_, v)| v.parse::<i64>().ok())
-        });
+    let requested_id = req.url().ok().and_then(|u| {
+        u.query_pairs()
+            .find(|(k, _)| k == "athlete_id")
+            .and_then(|(_, v)| v.parse::<i64>().ok())
+    });
     let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
     let view_athlete_id = if user.is_organizer {
         requested_id
@@ -442,11 +443,8 @@ pub async fn get_quests(req: Request, db: &D1Database, user: &AuthUser) -> Resul
         })
         .collect();
     let serial = date_to_excel_serial(&today).unwrap_or(46372);
-    let chosen_ids = select_daily_variable_quests(
-        &refs,
-        serial,
-        scoring.settings.daily_variable_quests_count,
-    );
+    let chosen_ids =
+        select_daily_variable_quests(&refs, serial, scoring.settings.daily_variable_quests_count);
     let variable_quests: Vec<QuestCardView> = chosen_ids
         .iter()
         .filter_map(|id| variable_pool.iter().find(|q| q.id == *id))
@@ -480,9 +478,11 @@ pub async fn get_quests(req: Request, db: &D1Database, user: &AuthUser) -> Resul
         &today,
         &athletes,
         view_athlete_id,
-        None,
-        None,
-        "ok",
+        ChallengeViewFeedback {
+            undo_athlete_override: None,
+            flash_msg: None,
+            flash_kind: "ok",
+        },
         &scoring,
     )
     .await?;
@@ -613,7 +613,10 @@ pub async fn post_claim_quest(
             .find(|a| a.id == athlete_id)
             .map(|a| a.display_name.as_str())
             .unwrap_or("Athlete");
-        flash_msg = Some(format!("Claimed +{} pts for {}", quest.points, athlete_name));
+        flash_msg = Some(format!(
+            "Claimed +{} pts for {}",
+            quest.points, athlete_name
+        ));
     }
 
     let scoring = load_scoring_config(db).await?;
@@ -654,7 +657,9 @@ pub async fn post_claim_quest(
 
     let mut oob = status_oob;
     oob.push('\n');
-    oob.push_str(&render_quests_counter_oob(db, &today, &completions, target_name, &scoring).await?);
+    oob.push_str(
+        &render_quests_counter_oob(db, &today, &completions, target_name, &scoring).await?,
+    );
 
     let tpl = QuestCardPartial {
         q: card,
@@ -824,7 +829,12 @@ pub async fn post_log_challenge_day(
         .await?
         .results::<ChallengeRow>()?;
     let Some(challenge) = crows.into_iter().next() else {
-        return render_error(Some(user), 404, "Challenge Not Found", "Challenge not found.");
+        return render_error(
+            Some(user),
+            404,
+            "Challenge Not Found",
+            "Challenge not found.",
+        );
     };
 
     let prows = db
@@ -895,9 +905,11 @@ pub async fn post_log_challenge_day(
         &today,
         &athletes,
         Some(athlete_id),
-        Some(athlete_id),
-        flash_msg,
-        "ok",
+        ChallengeViewFeedback {
+            undo_athlete_override: Some(athlete_id),
+            flash_msg,
+            flash_kind: "ok",
+        },
         &scoring,
     )
     .await?
@@ -949,7 +961,12 @@ pub async fn post_undo_challenge_day(
         .await?
         .results::<ChallengeRow>()?;
     let Some(challenge) = crows.into_iter().next() else {
-        return render_error(Some(user), 404, "Challenge Not Found", "Challenge not found.");
+        return render_error(
+            Some(user),
+            404,
+            "Challenge Not Found",
+            "Challenge not found.",
+        );
     };
 
     let today = today_berlin();
@@ -976,7 +993,10 @@ pub async fn post_undo_challenge_day(
 
     let flash_msg = if let Some(row) = latest_rows.first() {
         db.prepare("UPDATE activity_logs SET deleted_at = ?1 WHERE id = ?2 AND deleted_at IS NULL")
-            .bind(&[JsValue::from_str(&now_iso), JsValue::from_f64(row.id as f64)])?
+            .bind(&[
+                JsValue::from_str(&now_iso),
+                JsValue::from_f64(row.id as f64),
+            ])?
             .run()
             .await?;
 
@@ -1030,9 +1050,11 @@ pub async fn post_undo_challenge_day(
         &today,
         &athletes,
         Some(athlete_id),
-        None,
-        flash_msg,
-        "accent",
+        ChallengeViewFeedback {
+            undo_athlete_override: None,
+            flash_msg,
+            flash_kind: "accent",
+        },
         &scoring,
     )
     .await?

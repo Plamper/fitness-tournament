@@ -98,11 +98,7 @@ pub fn render_html<T: Template>(tpl: &T, status: u16) -> Result<Response> {
     render_html_with_oob(tpl, "", status)
 }
 
-pub fn render_html_with_oob<T: Template>(
-    tpl: &T,
-    oob_html: &str,
-    status: u16,
-) -> Result<Response> {
+pub fn render_html_with_oob<T: Template>(tpl: &T, oob_html: &str, status: u16) -> Result<Response> {
     let mut html = tpl
         .render()
         .map_err(|e| worker::Error::RustError(format!("Template render error: {e}")))?;
@@ -113,7 +109,9 @@ pub fn render_html_with_oob<T: Template>(
     let headers = Headers::new();
     headers.set("Content-Type", "text/html; charset=utf-8")?;
     headers.set("Cache-Control", "no-store")?;
-    Ok(Response::from_html(html)?.with_headers(headers).with_status(status))
+    Ok(Response::from_html(html)?
+        .with_headers(headers)
+        .with_status(status))
 }
 
 pub fn render_error(

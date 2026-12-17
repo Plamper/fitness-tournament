@@ -176,7 +176,9 @@ async fn load_referenced_exercise_names(
     }
 
     let log_names = db
-        .prepare("SELECT DISTINCT item_name AS name FROM activity_logs WHERE entry_type = 'exercise'")
+        .prepare(
+            "SELECT DISTINCT item_name AS name FROM activity_logs WHERE entry_type = 'exercise'",
+        )
         .all()
         .await?
         .results::<NameRow>()?;
@@ -242,10 +244,7 @@ async fn render_scoring_admin(
             id: ex.id,
             name: ex.name.clone(),
             is_fixed: ex.base_points_mode == BasePointsMode::Fixed,
-            fixed_base_points: ex
-                .fixed_base_points
-                .map(fmt_input_f64)
-                .unwrap_or_default(),
+            fixed_base_points: ex.fixed_base_points.map(fmt_input_f64).unwrap_or_default(),
             has_push: ex.categories.contains(&MovementCategory::Push),
             has_pull: ex.categories.contains(&MovementCategory::Pull),
             has_legs: ex.categories.contains(&MovementCategory::Legs),
@@ -273,10 +272,7 @@ async fn render_scoring_admin(
             base_exercise: ex.base_exercise.clone().unwrap_or_default(),
             variation_scaler: fmt_input_f64(ex.variation_scaler),
             secondary_base_exercise: ex.secondary_base_exercise.clone().unwrap_or_default(),
-            secondary_weight: ex
-                .secondary_weight
-                .map(fmt_input_f64)
-                .unwrap_or_default(),
+            secondary_weight: ex.secondary_weight.map(fmt_input_f64).unwrap_or_default(),
             has_push: ex.categories.contains(&MovementCategory::Push),
             has_pull: ex.categories.contains(&MovementCategory::Pull),
             has_legs: ex.categories.contains(&MovementCategory::Legs),
@@ -569,7 +565,10 @@ pub async fn post_add_exercise(
                 return render_scoring_admin(
                     db,
                     user,
-                    Some("Secondary weight must be > 0 when a secondary base exercise is selected.".to_string()),
+                    Some(
+                        "Secondary weight must be > 0 when a secondary base exercise is selected."
+                            .to_string(),
+                    ),
                     "error",
                 )
                 .await;
@@ -641,7 +640,9 @@ pub async fn post_update_exercise(
         return render_scoring_admin(
             db,
             user,
-            Some(format!("Another exercise named \"{new_name}\" already exists.")),
+            Some(format!(
+                "Another exercise named \"{new_name}\" already exists."
+            )),
             "error",
         )
         .await;
@@ -725,7 +726,10 @@ pub async fn post_update_exercise(
                 return render_scoring_admin(
                     db,
                     user,
-                    Some("Secondary weight must be > 0 when a secondary base exercise is selected.".to_string()),
+                    Some(
+                        "Secondary weight must be > 0 when a secondary base exercise is selected."
+                            .to_string(),
+                    ),
                     "error",
                 )
                 .await;
@@ -797,7 +801,13 @@ pub async fn post_toggle_exercise(
         .bind(&[JsValue::from_f64(exercise_id as f64)])?
         .run()
         .await?;
-    render_scoring_admin(db, user, Some(format!("Toggled exercise #{exercise_id}.")), "ok").await
+    render_scoring_admin(
+        db,
+        user,
+        Some(format!("Toggled exercise #{exercise_id}.")),
+        "ok",
+    )
+    .await
 }
 
 pub async fn post_delete_exercise(
@@ -1004,7 +1014,13 @@ pub async fn post_update_modifier(
     .run()
     .await?;
 
-    render_scoring_admin(db, user, Some(format!("Updated modifier \"{name}\".")), "ok").await
+    render_scoring_admin(
+        db,
+        user,
+        Some(format!("Updated modifier \"{name}\".")),
+        "ok",
+    )
+    .await
 }
 
 pub async fn post_toggle_modifier(

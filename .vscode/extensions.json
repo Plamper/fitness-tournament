@@ -1,0 +1,9 @@
+{
+  "recommendations": [
+    "rust-lang.rust-analyzer",
+    "cordx56.rustowl-vscode",
+    "mkhl.direnv",
+    "tamasfe.even-better-toml",
+    "editorconfig.editorconfig"
+  ]
+}

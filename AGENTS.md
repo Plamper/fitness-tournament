@@ -91,11 +91,19 @@ Important formula rules preserved from `Fitness Tournament.xlsx`:
 ## 6. Common Commands
 
 ```bash
-# Enter Nix dev environment (Rust wasm32, worker-build 0.9, wasm-bindgen-cli 0.2.130, binaryen, wrangler, sqlite, python3)
+# Enter Nix dev environment (Rust + rust-src + rust-analyzer + rustowl + wasm32 + worker-build + wrangler)
 nix develop
 
-# Run scoring formula parity tests
-nix develop --command cargo test -p fitness-scoring
+# Check formatting & Clippy lints (host + wasm32)
+nix develop --command cargo fmt --all -- --check
+nix develop --command cargo clippy --workspace --all-targets -- -D warnings
+nix develop --command cargo clippy -p fitness-worker --target wasm32-unknown-unknown -- -D warnings
+
+# Run all workspace unit tests (scoring + worker)
+nix develop --command cargo test --workspace
+
+# Check RustOwl ownership/lifetime analysis availability
+nix develop --command rustowl check
 
 # Build production Worker WASM bundle
 nix develop --command worker-build --release crates/worker

@@ -24,7 +24,10 @@ struct ExistsRow {
 /// Idempotently compute daily winners, daily goals met, and streaks for `tournament_date`.
 /// Note: Because `athletes.wins`, `daily_goals_met`, and `current_streak` are cumulative counters,
 /// cron skips dates already present in `daily_rollovers`.
-pub async fn run_rollover_for_date(db: &D1Database, tournament_date: &str) -> Result<RolloverSummary> {
+pub async fn run_rollover_for_date(
+    db: &D1Database,
+    tournament_date: &str,
+) -> Result<RolloverSummary> {
     let existing = db
         .prepare("SELECT tournament_date FROM daily_rollovers WHERE tournament_date = ?1 LIMIT 1")
         .bind(&[JsValue::from_str(tournament_date)])?
@@ -103,7 +106,10 @@ pub async fn run_rollover_for_date(db: &D1Database, tournament_date: &str) -> Re
                 db.prepare(
                     "UPDATE athletes SET wins = wins + ?1, current_streak = 0 WHERE id = ?2",
                 )
-                .bind(&[JsValue::from_f64(win_inc as f64), JsValue::from_f64(a.id as f64)])?,
+                .bind(&[
+                    JsValue::from_f64(win_inc as f64),
+                    JsValue::from_f64(a.id as f64),
+                ])?,
             );
         }
     }

@@ -212,7 +212,12 @@ pub async fn post_hall_of_fame(
     .run()
     .await?;
 
-    render_hof(db, user, Some(format!("Added \"{title}\" to Hall of Fame."))).await
+    render_hof(
+        db,
+        user,
+        Some(format!("Added \"{title}\" to Hall of Fame.")),
+    )
+    .await
 }
 
 pub async fn delete_hall_of_fame(

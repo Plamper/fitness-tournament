@@ -209,18 +209,110 @@ impl Default for ScoringConfig {
         };
 
         let exercises = vec![
-            core(1, "Push-ups", BasePointsMode::Dynamic, None, &[MovementCategory::Push], 1),
-            core(2, "Dips", BasePointsMode::Fixed, Some(9.5), &[MovementCategory::Push], 2),
-            core(3, "Pike Push-ups", BasePointsMode::Fixed, Some(9.0), &[MovementCategory::Push], 3),
-            core(4, "Pull-ups", BasePointsMode::Dynamic, None, &[MovementCategory::Pull], 4),
-            core(5, "Chin-ups", BasePointsMode::Fixed, Some(8.0), &[MovementCategory::Pull], 5),
-            core(6, "Squats", BasePointsMode::Dynamic, None, &[MovementCategory::Legs], 6),
-            core(7, "Knee Raises", BasePointsMode::Dynamic, None, &[MovementCategory::Core], 7),
-            core(8, "Hang (sec)", BasePointsMode::Dynamic, None, &[MovementCategory::Pull], 8),
-            var(9, "Archer Push-ups", "Push-ups", 3.0, None, None, &[MovementCategory::Push], 11),
-            var(10, "Calf Raises", "Squats", 0.4, None, None, &[MovementCategory::Legs], 12),
-            var(11, "Cossack Squat", "Squats", 1.5, None, None, &[MovementCategory::Legs], 13),
-            var(12, "Leg Raises", "Knee Raises", 2.2, None, None, &[MovementCategory::Core], 14),
+            core(
+                1,
+                "Push-ups",
+                BasePointsMode::Dynamic,
+                None,
+                &[MovementCategory::Push],
+                1,
+            ),
+            core(
+                2,
+                "Dips",
+                BasePointsMode::Fixed,
+                Some(9.5),
+                &[MovementCategory::Push],
+                2,
+            ),
+            core(
+                3,
+                "Pike Push-ups",
+                BasePointsMode::Fixed,
+                Some(9.0),
+                &[MovementCategory::Push],
+                3,
+            ),
+            core(
+                4,
+                "Pull-ups",
+                BasePointsMode::Dynamic,
+                None,
+                &[MovementCategory::Pull],
+                4,
+            ),
+            core(
+                5,
+                "Chin-ups",
+                BasePointsMode::Fixed,
+                Some(8.0),
+                &[MovementCategory::Pull],
+                5,
+            ),
+            core(
+                6,
+                "Squats",
+                BasePointsMode::Dynamic,
+                None,
+                &[MovementCategory::Legs],
+                6,
+            ),
+            core(
+                7,
+                "Knee Raises",
+                BasePointsMode::Dynamic,
+                None,
+                &[MovementCategory::Core],
+                7,
+            ),
+            core(
+                8,
+                "Hang (sec)",
+                BasePointsMode::Dynamic,
+                None,
+                &[MovementCategory::Pull],
+                8,
+            ),
+            var(
+                9,
+                "Archer Push-ups",
+                "Push-ups",
+                3.0,
+                None,
+                None,
+                &[MovementCategory::Push],
+                11,
+            ),
+            var(
+                10,
+                "Calf Raises",
+                "Squats",
+                0.4,
+                None,
+                None,
+                &[MovementCategory::Legs],
+                12,
+            ),
+            var(
+                11,
+                "Cossack Squat",
+                "Squats",
+                1.5,
+                None,
+                None,
+                &[MovementCategory::Legs],
+                13,
+            ),
+            var(
+                12,
+                "Leg Raises",
+                "Knee Raises",
+                2.2,
+                None,
+                None,
+                &[MovementCategory::Core],
+                14,
+            ),
             var(
                 13,
                 "Muscle-ups",
@@ -231,11 +323,56 @@ impl Default for ScoringConfig {
                 &[MovementCategory::Pull, MovementCategory::Push],
                 15,
             ),
-            var(14, "Pistol Squat", "Squats", 7.0, None, None, &[MovementCategory::Legs], 16),
-            var(15, "Pseudo Planch PU", "Push-ups", 3.0, None, None, &[MovementCategory::Push], 17),
-            var(16, "Single-Leg Bridge", "Squats", 2.0, None, None, &[MovementCategory::Legs], 18),
-            var(17, "Wall Handstand PU", "Pike Push-ups", 3.0, None, None, &[MovementCategory::Push], 19),
-            var(18, "Wide Inverted Row", "Pull-ups", 1.0, None, None, &[MovementCategory::Pull], 20),
+            var(
+                14,
+                "Pistol Squat",
+                "Squats",
+                7.0,
+                None,
+                None,
+                &[MovementCategory::Legs],
+                16,
+            ),
+            var(
+                15,
+                "Pseudo Planch PU",
+                "Push-ups",
+                3.0,
+                None,
+                None,
+                &[MovementCategory::Push],
+                17,
+            ),
+            var(
+                16,
+                "Single-Leg Bridge",
+                "Squats",
+                2.0,
+                None,
+                None,
+                &[MovementCategory::Legs],
+                18,
+            ),
+            var(
+                17,
+                "Wall Handstand PU",
+                "Pike Push-ups",
+                3.0,
+                None,
+                None,
+                &[MovementCategory::Push],
+                19,
+            ),
+            var(
+                18,
+                "Wide Inverted Row",
+                "Pull-ups",
+                1.0,
+                None,
+                None,
+                &[MovementCategory::Pull],
+                20,
+            ),
         ];
 
         let modifiers = vec![
@@ -371,7 +508,7 @@ impl ScoringConfig {
             .iter()
             .filter(|m| lower.contains(&m.name.to_ascii_lowercase()))
             .collect();
-        candidates.sort_by(|a, b| b.name.len().cmp(&a.name.len()));
+        candidates.sort_by_key(|a| std::cmp::Reverse(a.name.len()));
         candidates.into_iter().next()
     }
 
@@ -810,7 +947,11 @@ pub fn select_daily_variable_quests(
         })
         .collect();
     scored.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    scored.into_iter().take(count).map(|(_, _, id)| id).collect()
+    scored
+        .into_iter()
+        .take(count)
+        .map(|(_, _, id)| id)
+        .collect()
 }
 
 /// Compute points awarded for completing `day_number` (1-indexed) of `100 Days of Burpees`.
@@ -915,12 +1056,18 @@ mod tests {
             // Push-ups, Dips, Pike Push-ups, Pull-ups, Chin-ups, Squats, Knee Raises, Hang (sec)
             ("Seb", [45.0, 24.0, 13.0, 25.0, 24.0, 110.0, 32.0, 80.0]),
             ("Oliver", [52.0, 32.0, 16.0, 25.0, 28.0, 130.0, 60.0, 92.0]),
-            ("Fabian P", [62.0, 22.0, 22.0, 14.0, 10.0, 132.0, 28.0, 71.0]),
+            (
+                "Fabian P",
+                [62.0, 22.0, 22.0, 14.0, 10.0, 132.0, 28.0, 71.0],
+            ),
             ("Felix P", [58.0, 34.0, 26.0, 19.0, 16.0, 200.0, 34.0, 75.0]),
             ("Nikolai", [31.0, 9.0, 6.0, 17.0, 16.0, 101.0, 15.0, 142.0]),
             ("Leon", [50.0, 20.0, 19.0, 18.0, 20.0, 140.0, 23.0, 56.0]),
             ("Paul", [33.0, 8.0, 1.0, 4.0, 4.0, 100.0, 20.0, 40.0]),
-            ("Fabian K", [40.0, 12.0, 10.0, 11.0, 11.0, 50.0, 30.0, 120.0]),
+            (
+                "Fabian K",
+                [40.0, 12.0, 10.0, 11.0, 11.0, 50.0, 30.0, 120.0],
+            ),
             ("Alex", [-1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0]),
             ("Marduk", [26.0, 20.0, -1.0, 7.0, 5.0, 121.0, 20.0, 21.0]),
             ("Ecki", [42.0, -1.0, -1.0, 7.0, -1.0, 100.0, -1.0, -1.0]),
@@ -931,7 +1078,10 @@ mod tests {
                 let mut maxes = HashMap::new();
                 for (c_idx, core_name) in FIXTURE_CORE_NAMES.iter().enumerate() {
                     let v = vals[c_idx];
-                    maxes.insert((*core_name).to_string(), if v > 0.0 { Some(v) } else { None });
+                    maxes.insert(
+                        (*core_name).to_string(),
+                        if v > 0.0 { Some(v) } else { None },
+                    );
                 }
                 AthleteMaxes {
                     athlete_id: (idx + 1) as i64,
@@ -1087,10 +1237,7 @@ mod tests {
             })
             .collect();
         let chosen = select_daily_variable_quests(&quests, 46372, 4);
-        let chosen_names: Vec<&str> = chosen
-            .iter()
-            .map(|id| names[(*id - 1) as usize])
-            .collect();
+        let chosen_names: Vec<&str> = chosen.iter().map(|id| names[(*id - 1) as usize]).collect();
         assert_eq!(
             chosen_names,
             vec![
@@ -1277,13 +1424,14 @@ mod tests {
     #[test]
     fn test_disabled_exercise_excluded_from_active_but_scores_history() {
         let mut cfg = ScoringConfig::default();
-        let squats = cfg.exercises.iter_mut().find(|e| e.name == "Squats").unwrap();
+        let squats = cfg
+            .exercises
+            .iter_mut()
+            .find(|e| e.name == "Squats")
+            .unwrap();
         squats.is_active = false;
 
-        assert!(!cfg
-            .active_exercises()
-            .iter()
-            .any(|e| e.name == "Squats"));
+        assert!(!cfg.active_exercises().iter().any(|e| e.name == "Squats"));
 
         let athletes = fixture_athletes();
         let bp = compute_base_points(&cfg, &athletes);

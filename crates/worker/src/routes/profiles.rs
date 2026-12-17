@@ -7,9 +7,7 @@ use crate::db::{
 use crate::routes::{render_error, render_html, NavContext};
 use askama::Template;
 use chrono::{Duration, NaiveDate};
-use fitness_scoring::{
-    compute_base_points, compute_personal_scalers, points_per_exercise_display,
-};
+use fitness_scoring::{compute_base_points, compute_personal_scalers, points_per_exercise_display};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use wasm_bindgen::JsValue;
@@ -345,10 +343,12 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
             let am = maxes_map.get(&a.id);
             let max_cells = active_core_names
                 .iter()
-                .map(|ex| match am.and_then(|m| m.get(ex.as_str()).copied().flatten()) {
-                    Some(v) => fmt_rounded(v),
-                    None => "—".to_string(),
-                })
+                .map(
+                    |ex| match am.and_then(|m| m.get(ex.as_str()).copied().flatten()) {
+                        Some(v) => fmt_rounded(v),
+                        None => "—".to_string(),
+                    },
+                )
                 .collect();
             ProfileRowView {
                 id: a.id,
@@ -618,7 +618,9 @@ async fn render_profile_detail(
             SparkCardView {
                 exercise_id: ex.id,
                 exercise: ex.name.clone(),
-                current_fmt: current.map(fmt_rounded).unwrap_or_else(|| "unset".to_string()),
+                current_fmt: current
+                    .map(fmt_rounded)
+                    .unwrap_or_else(|| "unset".to_string()),
                 input_value: current.map(fmt_num).unwrap_or_default(),
                 delta_label,
                 sparkline_svg: render_sparkline_svg(&pts),
@@ -644,7 +646,9 @@ async fn render_profile_detail(
                 CheatSheetRow {
                     exercise: ex.name.clone(),
                     base_pts_fmt: fmt_num(bp),
-                    scaler_fmt: sc.map(|s| format!("{s:.2}x")).unwrap_or_else(|| "—".to_string()),
+                    scaler_fmt: sc
+                        .map(|s| format!("{s:.2}x"))
+                        .unwrap_or_else(|| "—".to_string()),
                     pts_per_rep_fmt: if ppr >= 0.0 {
                         fmt_num(ppr)
                     } else {
@@ -657,8 +661,7 @@ async fn render_profile_detail(
     cheat_items.sort_by(|a, b| b.0.total_cmp(&a.0));
     let cheat_sheet = cheat_items.into_iter().map(|(_, row)| row).collect();
 
-    let can_edit =
-        user.is_organizer || user.athlete.as_ref().map(|a| a.id) == Some(athlete_id);
+    let can_edit = user.is_organizer || user.athlete.as_ref().map(|a| a.id) == Some(athlete_id);
 
     #[derive(Deserialize)]
     struct IdRow {
@@ -762,7 +765,10 @@ pub async fn post_update_maxes(
                         user,
                         target_id,
                         vec![],
-                        Some(format!("Invalid max value for {}. Leave blank or enter a positive number.", ex.name)),
+                        Some(format!(
+                            "Invalid max value for {}. Leave blank or enter a positive number.",
+                            ex.name
+                        )),
                         "error",
                     )
                     .await;
@@ -824,18 +830,13 @@ pub async fn post_update_maxes(
     let flash = if updated_count == 0 {
         "No changes detected.".to_string()
     } else {
-        format!("Updated {} max(es) for {}.", updated_count, athlete.display_name)
+        format!(
+            "Updated {} max(es) for {}.",
+            updated_count, athlete.display_name
+        )
     };
 
-    render_profile_detail(
-        db,
-        user,
-        target_id,
-        beaten,
-        Some(flash),
-        "ok",
-    )
-    .await
+    render_profile_detail(db, user, target_id, beaten, Some(flash), "ok").await
 }
 
 #[cfg(test)]

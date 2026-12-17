@@ -275,8 +275,8 @@ pub async fn delete_log(
     };
 
     let today = today_berlin();
-    let is_owner_today =
-        user.athlete.as_ref().map(|a| a.id) == Some(target.athlete_id) && target.tournament_date == today;
+    let is_owner_today = user.athlete.as_ref().map(|a| a.id) == Some(target.athlete_id)
+        && target.tournament_date == today;
     if !user.is_organizer && !is_owner_today {
         return render_error(
             Some(user),
@@ -288,7 +288,10 @@ pub async fn delete_log(
 
     let now_iso = now_utc_iso();
     db.prepare("UPDATE activity_logs SET deleted_at = ?1 WHERE id = ?2")
-        .bind(&[JsValue::from_str(&now_iso), JsValue::from_f64(log_id as f64)])?
+        .bind(&[
+            JsValue::from_str(&now_iso),
+            JsValue::from_f64(log_id as f64),
+        ])?
         .run()
         .await?;
 

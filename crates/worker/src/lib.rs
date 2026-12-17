@@ -60,7 +60,9 @@ async fn serve_public_asset(req: Request, env: &Env, path: &str) -> Result<Respo
             return Ok(Response::empty()?.with_headers(headers).with_status(200));
         }
         let body = resp.bytes().await?;
-        return Ok(Response::from_bytes(body)?.with_headers(headers).with_status(200));
+        return Ok(Response::from_bytes(body)?
+            .with_headers(headers)
+            .with_status(200));
     }
 
     Ok(resp)
@@ -77,11 +79,11 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
     // 2. Auth endpoints (always accessible)
     let db = env.d1("DB")?;
     match (req.method(), path.as_str()) {
-        (worker::Method::Get, "/auth/login") => return handle_oidc_login(req, env).await,
-        (worker::Method::Get, "/auth/callback") => return handle_oidc_callback(req, env, &db).await,
-        (worker::Method::Post, "/auth/logout") => return handle_logout(req, &db).await,
-        (worker::Method::Post, "/auth/dev-login") => return handle_dev_login(req, env, &db).await,
-        (worker::Method::Get, "/login") => {
+        (Method::Get, "/auth/login") => return handle_oidc_login(req, env).await,
+        (Method::Get, "/auth/callback") => return handle_oidc_callback(req, env, &db).await,
+        (Method::Post, "/auth/logout") => return handle_logout(req, &db).await,
+        (Method::Post, "/auth/dev-login") => return handle_dev_login(req, env, &db).await,
+        (Method::Get, "/login") => {
             if let Some(user) = resolve_session_user(&req, &env, &db).await? {
                 if user.is_player {
                     let u = req.url()?;
@@ -131,94 +133,76 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
     let trimmed = path.trim_end_matches('/');
     let trimmed = if trimmed.is_empty() { "/" } else { trimmed };
     match (req.method(), trimmed) {
-        (worker::Method::Get, "/") => routes::dashboard::get_dashboard(req, &db, &user).await,
-        (worker::Method::Get, "/partials/log-form") => {
+        (Method::Get, "/") => routes::dashboard::get_dashboard(req, &db, &user).await,
+        (Method::Get, "/partials/log-form") => {
             routes::dashboard::get_log_form_partial(req, &db, &user).await
         }
-        (worker::Method::Post, "/partials/preview") => {
+        (Method::Post, "/partials/preview") => {
             routes::dashboard::post_preview(req, &db, &user).await
         }
-        (worker::Method::Post, "/sets") => routes::dashboard::post_log_set(req, &db, &user).await,
-        (worker::Method::Post, "/sets/undo") => {
-            routes::dashboard::post_undo_sets(req, &db, &user).await
-        }
+        (Method::Post, "/sets") => routes::dashboard::post_log_set(req, &db, &user).await,
+        (Method::Post, "/sets/undo") => routes::dashboard::post_undo_sets(req, &db, &user).await,
 
-        (worker::Method::Get, "/quests") => routes::quests::get_quests(req, &db, &user).await,
-        (worker::Method::Post, p)
-            if p.starts_with("/quests/") && p.ends_with("/claim") =>
-        {
-            let id_str = p
-                .trim_start_matches("/quests/")
-                .trim_end_matches("/claim");
+        (Method::Get, "/quests") => routes::quests::get_quests(req, &db, &user).await,
+        (Method::Post, p) if p.starts_with("/quests/") && p.ends_with("/claim") => {
+            let id_str = p.trim_start_matches("/quests/").trim_end_matches("/claim");
             routes::quests::post_claim_quest(req, &db, &user, id_str).await
         }
-        (worker::Method::Post, p)
-            if p.starts_with("/quests/") && p.ends_with("/undo") =>
-        {
-            let id_str = p
-                .trim_start_matches("/quests/")
-                .trim_end_matches("/undo");
+        (Method::Post, p) if p.starts_with("/quests/") && p.ends_with("/undo") => {
+            let id_str = p.trim_start_matches("/quests/").trim_end_matches("/undo");
             routes::quests::post_undo_quest(req, &db, &user, id_str).await
         }
-        (worker::Method::Post, p)
-            if p.starts_with("/challenges/") && p.ends_with("/log-day") =>
-        {
+        (Method::Post, p) if p.starts_with("/challenges/") && p.ends_with("/log-day") => {
             let slug = p
                 .trim_start_matches("/challenges/")
                 .trim_end_matches("/log-day");
             routes::quests::post_log_challenge_day(req, &db, &user, slug).await
         }
-        (worker::Method::Post, p)
-            if p.starts_with("/challenges/") && p.ends_with("/undo-day") =>
-        {
+        (Method::Post, p) if p.starts_with("/challenges/") && p.ends_with("/undo-day") => {
             let slug = p
                 .trim_start_matches("/challenges/")
                 .trim_end_matches("/undo-day");
             routes::quests::post_undo_challenge_day(req, &db, &user, slug).await
         }
 
-        (worker::Method::Get, "/profiles") => routes::profiles::get_profiles(req, &db, &user).await,
-        (worker::Method::Get, p) if p.starts_with("/profiles/") => {
+        (Method::Get, "/profiles") => routes::profiles::get_profiles(req, &db, &user).await,
+        (Method::Get, p) if p.starts_with("/profiles/") => {
             let id_str = p.trim_start_matches("/profiles/");
             routes::profiles::get_profile_detail(&db, &user, id_str).await
         }
-        (worker::Method::Post, "/profiles/maxes") => {
+        (Method::Post, "/profiles/maxes") => {
             routes::profiles::post_update_maxes(req, &db, &user).await
         }
 
-        (worker::Method::Get, "/logs") => routes::logs::get_logs(req, &db, &user).await,
-        (worker::Method::Get, "/partials/logs") => {
-            routes::logs::get_logs_partial(req, &db, &user).await
-        }
-        (worker::Method::Delete, p) if p.starts_with("/logs/") => {
+        (Method::Get, "/logs") => routes::logs::get_logs(req, &db, &user).await,
+        (Method::Get, "/partials/logs") => routes::logs::get_logs_partial(req, &db, &user).await,
+        (Method::Delete, p) if p.starts_with("/logs/") => {
             let id_str = p.trim_start_matches("/logs/");
             routes::logs::delete_log(req, &db, &user, id_str).await
         }
 
-        (worker::Method::Get, "/hall-of-fame") => {
-            routes::hall_of_fame::get_hall_of_fame(&db, &user).await
-        }
-        (worker::Method::Post, "/hall-of-fame") => {
+        (Method::Get, "/hall-of-fame") => routes::hall_of_fame::get_hall_of_fame(&db, &user).await,
+        (Method::Post, "/hall-of-fame") => {
             routes::hall_of_fame::post_hall_of_fame(req, &db, &user).await
         }
-        (worker::Method::Delete, p) if p.starts_with("/hall-of-fame/") => {
+        (Method::Delete, p) if p.starts_with("/hall-of-fame/") => {
             let id_str = p.trim_start_matches("/hall-of-fame/");
             routes::hall_of_fame::delete_hall_of_fame(&db, &user, id_str).await
         }
 
-        (worker::Method::Get, "/rules") => routes::rules::get_rules(&db, &user).await,
+        (Method::Get, "/rules") => routes::rules::get_rules(&db, &user).await,
 
-        (worker::Method::Get, "/admin") => routes::admin::get_admin(&req, &env, &db, &user).await,
-        (worker::Method::Get, "/admin/scoring") => {
+        (Method::Get, "/admin") => routes::admin::get_admin(&req, &env, &db, &user).await,
+        (Method::Get, "/admin/scoring") => {
             routes::scoring_admin::get_scoring_admin(&db, &user).await
         }
-        (worker::Method::Post, "/admin/scoring/settings") => {
+        (Method::Post, "/admin/scoring/settings") => {
             routes::scoring_admin::post_update_settings(req, &db, &user).await
         }
-        (worker::Method::Post, "/admin/scoring/exercises") => {
+        (Method::Post, "/admin/scoring/exercises") => {
             routes::scoring_admin::post_add_exercise(req, &db, &user).await
         }
-        (worker::Method::Post, p)
+        (Method::Post, p)
             if p.starts_with("/admin/scoring/exercises/") && p.ends_with("/update") =>
         {
             let id_str = p
@@ -226,7 +210,7 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
                 .trim_end_matches("/update");
             routes::scoring_admin::post_update_exercise(req, &db, &user, id_str).await
         }
-        (worker::Method::Post, p)
+        (Method::Post, p)
             if p.starts_with("/admin/scoring/exercises/") && p.ends_with("/toggle") =>
         {
             let id_str = p
@@ -234,7 +218,7 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
                 .trim_end_matches("/toggle");
             routes::scoring_admin::post_toggle_exercise(&db, &user, id_str).await
         }
-        (worker::Method::Post, p)
+        (Method::Post, p)
             if p.starts_with("/admin/scoring/exercises/") && p.ends_with("/delete") =>
         {
             let id_str = p
@@ -242,10 +226,10 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
                 .trim_end_matches("/delete");
             routes::scoring_admin::post_delete_exercise(&db, &user, id_str).await
         }
-        (worker::Method::Post, "/admin/scoring/modifiers") => {
+        (Method::Post, "/admin/scoring/modifiers") => {
             routes::scoring_admin::post_add_modifier(req, &db, &user).await
         }
-        (worker::Method::Post, p)
+        (Method::Post, p)
             if p.starts_with("/admin/scoring/modifiers/") && p.ends_with("/update") =>
         {
             let id_str = p
@@ -253,7 +237,7 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
                 .trim_end_matches("/update");
             routes::scoring_admin::post_update_modifier(req, &db, &user, id_str).await
         }
-        (worker::Method::Post, p)
+        (Method::Post, p)
             if p.starts_with("/admin/scoring/modifiers/") && p.ends_with("/toggle") =>
         {
             let id_str = p
@@ -261,7 +245,7 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
                 .trim_end_matches("/toggle");
             routes::scoring_admin::post_toggle_modifier(&db, &user, id_str).await
         }
-        (worker::Method::Post, p)
+        (Method::Post, p)
             if p.starts_with("/admin/scoring/modifiers/") && p.ends_with("/delete") =>
         {
             let id_str = p
@@ -269,37 +253,31 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
                 .trim_end_matches("/delete");
             routes::scoring_admin::post_delete_modifier(&db, &user, id_str).await
         }
-        (worker::Method::Post, "/admin/onboard") => {
+        (Method::Post, "/admin/onboard") => {
             routes::admin::post_onboard_athlete(req, &env, &db, &user).await
         }
-        (worker::Method::Post, "/admin/athletes") => {
+        (Method::Post, "/admin/athletes") => {
             routes::admin::post_add_athlete(req, &env, &db, &user).await
         }
-        (worker::Method::Post, p)
-            if p.starts_with("/admin/athletes/") && p.ends_with("/update") =>
-        {
+        (Method::Post, p) if p.starts_with("/admin/athletes/") && p.ends_with("/update") => {
             let id_str = p
                 .trim_start_matches("/admin/athletes/")
                 .trim_end_matches("/update");
             routes::admin::post_update_athlete(req, &env, &db, &user, id_str).await
         }
-        (worker::Method::Post, "/admin/quests") => {
+        (Method::Post, "/admin/quests") => {
             routes::admin::post_add_quest(req, &env, &db, &user).await
         }
-        (worker::Method::Post, p)
-            if p.starts_with("/admin/quests/") && p.ends_with("/toggle") =>
-        {
+        (Method::Post, p) if p.starts_with("/admin/quests/") && p.ends_with("/toggle") => {
             let id_str = p
                 .trim_start_matches("/admin/quests/")
                 .trim_end_matches("/toggle");
             routes::admin::post_toggle_quest(&req, &env, &db, &user, id_str).await
         }
-        (worker::Method::Post, "/admin/rollover") => {
+        (Method::Post, "/admin/rollover") => {
             routes::admin::post_manual_rollover(req, &env, &db, &user).await
         }
-        (worker::Method::Get, "/admin/export.json") => {
-            routes::admin::get_export_json(&db, &user).await
-        }
+        (Method::Get, "/admin/export.json") => routes::admin::get_export_json(&db, &user).await,
 
         _ => render_error(
             Some(&user),

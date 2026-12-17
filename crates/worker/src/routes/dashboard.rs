@@ -313,8 +313,13 @@ async fn build_set_preview(
         .iter()
         .find(|a| a.athlete_id == athlete_id)
         .and_then(|a| a.maxes.get(base_ex).copied().flatten());
-    let bonus_threshold =
-        high_rep_bonus_threshold(scoring, exercise, modifiers, added_load_pct, athlete_base_max);
+    let bonus_threshold = high_rep_bonus_threshold(
+        scoring,
+        exercise,
+        modifiers,
+        added_load_pct,
+        athlete_base_max,
+    );
 
     let beats_max_prev = if scoring.is_core_exercise(exercise) && reps > 0.0 {
         athlete_base_max
@@ -355,7 +360,10 @@ async fn build_set_preview(
     })
 }
 
-fn render_preview_oob_bundle(preview: &SetPreviewView, include_preview_box: bool) -> Result<String> {
+fn render_preview_oob_bundle(
+    preview: &SetPreviewView,
+    include_preview_box: bool,
+) -> Result<String> {
     let mut out = String::new();
     if include_preview_box {
         let box_html = SetPreviewPartial {
@@ -618,16 +626,12 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
         .and_then(|s| s.parse().ok())
         .unwrap_or(1)
         .clamp(1, 20);
-    let reps: f64 = form
-        .get("reps")
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0.0);
+    let reps: f64 = form.get("reps").and_then(|s| s.parse().ok()).unwrap_or(0.0);
 
     if reps <= 0.0 || !reps.is_finite() {
         let today = today_berlin();
         let data =
-            build_dashboard_data(db, &today, user.athlete.as_ref().map(|a| a.id), &scoring)
-                .await?;
+            build_dashboard_data(db, &today, user.athlete.as_ref().map(|a| a.id), &scoring).await?;
         let tpl = DashboardBodyPartial {
             daily_goal_fmt: fmt_rounded(scoring.settings.daily_goal_points),
             data,
@@ -851,7 +855,8 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
         initial_max_note.unwrap_or_default()
     );
 
-    let data = build_dashboard_data(db, &today, user.athlete.as_ref().map(|a| a.id), &scoring).await?;
+    let data =
+        build_dashboard_data(db, &today, user.athlete.as_ref().map(|a| a.id), &scoring).await?;
     let post_logs = get_logs_for_date(db, &today).await?;
     let post_day_pts = compute_day_points_by_athlete(&post_logs, &athlete_maxes, &scoring);
     let new_today_pts = post_day_pts.get(&athlete_id).copied().unwrap_or(0.0);
@@ -930,7 +935,11 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
     render_html_with_oob(&tpl, &oob, 200)
 }
 
-pub async fn post_undo_sets(mut req: Request, db: &D1Database, user: &AuthUser) -> Result<Response> {
+pub async fn post_undo_sets(
+    mut req: Request,
+    db: &D1Database,
+    user: &AuthUser,
+) -> Result<Response> {
     let body = req.text().await?;
     let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
         .into_owned()
@@ -1012,7 +1021,10 @@ pub async fn post_undo_sets(mut req: Request, db: &D1Database, user: &AuthUser) 
                 .and_then(|s| s.trim().parse::<i64>().ok())
             {
                 db.prepare("DELETE FROM max_logs WHERE id = ?1 AND athlete_id = ?2")
-                    .bind(&[JsValue::from_f64(ml_id as f64), JsValue::from_f64(aid as f64)])?
+                    .bind(&[
+                        JsValue::from_f64(ml_id as f64),
+                        JsValue::from_f64(aid as f64),
+                    ])?
                     .run()
                     .await?;
             }

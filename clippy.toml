@@ -1,0 +1,3 @@
+# Clippy configuration for the fitness-tournament workspace.
+# See workspace lint levels in Cargo.toml under [workspace.lints.clippy].
+too-many-arguments-threshold = 8

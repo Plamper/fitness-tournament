@@ -224,7 +224,12 @@ async fn create_athlete_with_maxes(
     Ok(aid)
 }
 
-pub async fn get_admin(req: &Request, env: &Env, db: &D1Database, user: &AuthUser) -> Result<Response> {
+pub async fn get_admin(
+    req: &Request,
+    env: &Env,
+    db: &D1Database,
+    user: &AuthUser,
+) -> Result<Response> {
     if let Err(resp) = require_organizer(user) {
         return Ok(resp);
     }
@@ -602,10 +607,7 @@ pub async fn post_add_quest(
 
     let name = form.get("name").map(|s| s.trim()).unwrap_or("");
     let description = form.get("description").map(|s| s.trim()).unwrap_or("");
-    let points: i64 = form
-        .get("points")
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
+    let points: i64 = form.get("points").and_then(|s| s.parse().ok()).unwrap_or(0);
     let guide_url = form
         .get("guide_url")
         .map(|s| s.trim())
@@ -614,7 +616,11 @@ pub async fn post_add_quest(
         Some("variable") => "variable",
         _ => "fixed",
     };
-    let repeatable: i64 = if form.contains_key("repeatable") { 1 } else { 0 };
+    let repeatable: i64 = if form.contains_key("repeatable") {
+        1
+    } else {
+        0
+    };
 
     if name.is_empty() || description.is_empty() || points <= 0 {
         return render_admin(
@@ -658,7 +664,14 @@ pub async fn post_add_quest(
     .run()
     .await?;
 
-    render_admin(&ctx, db, user, Some(format!("Added quest \"{name}\".")), "ok").await
+    render_admin(
+        &ctx,
+        db,
+        user,
+        Some(format!("Added quest \"{name}\".")),
+        "ok",
+    )
+    .await
 }
 
 pub async fn post_toggle_quest(

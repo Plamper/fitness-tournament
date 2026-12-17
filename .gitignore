@@ -7,5 +7,6 @@ build/
 result*
 /.direnv/
 .env*
+!.envrc
 !.env.example
 !.dev.vars.example

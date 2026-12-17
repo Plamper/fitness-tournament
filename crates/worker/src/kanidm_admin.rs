@@ -142,7 +142,7 @@ async fn send_kanidm_request(
     url: &str,
     token: &str,
     json_body: Option<String>,
-) -> std::result::Result<(u16, String), KanidmAdminError> {
+) -> Result<(u16, String), KanidmAdminError> {
     let headers = Headers::new();
     headers.set("Authorization", &format!("Bearer {token}"))?;
     headers.set("Accept", "application/json")?;
@@ -184,7 +184,7 @@ pub async fn provision_player(
     username: &str,
     display_name: &str,
     email: &str,
-) -> std::result::Result<KanidmProvisionResult, KanidmAdminError> {
+) -> Result<KanidmProvisionResult, KanidmAdminError> {
     let username = username.trim();
     let display_name = display_name.trim();
     let email = email.trim();
@@ -259,7 +259,8 @@ pub async fn provision_player(
             }
         });
         let (create_status, create_body) =
-            send_kanidm_request(Method::Post, &create_url, &token, Some(payload.to_string())).await?;
+            send_kanidm_request(Method::Post, &create_url, &token, Some(payload.to_string()))
+                .await?;
         match create_status {
             200 | 201 => {
                 created_person = true;

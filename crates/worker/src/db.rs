@@ -503,16 +503,12 @@ pub fn build_points_matrix(
             let bp = base_points.get(&ex.name).copied().unwrap_or(0.0);
             let cells = active_athletes
                 .iter()
-                .map(|a| {
-                    match scalers
-                        .get(&(a.id, ex.name.clone()))
-                        .copied()
-                        .flatten()
-                    {
+                .map(
+                    |a| match scalers.get(&(a.id, ex.name.clone())).copied().flatten() {
                         Some(sc) => fmt_num(points_per_exercise_display(scoring, bp, sc)),
                         None => "—".to_string(),
-                    }
-                })
+                    },
+                )
                 .collect();
             MatrixRow {
                 exercise: ex.name.clone(),
@@ -785,7 +781,13 @@ pub async fn build_dashboard_data(
                     } else {
                         String::new()
                     };
-                    format!("{} {}{}{}", fmt_rounded(log.reps), log.item_name, mod_note, load_note)
+                    format!(
+                        "{} {}{}{}",
+                        fmt_rounded(log.reps),
+                        log.item_name,
+                        mod_note,
+                        load_note
+                    )
                 }
             };
             FeedItem {
