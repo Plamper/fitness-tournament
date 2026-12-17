@@ -1,8 +1,6 @@
 {
   "rust-analyzer.check.command": "clippy",
-  "rust-analyzer.check.extraArgs": [
-    "--all-targets"
-  ],
+  "rust-analyzer.check.allTargets": true,
   "rust-analyzer.cargo.allFeatures": true,
   "rust-analyzer.procMacro.enable": true,
   "rust-analyzer.files.excludeDirs": [
