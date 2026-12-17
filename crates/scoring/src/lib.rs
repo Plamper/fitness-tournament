@@ -1450,4 +1450,327 @@ mod tests {
         );
         assert!(hist.points.unwrap() > 0.0);
     }
+
+    #[test]
+    fn test_mround_edge_cases() {
+        assert_eq!(mround(1.25, 0.5), 1.5);
+        assert_eq!(mround(-1.25, 0.5), -1.5);
+        assert_eq!(mround(2.12, 0.25), 2.0);
+        assert_eq!(mround(2.13, 0.25), 2.25);
+        assert_eq!(mround(3.7, 0.0), 3.7);
+        assert_eq!(mround(3.7, -0.5), 3.7);
+        assert!(mround(f64::NAN, 0.5).is_nan());
+        assert_eq!(mround(f64::INFINITY, 0.5), f64::INFINITY);
+    }
+
+    #[test]
+    fn test_movement_category_csv_roundtrip_and_dedup() {
+        let parsed = MovementCategory::parse_csv(" Push, pull , PUSH, unknown, , legs, Core ");
+        assert_eq!(
+            parsed,
+            vec![
+                MovementCategory::Push,
+                MovementCategory::Pull,
+                MovementCategory::Legs,
+                MovementCategory::Core,
+            ]
+        );
+        assert_eq!(MovementCategory::to_csv(&parsed), "push,pull,legs,core");
+        assert!(MovementCategory::parse_csv(" , invalid ").is_empty());
+        assert_eq!(MovementCategory::to_csv(&[]), "");
+    }
+
+    #[test]
+    fn test_modifier_display_label_formatting() {
+        let make = |name: &str, multiplier: f64| ModifierConfig {
+            id: 1,
+            name: name.to_string(),
+            multiplier,
+            standalone_difficulty_cap: None,
+            sort_order: 1,
+            is_active: true,
+        };
+        assert_eq!(make("Rings", 2.0).display_label(), "Rings (2x)");
+        assert_eq!(make("Paused", 1.5).display_label(), "Paused (1.5x)");
+        assert_eq!(make("Tempo", 1.25).display_label(), "Tempo (1.25x)");
+    }
+
+    #[test]
+    fn test_parse_modifiers_normalization() {
+        assert_eq!(parse_modifiers(""), vec!["Standard"]);
+        assert_eq!(
+            parse_modifiers("  , Standard , standard "),
+            vec!["Standard"]
+        );
+        assert_eq!(
+            parse_modifiers(" Standard, Explosive , Rings , "),
+            vec!["Explosive", "Rings"]
+        );
+    }
+
+    #[test]
+    fn test_find_modifier_and_multiplier_fallbacks() {
+        let mut cfg = ScoringConfig::default();
+        assert!(cfg.find_modifier("").is_none());
+        assert!(cfg.find_modifier("   ").is_none());
+        assert!(cfg.find_modifier("NonExistent").is_none());
+        assert_eq!(modifier_multiplier(&cfg, ""), 1.0);
+        assert_eq!(modifier_multiplier(&cfg, "standard"), 1.0);
+        assert_eq!(modifier_multiplier(&cfg, "NonExistent"), 1.0);
+        assert_eq!(modifier_multiplier(&cfg, "explosive (2x)"), 2.0);
+        assert_eq!(modifier_multiplier(&cfg, "Assisted Unilateral"), 3.0);
+
+        // Disabled modifiers still resolve for historical sets
+        let rings = cfg
+            .modifiers
+            .iter_mut()
+            .find(|m| m.name == "Rings")
+            .unwrap();
+        rings.is_active = false;
+        assert!(!cfg.active_modifiers().iter().any(|m| m.name == "Rings"));
+        assert_eq!(modifier_multiplier(&cfg, "Rings"), 2.0);
+    }
+
+    #[test]
+    fn test_exercise_config_is_composite_and_resolve_spec() {
+        let mut cfg = ScoringConfig::default();
+        let muscle_ups = cfg.find_exercise("Muscle-ups").unwrap();
+        assert!(muscle_ups.is_composite());
+        let archer = cfg.find_exercise("Archer Push-ups").unwrap();
+        assert!(!archer.is_composite());
+
+        // Blank secondary name or missing base is not composite
+        cfg.exercises.push(ExerciseConfig {
+            id: 50,
+            name: "BlankSec".to_string(),
+            kind: ExerciseKind::Variation,
+            base_points_mode: BasePointsMode::Dynamic,
+            fixed_base_points: None,
+            base_exercise: None,
+            variation_scaler: 1.5,
+            secondary_base_exercise: Some("   ".to_string()),
+            secondary_weight: Some(1.0),
+            categories: vec![],
+            sort_order: 50,
+            is_active: true,
+        });
+        assert!(!cfg.find_exercise("BlankSec").unwrap().is_composite());
+        assert_eq!(resolve_exercise_spec(&cfg, "BlankSec"), ("Unknown", 1.5));
+        assert_eq!(resolve_exercise_spec(&cfg, "UnknownEx"), ("Unknown", 1.0));
+        assert_eq!(resolve_exercise_spec(&cfg, "Push-ups"), ("Push-ups", 1.0));
+        assert_eq!(
+            resolve_exercise_spec(&cfg, "Archer Push-ups"),
+            ("Push-ups", 3.0)
+        );
+    }
+
+    #[test]
+    fn test_default_exercise_name_fallbacks() {
+        let mut cfg = ScoringConfig::default();
+        assert_eq!(cfg.default_exercise_name(), "Push-ups");
+
+        // Disable Push-ups -> falls back to next active core (Dips)
+        cfg.exercises
+            .iter_mut()
+            .find(|e| e.name == "Push-ups")
+            .unwrap()
+            .is_active = false;
+        assert_eq!(cfg.default_exercise_name(), "Dips");
+
+        // Disable all cores -> falls back to first active variation
+        for ex in &mut cfg.exercises {
+            if ex.kind == ExerciseKind::Core {
+                ex.is_active = false;
+            }
+        }
+        assert_eq!(cfg.default_exercise_name(), "Archer Push-ups");
+
+        // Disable everything -> hard fallback "Push-ups"
+        for ex in &mut cfg.exercises {
+            ex.is_active = false;
+        }
+        assert_eq!(cfg.default_exercise_name(), "Push-ups");
+    }
+
+    #[test]
+    fn test_compute_base_points_and_scalers_empty_and_partial_maxes() {
+        let cfg = ScoringConfig::default();
+        // No athletes -> fixed cores keep fixed values, dynamic cores default to 1.0
+        let bp_empty = compute_base_points(&cfg, &[]);
+        assert_eq!(bp_empty["Dips"], 9.5);
+        assert_eq!(bp_empty["Push-ups"], 1.0);
+        assert_eq!(bp_empty["Archer Push-ups"], 3.0);
+
+        // Single athlete with Pull-ups set but Dips unset -> Muscle-ups scaler must be None
+        let single = vec![AthleteMaxes {
+            athlete_id: 1,
+            display_name: "Solo".to_string(),
+            maxes: HashMap::from([
+                ("Pull-ups".to_string(), Some(10.0)),
+                ("Dips".to_string(), None),
+                ("Squats".to_string(), Some(0.0)),
+            ]),
+        }];
+        let scalers = compute_personal_scalers(&cfg, &single);
+        assert_eq!(scalers[&(1, "Pull-ups".to_string())], Some(1.0));
+        assert_eq!(scalers[&(1, "Dips".to_string())], None);
+        assert_eq!(scalers[&(1, "Squats".to_string())], None);
+        assert_eq!(scalers[&(1, "Muscle-ups".to_string())], None);
+        assert_eq!(scalers[&(1, "Wide Inverted Row".to_string())], Some(1.0));
+    }
+
+    #[test]
+    fn test_effective_reps_combinable_modifiers_unilateral_cap_and_negative_load() {
+        let cfg = ScoringConfig::default();
+
+        // Combinable: Explosive (2x) + Rings (2x) => 4x multiplier and 4x difficulty
+        let (eff, var_sc, mod_m, load_sc, scaled_max, bonus) = compute_effective_reps(
+            &cfg,
+            "Push-ups",
+            5.0,
+            &["Explosive".to_string(), "Rings".to_string()],
+            -0.5, // clamped to 0.0
+            Some(40.0),
+        );
+        assert_eq!(var_sc, 1.0);
+        assert_eq!(mod_m, 4.0);
+        assert_eq!(load_sc, 1.0);
+        assert!((scaled_max - 10.0).abs() < 1e-9);
+        assert!(!bonus);
+        assert!((eff - 20.0).abs() < 1e-9);
+
+        // Standalone Unilateral: 7x rep multiplier, but 3x difficulty cap -> scaled_max = 60 / 3 = 20
+        let (eff_uni, _, mod_uni, _, scaled_uni, bonus_uni) = compute_effective_reps(
+            &cfg,
+            "Push-ups",
+            10.0,
+            &["Unilateral".to_string()],
+            0.0,
+            Some(60.0),
+        );
+        assert_eq!(mod_uni, 7.0);
+        assert!((scaled_uni - 20.0).abs() < 1e-9);
+        // 10 >= 10 and 10 >= 0.5 * 20 -> bonus = (10/20)*0.5 - 0.05 = 0.20 -> 10 * 1.2 * 7 = 84
+        assert!(bonus_uni);
+        assert!((eff_uni - 84.0).abs() < 1e-9);
+
+        // Combined Unilateral + Rings: NOT standalone -> uses full 7 * 2 = 14x difficulty denominator
+        let (_, _, mod_combo, _, scaled_combo, _) = compute_effective_reps(
+            &cfg,
+            "Push-ups",
+            5.0,
+            &["Unilateral".to_string(), "Rings".to_string()],
+            0.0,
+            Some(70.0),
+        );
+        assert_eq!(mod_combo, 14.0);
+        assert!((scaled_combo - 5.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_high_rep_bonus_boundary_conditions() {
+        let mut cfg = ScoringConfig::default();
+
+        // Exactly reps == 9 with scaled_max == 10 (>= 0.5 * scaled_max) -> still below min_reps (10)
+        let (_, _, _, _, _, bonus_9) =
+            compute_effective_reps(&cfg, "Pull-ups", 9.0, &[], 0.0, Some(10.0));
+        assert!(!bonus_9);
+
+        // Exactly reps == 10 with scaled_max == 20 -> triggers bonus (1.20x)
+        let (eff_10, _, _, _, _, bonus_10) =
+            compute_effective_reps(&cfg, "Pull-ups", 10.0, &[], 0.0, Some(20.0));
+        assert!(bonus_10);
+        assert!((eff_10 - 12.0).abs() < 1e-9);
+
+        // Unset max -> scaled_max == 0 -> no bonus
+        let (eff_none, _, _, _, scaled_none, bonus_none) =
+            compute_effective_reps(&cfg, "Pull-ups", 50.0, &[], 0.0, None);
+        assert_eq!(scaled_none, 0.0);
+        assert!(!bonus_none);
+        assert!((eff_none - 50.0).abs() < 1e-9);
+
+        // Huge offset clamps bonus_pct to >= 0 (never reduces effective reps below raw reps)
+        cfg.settings.high_rep_offset = 10.0;
+        let (eff_clamped, _, _, _, _, bonus_clamped) =
+            compute_effective_reps(&cfg, "Pull-ups", 10.0, &[], 0.0, Some(20.0));
+        assert!(bonus_clamped);
+        assert!((eff_clamped - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_ymd_to_excel_serial_leap_and_year_boundaries() {
+        // Leap year 2024: Feb 28 -> Feb 29 -> Mar 1
+        let feb28_2024 = ymd_to_excel_serial(2024, 2, 28);
+        assert_eq!(ymd_to_excel_serial(2024, 2, 29), feb28_2024 + 1);
+        assert_eq!(ymd_to_excel_serial(2024, 3, 1), feb28_2024 + 2);
+
+        // Non-leap year 2025: Feb 28 -> Mar 1
+        let feb28_2025 = ymd_to_excel_serial(2025, 2, 28);
+        assert_eq!(ymd_to_excel_serial(2025, 3, 1), feb28_2025 + 1);
+
+        // Year boundary
+        assert_eq!(
+            ymd_to_excel_serial(2026, 1, 1),
+            ymd_to_excel_serial(2025, 12, 31) + 1
+        );
+    }
+
+    #[test]
+    fn test_select_daily_variable_quests_edge_cases_and_order_invariance() {
+        let quests: Vec<VariableQuestRef> = (0..6)
+            .map(|i| VariableQuestRef {
+                id: i + 10,
+                name: format!("Quest {i}"),
+                sort_order: i,
+            })
+            .collect();
+
+        assert!(select_daily_variable_quests(&quests, 46372, 0).is_empty());
+        assert_eq!(select_daily_variable_quests(&quests, 46372, 20).len(), 6);
+
+        let mut reversed = quests.clone();
+        reversed.reverse();
+        assert_eq!(
+            select_daily_variable_quests(&quests, 46372, 4),
+            select_daily_variable_quests(&reversed, 46372, 4)
+        );
+        assert_ne!(
+            select_daily_variable_quests(&quests, 46372, 4),
+            select_daily_variable_quests(&quests, 46373, 4)
+        );
+    }
+
+    #[test]
+    fn test_challenge_points_and_reps_needed_edge_cases() {
+        let mut settings = ScoringSettings::default();
+        assert_eq!(compute_challenge_day_points(&settings, -5), 100.0);
+        assert_eq!(compute_challenge_day_points(&settings, 0), 100.0);
+        assert_eq!(compute_challenge_day_points(&settings, 100), 600.0);
+        settings.challenge_step_days = 0; // clamped to 1
+        assert_eq!(compute_challenge_day_points(&settings, 3), 250.0);
+
+        let cfg = ScoringConfig::default();
+        let athletes = fixture_athletes();
+
+        // Threshold returns None when athlete max is unset, and floors at min_reps when scaled_max is small
+        assert_eq!(high_rep_bonus_threshold(&cfg, "Dips", &[], 0.0, None), None);
+        assert_eq!(
+            high_rep_bonus_threshold(&cfg, "Dips", &["Rings".to_string()], 0.0, Some(10.0)),
+            Some(10)
+        );
+
+        // reps_needed_for_points: <= 0 target returns Some(0); unset athlete (Alex=9) returns None; huge target returns None
+        assert_eq!(
+            reps_needed_for_points(&cfg, 1, "Push-ups", &[], 0.0, 0.0, &athletes),
+            Some(0)
+        );
+        assert_eq!(
+            reps_needed_for_points(&cfg, 9, "Push-ups", &[], 0.0, 100.0, &athletes),
+            None
+        );
+        assert_eq!(
+            reps_needed_for_points(&cfg, 1, "Squats", &[], 0.0, 1e9, &athletes),
+            None
+        );
+    }
 }
