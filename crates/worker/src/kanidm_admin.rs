@@ -299,3 +299,116 @@ pub async fn provision_player(
         is_mock: false,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_validate_email() {
+        assert!(validate_email("alice@example.com"));
+        assert!(validate_email("  alice.smith+fit@sub.example.org  "));
+        assert!(!validate_email(""));
+        assert!(!validate_email("   "));
+        assert!(!validate_email("alice example@example.com"));
+        assert!(!validate_email("no-at-symbol.com"));
+        assert!(!validate_email("@example.com"));
+        assert!(!validate_email("alice@"));
+        assert!(!validate_email("alice@a@b.com"));
+        assert!(!validate_email("alice@localhost"));
+        assert!(!validate_email("alice@.example.com"));
+        assert!(!validate_email("alice@example.com."));
+    }
+
+    #[test]
+    fn test_derive_kanidm_username() {
+        // Explicit username has priority
+        assert_eq!(
+            derive_kanidm_username("  Felix-P.123  ", "other@example.com", "Ignored Name"),
+            "felix-p_123"
+        );
+        // Falls back to email local part when raw username is blank
+        assert_eq!(
+            derive_kanidm_username("   ", "Anna.Marie+test@example.org", "Anna"),
+            "anna_marie_test"
+        );
+        // Falls back to display name when email has no local part
+        assert_eq!(
+            derive_kanidm_username("", "@example.org", "  Max   Mustermann! "),
+            "max_mustermann"
+        );
+        // Collapses repeated punctuation/whitespace and trims edge separators
+        assert_eq!(
+            derive_kanidm_username("--__Alice...Bob__--", "", ""),
+            "alice_bob"
+        );
+        // Truncates to 63 chars
+        let long_name = "a".repeat(80);
+        assert_eq!(derive_kanidm_username(&long_name, "", "").len(), 63);
+    }
+
+    #[test]
+    fn test_is_valid_username() {
+        assert!(is_valid_username("ab"));
+        assert!(is_valid_username("0user_name-1"));
+        assert!(is_valid_username(&"a".repeat(63)));
+
+        assert!(!is_valid_username("a"));
+        assert!(!is_valid_username(&"a".repeat(64)));
+        assert!(!is_valid_username("_leading"));
+        assert!(!is_valid_username("-leading"));
+        assert!(!is_valid_username("Upper"));
+        assert!(!is_valid_username("has space"));
+        assert!(!is_valid_username("has.dot"));
+        assert!(!is_valid_username("ünicode"));
+    }
+
+    #[test]
+    fn test_is_duplicate_person_error() {
+        assert!(is_duplicate_person_error(
+            409,
+            r#"{"duplicate": "name already exists"}"#
+        ));
+        assert!(is_duplicate_person_error(
+            400,
+            "SPN conflict while creating person"
+        ));
+        // Mail conflicts must NOT be treated as existing-person conflicts
+        assert!(!is_duplicate_person_error(
+            409,
+            "duplicate mail and name conflict"
+        ));
+        // Other HTTP status codes ignored
+        assert!(!is_duplicate_person_error(500, "duplicate name exists"));
+        assert!(!is_duplicate_person_error(404, "name exists"));
+    }
+
+    #[test]
+    fn test_kanidm_admin_error_display() {
+        assert_eq!(
+            KanidmAdminError::Validation("bad input".into()).to_string(),
+            "bad input"
+        );
+        assert_eq!(
+            KanidmAdminError::ApiError {
+                status: 403,
+                step: "create_person",
+                body: "   ".into(),
+            }
+            .to_string(),
+            "Kanidm API error at create_person (HTTP 403)."
+        );
+        let long_body = "x".repeat(300);
+        let rendered = KanidmAdminError::ApiError {
+            status: 500,
+            step: "lookup_person",
+            body: long_body,
+        }
+        .to_string();
+        assert!(rendered.starts_with("Kanidm API error at lookup_person (HTTP 500): "));
+        assert_eq!(
+            rendered.len(),
+            "Kanidm API error at lookup_person (HTTP 500): ".len() + 240
+        );
+    }
+}

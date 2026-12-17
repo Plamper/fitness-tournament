@@ -144,16 +144,25 @@ fn verify_signed_payload(secret: &[u8], signed: &str) -> Option<String> {
     Some(data.to_string())
 }
 
-pub fn parse_cookies(req: &Request) -> HashMap<String, String> {
+fn parse_cookie_header(raw: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
-    if let Ok(Some(raw)) = req.headers().get("cookie") {
-        for part in raw.split(';') {
-            if let Some((k, v)) = part.trim().split_once('=') {
-                map.insert(k.trim().to_string(), v.trim().to_string());
+    for part in raw.split(';') {
+        if let Some((k, v)) = part.trim().split_once('=') {
+            let key = k.trim();
+            if !key.is_empty() {
+                map.insert(key.to_string(), v.trim().to_string());
             }
         }
     }
     map
+}
+
+pub fn parse_cookies(req: &Request) -> HashMap<String, String> {
+    if let Ok(Some(raw)) = req.headers().get("cookie") {
+        parse_cookie_header(&raw)
+    } else {
+        HashMap::new()
+    }
 }
 
 fn cookie_header(name: &str, value: &str, max_age_secs: i64, secure: bool) -> String {
@@ -475,23 +484,13 @@ pub async fn handle_oidc_callback(req: Request, env: Env, db: &D1Database) -> Re
     let claims: IdTokenClaims = serde_json::from_slice(&claims_bytes)
         .map_err(|e| worker::Error::RustError(e.to_string()))?;
 
-    if claims.nonce.as_deref() != Some(&state_payload.nonce) {
-        return Response::error("OIDC nonce mismatch", 400);
-    }
-    if let Some(exp) = claims.exp {
-        if chrono::Utc::now().timestamp() > exp {
-            return Response::error("Expired id_token", 400);
-        }
-    }
-    if let Some(ref aud) = claims.aud {
-        let aud_ok = match aud {
-            serde_json::Value::String(s) => s == &client_id,
-            serde_json::Value::Array(arr) => arr.iter().any(|v| v.as_str() == Some(&client_id)),
-            _ => false,
-        };
-        if !aud_ok {
-            return Response::error("OIDC audience mismatch", 400);
-        }
+    if let Err(msg) = validate_id_token_claims(
+        &claims,
+        &state_payload.nonce,
+        &client_id,
+        chrono::Utc::now().timestamp(),
+    ) {
+        return Response::error(msg, 400);
     }
 
     let mut groups = claims.groups;
@@ -684,4 +683,186 @@ pub async fn handle_dev_login(mut req: Request, env: Env, db: &D1Database) -> Re
     )?;
     headers.set("Location", "/")?;
     Ok(Response::empty()?.with_headers(headers).with_status(302))
+}
+
+fn validate_id_token_claims(
+    claims: &IdTokenClaims,
+    expected_nonce: &str,
+    client_id: &str,
+    now_ts: i64,
+) -> std::result::Result<(), &'static str> {
+    if claims.nonce.as_deref() != Some(expected_nonce) {
+        return Err("OIDC nonce mismatch");
+    }
+    if let Some(exp) = claims.exp {
+        if now_ts > exp {
+            return Err("Expired id_token");
+        }
+    }
+    if let Some(ref aud) = claims.aud {
+        let aud_ok = match aud {
+            serde_json::Value::String(s) => s == client_id,
+            serde_json::Value::Array(arr) => arr.iter().any(|v| v.as_str() == Some(client_id)),
+            _ => false,
+        };
+        if !aud_ok {
+            return Err("OIDC audience mismatch");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_claims() -> IdTokenClaims {
+        IdTokenClaims {
+            sub: "user-123".to_string(),
+            aud: Some(serde_json::json!("fitness-app")),
+            exp: Some(2_000_000_000),
+            nonce: Some("nonce-abc".to_string()),
+            preferred_username: Some("felix".to_string()),
+            name: Some("Felix".to_string()),
+            groups: vec!["fitness_tournament_players".to_string()],
+        }
+    }
+
+    #[test]
+    fn test_sha256_hex_known_vector() {
+        assert_eq!(
+            sha256_hex("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            sha256_hex(""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+    }
+
+    #[test]
+    fn test_sign_and_verify_payload_roundtrip_and_tampering() {
+        let secret = b"super-secret-signing-key";
+        let signed = sign_payload(secret, "payload.data").unwrap();
+        assert_eq!(
+            verify_signed_payload(secret, &signed).as_deref(),
+            Some("payload.data")
+        );
+
+        // Wrong secret rejected
+        assert!(verify_signed_payload(b"wrong-key", &signed).is_none());
+        // Tampered payload rejected
+        let tampered_payload = format!("x{signed}");
+        assert!(verify_signed_payload(secret, &tampered_payload).is_none());
+        // Tampered signature rejected
+        let tampered_sig = format!("{signed}A");
+        assert!(verify_signed_payload(secret, &tampered_sig).is_none());
+        // Malformed inputs rejected
+        assert!(verify_signed_payload(secret, "no-dot-here").is_none());
+        assert!(verify_signed_payload(secret, "").is_none());
+    }
+
+    #[test]
+    fn test_parse_cookie_header_cases() {
+        let parsed = parse_cookie_header(
+            " __Host-ft_session=abc=def== ; ft_oidc_state=xyz ; malformed ; =emptykey ; theme=dark ",
+        );
+        assert_eq!(
+            parsed.get("__Host-ft_session").map(String::as_str),
+            Some("abc=def==")
+        );
+        assert_eq!(parsed.get("ft_oidc_state").map(String::as_str), Some("xyz"));
+        assert_eq!(parsed.get("theme").map(String::as_str), Some("dark"));
+        assert!(!parsed.contains_key("malformed"));
+        assert!(!parsed.contains_key(""));
+        assert!(parse_cookie_header("").is_empty());
+    }
+
+    #[test]
+    fn test_cookie_header_attributes() {
+        let https_cookie = cookie_header(SESSION_COOKIE_HTTPS, "tok123", 1209600, true);
+        assert_eq!(
+            https_cookie,
+            "__Host-ft_session=tok123; Path=/; HttpOnly; SameSite=Lax; Max-Age=1209600; Secure"
+        );
+
+        let http_clear = cookie_header(SESSION_COOKIE_HTTP, "", 0, false);
+        assert_eq!(
+            http_clear,
+            "ft_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+        );
+    }
+
+    #[test]
+    fn test_group_matches_short_and_qualified_names() {
+        assert!(group_matches(
+            "fitness_tournament_players",
+            "fitness_tournament_players"
+        ));
+        assert!(group_matches(
+            "FITNESS_TOURNAMENT_PLAYERS",
+            "fitness_tournament_players"
+        ));
+        assert!(group_matches(
+            "fitness_tournament_players@idm.plamper.org",
+            "fitness_tournament_players"
+        ));
+        // Explicit domain in expected requires full match
+        assert!(group_matches(
+            "fitness_tournament_players@idm.plamper.org",
+            "fitness_tournament_players@idm.plamper.org"
+        ));
+        assert!(!group_matches(
+            "fitness_tournament_players@other.example.org",
+            "fitness_tournament_players@idm.plamper.org"
+        ));
+        // Prefix/substring must not match
+        assert!(!group_matches(
+            "fitness_tournament_players_extra",
+            "fitness_tournament_players"
+        ));
+    }
+
+    #[test]
+    fn test_validate_id_token_claims_variants() {
+        let base = sample_claims();
+        assert!(validate_id_token_claims(&base, "nonce-abc", "fitness-app", 1_900_000_000).is_ok());
+
+        // Array audience containing client_id
+        let mut array_aud = sample_claims();
+        array_aud.aud = Some(serde_json::json!(["other", "fitness-app"]));
+        assert!(
+            validate_id_token_claims(&array_aud, "nonce-abc", "fitness-app", 1_900_000_000).is_ok()
+        );
+
+        // Nonce mismatch or missing nonce
+        assert_eq!(
+            validate_id_token_claims(&base, "wrong-nonce", "fitness-app", 1_900_000_000),
+            Err("OIDC nonce mismatch")
+        );
+        let mut no_nonce = sample_claims();
+        no_nonce.nonce = None;
+        assert_eq!(
+            validate_id_token_claims(&no_nonce, "nonce-abc", "fitness-app", 1_900_000_000),
+            Err("OIDC nonce mismatch")
+        );
+
+        // Expired token
+        assert_eq!(
+            validate_id_token_claims(&base, "nonce-abc", "fitness-app", 2_000_000_001),
+            Err("Expired id_token")
+        );
+
+        // Audience mismatch & invalid aud type
+        assert_eq!(
+            validate_id_token_claims(&base, "nonce-abc", "different-client", 1_900_000_000),
+            Err("OIDC audience mismatch")
+        );
+        let mut bad_aud = sample_claims();
+        bad_aud.aud = Some(serde_json::json!(42));
+        assert_eq!(
+            validate_id_token_claims(&bad_aud, "nonce-abc", "fitness-app", 1_900_000_000),
+            Err("OIDC audience mismatch")
+        );
+    }
 }

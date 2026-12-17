@@ -307,3 +307,39 @@ async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_is_public_asset_allowlist() {
+        for allowed in [
+            "/assets/css/style.css",
+            "/assets/icons/icon-192.png",
+            "/assets/js/htmx.min.js",
+            "/assets/js/ui.js",
+            "/manifest.webmanifest",
+            "/sw.js",
+            "/offline.html",
+            "/favicon.ico",
+            "/apple-touch-icon.png",
+        ] {
+            assert!(is_public_asset(allowed), "expected public: {allowed}");
+        }
+
+        for protected in [
+            "/",
+            "/login",
+            "/admin",
+            "/admin/export.json",
+            "/logs",
+            "/assets/js/other.js",
+            "/assets/secret.txt",
+            "/sw.js.bak",
+            "/manifest.webmanifest2",
+        ] {
+            assert!(!is_public_asset(protected), "expected private: {protected}");
+        }
+    }
+}
