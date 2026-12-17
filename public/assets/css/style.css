@@ -194,14 +194,14 @@ a:hover {
   height: 5px;
   background: var(--bg-code);
   border: 1px solid var(--border-subtle);
-  border-radius: 999px;
+  border-radius: 0;
   overflow: hidden;
 }
 
 .status-bar-fill {
   height: 100%;
   background: var(--accent);
-  border-radius: 999px;
+  border-radius: 0;
   transition: width 0.25s ease;
 }
 
@@ -455,7 +455,7 @@ hr {
   height: 8px;
   background: var(--bg);
   border: 1px solid var(--border-subtle);
-  border-radius: 999px;
+  border-radius: 0;
   overflow: hidden;
 }
 
@@ -677,7 +677,7 @@ textarea:focus {
   gap: 0.35rem;
   padding: 0.25rem 0.6rem;
   border: 1px solid var(--border-subtle);
-  border-radius: 999px;
+  border-radius: 0;
   background: var(--bg);
   font-family: var(--font-ui);
   font-size: 0.82rem;
@@ -1225,13 +1225,13 @@ details.collapsible > summary {
   height: 10px;
   background: var(--bg);
   border: 1px solid var(--border-subtle);
-  border-radius: 999px;
+  border-radius: 0;
   overflow: visible;
 }
 
 .race-fill {
   height: 100%;
-  border-radius: 999px;
+  border-radius: 0;
   background: var(--accent);
   transition: width 0.2s ease;
 }
@@ -1475,14 +1475,14 @@ details.collapsible > summary {
   height: 10px;
   background: var(--bg);
   border: 1px solid var(--border-subtle);
-  border-radius: 999px;
+  border-radius: 0;
   overflow: hidden;
 }
 
 .burpee-fill {
   height: 100%;
   background: linear-gradient(90deg, var(--accent), var(--ok));
-  border-radius: 999px;
+  border-radius: 0;
 }
 
 .quest-card--done {
@@ -1918,7 +1918,7 @@ label {
 .load-chip {
   min-height: 32px;
   padding: 0.18rem 0.52rem;
-  border-radius: 999px;
+  border-radius: 0;
   border: 1px solid var(--border-subtle);
   background: var(--bg);
   color: var(--fg);
