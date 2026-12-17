@@ -372,18 +372,33 @@
   refreshPwaInstallUI();
   initPushNotifications();
 
-  function clampInt(val, input) {
+  function formatCleanNumber(val, decimals) {
+    var factor = Math.pow(10, decimals);
+    var rounded = Math.round(val * factor) / factor;
+    if (Object.is(rounded, -0)) rounded = 0;
+    return String(rounded);
+  }
+
+  function parseNumInput(raw) {
+    if (raw === null || raw === undefined) return NaN;
+    var s = String(raw).trim().replace(",", ".");
+    if (!s) return NaN;
+    return parseFloat(s);
+  }
+
+  function clampNumber(val, input) {
     var minAttr = input.getAttribute("min");
     var maxAttr = input.getAttribute("max");
-    var n = Math.round(val);
+    var n = Math.round(val * 100) / 100;
     if (minAttr !== null && minAttr !== "") {
-      var mn = parseInt(minAttr, 10);
+      var mn = parseFloat(minAttr);
       if (!isNaN(mn) && n < mn) n = mn;
     }
     if (maxAttr !== null && maxAttr !== "") {
-      var mx = parseInt(maxAttr, 10);
+      var mx = parseFloat(maxAttr);
       if (!isNaN(mx) && n > mx) n = mx;
     }
+    if (Object.is(n, -0)) n = 0;
     return n;
   }
 
@@ -399,21 +414,146 @@
     }
   }
 
-  function syncLoadPills(val) {
-    var v = String(val);
-    var pills = document.querySelectorAll('[data-set-target="#added_load_pct"]');
-    for (var i = 0; i < pills.length; i++) {
-      pills[i].classList.toggle("is-selected", pills[i].getAttribute("data-set-value") === v);
+  function currentLoadMode() {
+    var modeInput = document.getElementById("load_mode");
+    return modeInput && modeInput.value === "kg" ? "kg" : "pct";
+  }
+
+  function saveLoadPrefs(params) {
+    var tray = document.getElementById("load-tray");
+    if (!tray || tray.getAttribute("data-is-own-athlete") !== "1") return;
+    var body = new URLSearchParams();
+    if (params.load_mode) body.set("load_mode", params.load_mode);
+    if (Object.prototype.hasOwnProperty.call(params, "bodyweight_kg")) {
+      body.set("bodyweight_kg", params.bodyweight_kg);
     }
+    fetch("/partials/load-prefs", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+    }).catch(function () {
+      /* ignore offline preference sync errors */
+    });
+  }
+
+  function syncLoadUI(source) {
+    var mode = currentLoadMode();
+    var pctInput = document.getElementById("added_load_pct");
+    var kgInput = document.getElementById("added_load_kg");
+    var bwInput = document.getElementById("bodyweight_kg");
+    var computedEl = document.querySelector("[data-load-computed]");
     var toggle = document.querySelector("[data-load-toggle]");
-    if (toggle) {
-      var n = parseInt(v, 10) || 0;
-      toggle.classList.toggle("is-active", n > 0);
-      var lbl = toggle.querySelector("[data-load-badge]");
-      if (lbl) {
-        lbl.textContent = n > 0 ? "Load: +" + n + "%" : "+ Load";
+
+    var bw = bwInput ? parseNumInput(bwInput.value) : NaN;
+    var hasBw = !isNaN(bw) && bw > 0;
+    var pct = pctInput ? parseNumInput(pctInput.value) : 0;
+    if (isNaN(pct) || pct < 0) pct = 0;
+    var kg = kgInput ? parseNumInput(kgInput.value) : 0;
+    if (isNaN(kg) || kg < 0) kg = 0;
+
+    if (source === "kg") {
+      if (kg > 0 && hasBw) {
+        pct = (kg / bw) * 100;
+        if (pctInput) pctInput.value = formatCleanNumber(pct, 1);
+      } else {
+        pct = 0;
+        if (pctInput) pctInput.value = "0";
+      }
+    } else if (source === "pct") {
+      if (hasBw) {
+        kg = (pct / 100) * bw;
+        if (kgInput) kgInput.value = formatCleanNumber(kg, 1);
       }
     }
+
+    var pctStr = formatCleanNumber(pct, 1);
+    var kgStr = formatCleanNumber(kg, 2);
+
+    var pills = document.querySelectorAll('[data-set-target="#added_load_pct"]');
+    for (var i = 0; i < pills.length; i++) {
+      var pillVal = parseFloat(pills[i].getAttribute("data-set-value") || "0");
+      pills[i].classList.toggle("is-selected", Math.abs(pct - pillVal) < 1e-6);
+    }
+
+    if (computedEl) {
+      computedEl.hidden = mode !== "kg";
+      if (mode === "kg") {
+        if (kg > 0 && hasBw) {
+          computedEl.textContent = "= +" + pctStr + "% BW";
+          computedEl.classList.remove("is-warn");
+        } else if (kg > 0 && !hasBw) {
+          computedEl.textContent = "Enter bodyweight";
+          computedEl.classList.add("is-warn");
+        } else {
+          computedEl.textContent = "= 0% BW";
+          computedEl.classList.remove("is-warn");
+        }
+      }
+    }
+
+    if (toggle) {
+      var isActive = mode === "kg" ? kg > 0 : pct > 0;
+      toggle.classList.toggle("is-active", isActive);
+      var lbl = toggle.querySelector("[data-load-badge]");
+      if (lbl) {
+        if (mode === "kg") {
+          if (kg > 0 && hasBw) {
+            lbl.textContent = "Load: +" + kgStr + " kg (" + pctStr + "%)";
+          } else if (kg > 0) {
+            lbl.textContent = "Load: +" + kgStr + " kg";
+          } else {
+            lbl.textContent = "+ Load";
+          }
+        } else {
+          lbl.textContent = pct > 0 ? "Load: +" + pctStr + "%" : "+ Load";
+        }
+      }
+    }
+  }
+
+  function switchLoadMode(nextMode) {
+    if (nextMode !== "pct" && nextMode !== "kg") return;
+    var modeInput = document.getElementById("load_mode");
+    if (!modeInput) return;
+    var prevMode = currentLoadMode();
+    if (prevMode === nextMode) return;
+
+    var pctInput = document.getElementById("added_load_pct");
+    var kgInput = document.getElementById("added_load_kg");
+    var bwInput = document.getElementById("bodyweight_kg");
+    var bw = bwInput ? parseNumInput(bwInput.value) : NaN;
+    var hasBw = !isNaN(bw) && bw > 0;
+
+    if (nextMode === "kg") {
+      var pct = pctInput ? parseNumInput(pctInput.value) : 0;
+      if (!isNaN(pct) && pct >= 0 && hasBw && kgInput) {
+        kgInput.value = formatCleanNumber((pct / 100) * bw, 1);
+      }
+    } else {
+      var kg = kgInput ? parseNumInput(kgInput.value) : 0;
+      if (!isNaN(kg) && kg >= 0 && hasBw && pctInput) {
+        pctInput.value = formatCleanNumber((kg / bw) * 100, 1);
+      }
+    }
+
+    modeInput.value = nextMode;
+
+    var modeBtns = document.querySelectorAll("[data-load-mode-btn]");
+    for (var i = 0; i < modeBtns.length; i++) {
+      var isOn = modeBtns[i].getAttribute("data-load-mode-btn") === nextMode;
+      modeBtns[i].classList.toggle("is-selected", isOn);
+      modeBtns[i].setAttribute("aria-pressed", String(isOn));
+    }
+
+    var panels = document.querySelectorAll("[data-load-panel]");
+    for (var j = 0; j < panels.length; j++) {
+      panels[j].hidden = panels[j].getAttribute("data-load-panel") !== nextMode;
+    }
+
+    syncLoadUI("init");
+    saveLoadPrefs({ load_mode: nextMode });
+    modeInput.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
   function syncRepPresets(val) {
@@ -478,17 +618,19 @@
 
   function applyStep(btn) {
     var sel = btn.getAttribute("data-step-target");
-    var delta = parseInt(btn.getAttribute("data-step") || "0", 10);
-    if (!sel || !delta) return;
+    var delta = parseFloat(btn.getAttribute("data-step") || "0");
+    if (!sel || isNaN(delta) || delta === 0) return;
     var input = document.querySelector(sel);
     if (!input) return;
-    var cur = parseInt(input.value, 10);
+    var cur = parseNumInput(input.value);
     if (isNaN(cur)) cur = 0;
-    var next = clampInt(cur + delta, input);
-    if (String(next) !== String(input.value)) {
-      input.value = String(next);
+    var next = clampNumber(cur + delta, input);
+    var nextStr = String(next);
+    if (nextStr !== String(input.value)) {
+      input.value = nextStr;
       if (sel === "#sets") syncSetPills(next);
-      if (sel === "#added_load_pct") syncLoadPills(next);
+      if (sel === "#added_load_pct") syncLoadUI("pct");
+      if (sel === "#added_load_kg") syncLoadUI("kg");
       if (sel === "#reps") syncRepPresets(next);
       emitInput(input);
     }
@@ -628,10 +770,11 @@
       var val = setBtn.getAttribute("data-set-value");
       var input = document.querySelector(sel);
       if (input) {
-        var next = clampInt(parseInt(val, 10) || 0, input);
+        var parsedVal = parseNumInput(val);
+        var next = clampNumber(isNaN(parsedVal) ? 0 : parsedVal, input);
         input.value = String(next);
         if (sel === "#sets") syncSetPills(next);
-        if (sel === "#added_load_pct") syncLoadPills(next);
+        if (sel === "#added_load_pct") syncLoadUI("pct");
         if (sel === "#reps") syncRepPresets(next);
         emitInput(input);
       }
@@ -660,6 +803,13 @@
         tray.hidden = nextHidden;
         loadToggle.setAttribute("aria-expanded", String(!nextHidden));
       }
+      return;
+    }
+
+    /* Load mode toggle (% BW vs Weight kg) */
+    var loadModeBtn = e.target.closest("[data-load-mode-btn]");
+    if (loadModeBtn) {
+      switchLoadMode(loadModeBtn.getAttribute("data-load-mode-btn"));
       return;
     }
 
@@ -747,6 +897,13 @@
     if (e.target && e.target.id === "exercise") {
       syncExerciseUI(e.target.value);
     }
+    if (e.target && e.target.id === "bodyweight_kg") {
+      var rawBw = String(e.target.value || "").trim();
+      var parsedBw = parseNumInput(rawBw);
+      if (rawBw === "" || (!isNaN(parsedBw) && parsedBw > 0 && parsedBw <= 1000)) {
+        saveLoadPrefs({ load_mode: currentLoadMode(), bodyweight_kg: rawBw });
+      }
+    }
     if (e.target && e.target.hasAttribute("data-autosubmit")) {
       var form = e.target.closest("form");
       if (form) form.submit();
@@ -756,7 +913,10 @@
   document.addEventListener("input", function (e) {
     if (!e.target) return;
     if (e.target.id === "sets") syncSetPills(e.target.value);
-    if (e.target.id === "added_load_pct") syncLoadPills(e.target.value);
+    if (e.target.id === "added_load_pct") syncLoadUI("pct");
+    if (e.target.id === "added_load_kg" || e.target.id === "bodyweight_kg") {
+      syncLoadUI("kg");
+    }
     if (e.target.id === "reps") syncRepPresets(e.target.value);
   });
 
@@ -776,7 +936,6 @@
     if (reps) syncRepPresets(reps.value);
     var sets = document.getElementById("sets");
     if (sets) syncSetPills(sets.value);
-    var load = document.getElementById("added_load_pct");
-    if (load) syncLoadPills(load.value);
+    if (document.getElementById("load-tray")) syncLoadUI("init");
   });
 })();
