@@ -2,6 +2,43 @@
 {% block title %}Dashboard — Fitness Tournament{% endblock %}
 
 {% block content %}
+{% for wb in wrapped_banners %}
+<aside class="wrapped-banner {% if wb.is_test %}wrapped-banner--test{% endif %}"
+       data-wrapped-banner-id="{{ wb.edition_id }}"
+       {% if wb.is_test %}data-wrapped-test="1"{% endif %}
+       aria-label="{{ wb.title }}">
+  <div class="wrapped-banner-main">
+    <div class="wrapped-banner-icon" aria-hidden="true">
+      <svg class="icon"><use href="#icon-trophy"/></svg>
+    </div>
+    <div class="wrapped-banner-copy">
+      <div class="wrapped-banner-kicker">
+        {% if wb.is_test %}
+          <span class="badge badge-accent">TEST PREVIEW · ORGANIZERS ONLY</span>
+        {% else %}
+          <span class="wrapped-kicker-text">WRAPPED IS HERE</span>
+        {% endif %}
+        <span class="wrapped-banner-period">{{ wb.period_label }}</span>
+      </div>
+      <strong class="wrapped-banner-title">{{ wb.title }}</strong>
+      {% if !wb.subtitle.is_empty() %}
+      <span class="wrapped-banner-sub">{{ wb.subtitle }}</span>
+      {% endif %}
+    </div>
+  </div>
+  <div class="wrapped-banner-actions">
+    <a href="/wrapped/{{ wb.slug }}" class="btn btn-sm wrapped-banner-cta">
+      {% if wb.is_test %}Preview Wrapped →{% else %}Open Your Wrapped →{% endif %}
+    </a>
+    {% if wb.is_test %}
+    <a href="/admin" class="btn btn-sm btn-ghost">Admin</a>
+    {% else %}
+    <button type="button" class="pwa-install-dismiss" data-wrapped-dismiss="{{ wb.edition_id }}" aria-label="Dismiss Wrapped banner">&times;</button>
+    {% endif %}
+  </div>
+</aside>
+{% endfor %}
+
 <div class="card card-logger">
   <div class="card-title">Log a Set</div>
   <div id="log-set-form-wrap">

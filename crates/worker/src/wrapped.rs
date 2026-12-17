@@ -51,7 +51,6 @@ pub struct WrappedEditionSummary {
 }
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct WrappedBannerView {
     pub edition_id: i64,
     pub slug: String,
@@ -220,7 +219,6 @@ pub struct WrappedHallOfFameRow {
     pub result_text: String,
 }
 
-#[allow(dead_code)]
 pub fn slugify_title(title: &str) -> String {
     let mut out = String::with_capacity(title.len());
     let mut prev_dash = false;
@@ -241,7 +239,6 @@ pub fn slugify_title(title: &str) -> String {
     }
 }
 
-#[allow(dead_code)]
 pub fn format_period_label(start: &str, end: &str) -> String {
     match (
         NaiveDate::parse_from_str(start, "%Y-%m-%d"),
@@ -258,7 +255,6 @@ pub fn format_period_label(start: &str, end: &str) -> String {
     }
 }
 
-#[allow(dead_code)]
 pub fn format_duration_secs(secs: f64) -> String {
     let total = secs.round().max(0.0) as u64;
     if total < 60 {
@@ -1501,7 +1497,6 @@ async fn ensure_unique_slug(db: &D1Database, base_slug: &str) -> Result<String> 
     ))
 }
 
-#[allow(dead_code)]
 #[allow(clippy::too_many_arguments)]
 pub async fn create_wrapped_edition(
     db: &D1Database,
@@ -1610,7 +1605,6 @@ async fn write_athlete_snapshots(
     Ok(())
 }
 
-#[allow(dead_code)]
 pub async fn regenerate_wrapped_edition(db: &D1Database, edition_id: i64) -> Result<Option<usize>> {
     let Some(ed) = load_edition_by_id(db, edition_id).await? else {
         return Ok(None);
@@ -1637,7 +1631,6 @@ pub async fn regenerate_wrapped_edition(db: &D1Database, edition_id: i64) -> Res
     Ok(Some(count))
 }
 
-#[allow(dead_code)]
 pub async fn set_wrapped_edition_status(
     db: &D1Database,
     edition_id: i64,
@@ -1662,13 +1655,21 @@ pub async fn set_wrapped_edition_status(
         .await?;
         let now_iso = now_utc_iso();
         let pub_at = ed.published_at.as_deref().unwrap_or(&now_iso);
-        db.prepare("UPDATE wrapped_editions SET status = 'live', published_at = ?1 WHERE id = ?2")
-            .bind(&[
-                JsValue::from_str(pub_at),
-                JsValue::from_f64(edition_id as f64),
-            ])?
-            .run()
-            .await?;
+        let next_slug = if ed.slug.starts_with("test-") {
+            ensure_unique_slug(db, &slugify_title(&ed.title)).await?
+        } else {
+            ed.slug.clone()
+        };
+        db.prepare(
+            "UPDATE wrapped_editions SET status = 'live', slug = ?1, published_at = ?2 WHERE id = ?3",
+        )
+        .bind(&[
+            JsValue::from_str(&next_slug),
+            JsValue::from_str(pub_at),
+            JsValue::from_f64(edition_id as f64),
+        ])?
+        .run()
+        .await?;
     } else {
         db.prepare("UPDATE wrapped_editions SET status = ?1 WHERE id = ?2")
             .bind(&[
@@ -1682,7 +1683,6 @@ pub async fn set_wrapped_edition_status(
     load_edition_by_id(db, edition_id).await
 }
 
-#[allow(dead_code)]
 pub async fn delete_wrapped_edition(db: &D1Database, edition_id: i64) -> Result<()> {
     db.prepare("DELETE FROM wrapped_editions WHERE id = ?1")
         .bind(&[JsValue::from_f64(edition_id as f64)])?
@@ -1691,7 +1691,6 @@ pub async fn delete_wrapped_edition(db: &D1Database, edition_id: i64) -> Result<
     Ok(())
 }
 
-#[allow(dead_code)]
 pub async fn load_edition_by_id(
     db: &D1Database,
     edition_id: i64,
@@ -1709,7 +1708,6 @@ pub async fn load_edition_by_id(
     Ok(rows.into_iter().next())
 }
 
-#[allow(dead_code)]
 pub async fn load_edition_by_slug(
     db: &D1Database,
     slug: &str,
@@ -1727,7 +1725,6 @@ pub async fn load_edition_by_slug(
     Ok(rows.into_iter().next())
 }
 
-#[allow(dead_code)]
 pub async fn load_athlete_snapshot(
     db: &D1Database,
     edition_id: i64,
@@ -1755,7 +1752,6 @@ pub async fn load_athlete_snapshot(
     Ok(row.and_then(|r| serde_json::from_str::<AthleteWrappedPayload>(&r.payload_json).ok()))
 }
 
-#[allow(dead_code)]
 pub async fn list_wrapped_editions(db: &D1Database) -> Result<Vec<WrappedEditionSummary>> {
     let res = db
         .prepare(
@@ -1774,7 +1770,6 @@ pub async fn list_wrapped_editions(db: &D1Database) -> Result<Vec<WrappedEdition
     }
 }
 
-#[allow(dead_code)]
 pub async fn load_homepage_banners(
     db: &D1Database,
     is_organizer: bool,
@@ -1831,7 +1826,6 @@ pub async fn load_homepage_banners(
     Ok(out)
 }
 
-#[allow(dead_code)]
 pub async fn load_nav_wrapped_link(
     db: &D1Database,
     is_organizer: bool,
@@ -1868,7 +1862,6 @@ pub async fn load_nav_wrapped_link(
     }))
 }
 
-#[allow(dead_code)]
 pub async fn load_earliest_log_date(db: &D1Database) -> Result<Option<String>> {
     #[derive(Deserialize)]
     struct MinDateRow {

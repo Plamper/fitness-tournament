@@ -11,6 +11,7 @@ use crate::db::{
 use crate::routes::{
     render_daily_status_oob, render_error, render_html, render_html_with_oob, NavContext,
 };
+use crate::wrapped::{load_homepage_banners, load_nav_wrapped_link, WrappedBannerView};
 use askama::Template;
 use fitness_scoring::{
     high_rep_bonus_threshold, parse_modifiers, reps_needed_for_points, resolve_exercise_spec,
@@ -134,6 +135,7 @@ impl UndoPayload {
 #[template(path = "dashboard.html")]
 struct DashboardTemplate {
     nav: NavContext,
+    wrapped_banners: Vec<WrappedBannerView>,
     data: DashboardData,
     form: LogFormView,
     preview: SetPreviewView,
@@ -671,8 +673,17 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
         None
     };
 
+    let wrapped_banners = load_homepage_banners(db, user.is_organizer)
+        .await
+        .unwrap_or_default();
+    let wrapped_link = load_nav_wrapped_link(db, user.is_organizer)
+        .await
+        .unwrap_or(None);
+
     let tpl = DashboardTemplate {
-        nav: NavContext::from_user_with_status(user, "dashboard", nav_status),
+        nav: NavContext::from_user_with_status(user, "dashboard", nav_status)
+            .with_wrapped_link(wrapped_link),
+        wrapped_banners,
         daily_goal_fmt: fmt_rounded(scoring.settings.daily_goal_points),
         data,
         form,

@@ -2,12 +2,14 @@
  * Caches ONLY public static shell assets and serves /offline.html on navigation failure.
  * Never caches authenticated HTML pages, HTMX partials, POST/DELETE requests, or /auth/* routes.
  */
-const CACHE_NAME = "ft-static-v2";
+const CACHE_NAME = "ft-static-v3";
 const PRECACHE_URLS = [
   "/offline.html",
   "/assets/css/style.css",
+  "/assets/css/wrapped.css",
   "/assets/js/htmx.min.js",
   "/assets/js/ui.js",
+  "/assets/js/wrapped.js",
   "/assets/icons/icon.svg",
   "/assets/icons/icon-192.png",
 ];

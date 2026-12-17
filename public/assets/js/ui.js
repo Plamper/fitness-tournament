@@ -891,6 +891,37 @@
       }
       return;
     }
+
+    /* Dismiss live Wrapped homepage banner (keyed per edition ID) */
+    var wrDismiss = e.target.closest("[data-wrapped-dismiss]");
+    if (wrDismiss) {
+      var edId = wrDismiss.getAttribute("data-wrapped-dismiss");
+      if (edId) {
+        try {
+          window.localStorage.setItem("ft_wrapped_dismissed_" + edId, "1");
+        } catch (_err) {
+          /* ignore storage errors */
+        }
+      }
+      var wrBanner = wrDismiss.closest(".wrapped-banner");
+      if (wrBanner) wrBanner.hidden = true;
+      return;
+    }
+
+    /* Admin Wrapped period preset buttons */
+    var wrPreset = e.target.closest("[data-wrapped-preset-start]");
+    if (wrPreset) {
+      var pStart = wrPreset.getAttribute("data-wrapped-preset-start") || "";
+      var pEnd = wrPreset.getAttribute("data-wrapped-preset-end") || "";
+      var pTitle = wrPreset.getAttribute("data-wrapped-preset-title") || "";
+      var startInput = document.getElementById("wr_start");
+      var endInput = document.getElementById("wr_end");
+      var titleInput = document.getElementById("wr_title");
+      if (startInput && pStart) startInput.value = pStart;
+      if (endInput && pEnd) endInput.value = pEnd;
+      if (titleInput && pTitle) titleInput.value = pTitle;
+      return;
+    }
   });
 
   document.addEventListener("change", function (e) {
@@ -925,6 +956,23 @@
       var openMenus = document.querySelectorAll("details.nav-more[open]");
       for (var i = 0; i < openMenus.length; i++) {
         openMenus[i].removeAttribute("open");
+      }
+    }
+  });
+
+  document.addEventListener("DOMContentLoaded", function () {
+    var wrBanners = document.querySelectorAll("[data-wrapped-banner-id]");
+    for (var w = 0; w < wrBanners.length; w++) {
+      var b = wrBanners[w];
+      if (b.getAttribute("data-wrapped-test") === "1") continue;
+      var id = b.getAttribute("data-wrapped-banner-id");
+      if (!id) continue;
+      try {
+        if (window.localStorage.getItem("ft_wrapped_dismissed_" + id) === "1") {
+          b.hidden = true;
+        }
+      } catch (_err) {
+        /* ignore */
       }
     }
   });

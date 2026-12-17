@@ -11,6 +11,7 @@ pub mod wrapped;
 
 use crate::auth::AuthUser;
 use crate::db::{load_nav_daily_status, NavDailyStatus};
+use crate::wrapped::load_nav_wrapped_link;
 use askama::Template;
 use fitness_scoring::ScoringConfig;
 use worker::{D1Database, Headers, Response, Result};
@@ -26,6 +27,8 @@ pub struct NavContext {
     pub is_authenticated: bool,
     pub is_dev_mode: bool,
     pub daily_status: Option<NavDailyStatus>,
+    pub wrapped_nav_url: Option<String>,
+    pub wrapped_nav_label: Option<String>,
 }
 
 impl NavContext {
@@ -47,7 +50,17 @@ impl NavContext {
             is_authenticated: true,
             is_dev_mode: user.is_dev_mode,
             daily_status,
+            wrapped_nav_url: None,
+            wrapped_nav_label: None,
         }
+    }
+
+    pub fn with_wrapped_link(mut self, link: Option<(String, String)>) -> Self {
+        if let Some((url, label)) = link {
+            self.wrapped_nav_url = Some(url);
+            self.wrapped_nav_label = Some(label);
+        }
+        self
     }
 
     pub async fn load_for_user(
@@ -57,7 +70,10 @@ impl NavContext {
         scoring_opt: Option<&ScoringConfig>,
     ) -> Result<Self> {
         let status = load_nav_daily_status(db, user.athlete.as_ref(), scoring_opt).await?;
-        Ok(Self::from_user_with_status(user, active_tab, status))
+        let wrapped_link = load_nav_wrapped_link(db, user.is_organizer)
+            .await
+            .unwrap_or(None);
+        Ok(Self::from_user_with_status(user, active_tab, status).with_wrapped_link(wrapped_link))
     }
 
     pub fn unauthenticated() -> Self {
@@ -70,6 +86,8 @@ impl NavContext {
             is_authenticated: false,
             is_dev_mode: false,
             daily_status: None,
+            wrapped_nav_url: None,
+            wrapped_nav_label: None,
         }
     }
 }

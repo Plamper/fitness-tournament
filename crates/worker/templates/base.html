@@ -113,6 +113,13 @@
             {% when Some with (aid) %}
             <a href="/profiles/{{ aid }}" class="nav-more-item" role="menuitem">My Profile</a>
             {% when None %}{% endmatch %}
+          {% match nav.wrapped_nav_url %}
+            {% when Some with (wurl) %}
+            <a href="{{ wurl }}" class="nav-more-item {% if nav.active_tab == "wrapped" %}is-active{% endif %}" role="menuitem">
+              <svg class="icon" aria-hidden="true"><use href="#icon-trophy"/></svg>
+              <span>{% match nav.wrapped_nav_label %}{% when Some with (wlbl) %}{{ wlbl }}{% when None %}Wrapped{% endmatch %}</span>
+            </a>
+            {% when None %}{% endmatch %}
           <a href="/rules" class="nav-more-item {% if nav.active_tab == "rules" %}is-active{% endif %}" role="menuitem">Rules &amp; Scoring</a>
           {% if nav.is_organizer %}
           <a href="/admin" class="nav-more-item {% if nav.active_tab == "admin" %}is-active{% endif %}" role="menuitem">Admin Console</a>
