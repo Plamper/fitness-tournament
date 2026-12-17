@@ -195,14 +195,14 @@ a:hover {
   height: 5px;
   background: var(--bg-code);
   border: 1px solid var(--border-subtle);
-  border-radius: 5px;
+  border-radius: 2px;
   overflow: hidden;
 }
 
 .status-bar-fill {
   height: 100%;
   background: var(--accent);
-  border-radius: 5px;
+  border-radius: 1px;
   transition: width 0.25s ease;
 }
 
@@ -456,14 +456,14 @@ hr {
   height: 8px;
   background: var(--bg);
   border: 1px solid var(--border-subtle);
-  border-radius: 5px;
+  border-radius: 2px;
   overflow: hidden;
 }
 
 .goal-bar-fill {
   height: 100%;
   background: var(--accent);
-  border-radius: 5px;
+  border-radius: 1px;
   transition: width 0.2s ease;
 }
 
@@ -1283,13 +1283,13 @@ details.collapsible > summary {
   height: 10px;
   background: var(--bg);
   border: 1px solid var(--border-subtle);
-  border-radius: 5px;
+  border-radius: 3px;
   overflow: visible;
 }
 
 .race-fill {
   height: 100%;
-  border-radius: 4px;
+  border-radius: 2px;
   background: var(--accent);
   transition: width 0.2s ease;
 }
@@ -1538,14 +1538,14 @@ details.collapsible > summary {
   height: 10px;
   background: var(--bg);
   border: 1px solid var(--border-subtle);
-  border-radius: 5px;
+  border-radius: 3px;
   overflow: hidden;
 }
 
 .burpee-fill {
   height: 100%;
   background: linear-gradient(90deg, var(--accent), var(--ok));
-  border-radius: 4px;
+  border-radius: 2px;
 }
 
 .quest-card--done {
@@ -2807,7 +2807,7 @@ label {
   flex-wrap: wrap;
   margin-bottom: 1rem;
   padding: 0.85rem 1rem;
-  border-radius: 12px;
+  border-radius: 6px;
   border: 1px solid rgba(196, 178, 138, 0.45);
   background:
     radial-gradient(circle at 92% 15%, rgba(230, 195, 132, 0.2), transparent 52%),
@@ -2836,7 +2836,7 @@ label {
 .wrapped-banner-icon {
   width: 38px;
   height: 38px;
-  border-radius: 10px;
+  border-radius: 5px;
   display: inline-flex;
   align-items: center;
   justify-content: center;

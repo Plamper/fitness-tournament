@@ -352,7 +352,7 @@
       ctx.fillRect(0, 0, W, H);
 
       // Outer border card
-      drawRoundedRect(ctx, 56, 56, W - 112, H - 112, 36);
+      drawRoundedRect(ctx, 56, 56, W - 112, H - 112, 16);
       ctx.fillStyle = "rgba(24, 22, 22, 0.88)";
       ctx.fill();
       ctx.lineWidth = 3;
@@ -391,7 +391,7 @@
       var boxW = (W - 216 - 54) / 4;
       for (var s = 0; s < stats.length; s++) {
         var bx = 108 + s * (boxW + 18);
-        drawRoundedRect(ctx, bx, 354, boxW, 142, 14);
+        drawRoundedRect(ctx, bx, 354, boxW, 142, 10);
         ctx.fillStyle = "#121010";
         ctx.fill();
         ctx.lineWidth = 2;
@@ -421,7 +421,7 @@
       } else {
         for (var e = 0; e < Math.min(5, exList.length); e++) {
           var ey = 574 + e * 88;
-          drawRoundedRect(ctx, 108, ey, W - 216, 76, 12);
+          drawRoundedRect(ctx, 108, ey, W - 216, 76, 10);
           ctx.fillStyle = "#141212";
           ctx.fill();
           ctx.strokeStyle = "#282727";
@@ -451,7 +451,7 @@
       // Top Quest spotlight box
       if (d.favorite_quest) {
         var qy = 1032;
-        drawRoundedRect(ctx, 108, qy, W - 216, 108, 14);
+        drawRoundedRect(ctx, 108, qy, W - 216, 108, 10);
         ctx.fillStyle = "rgba(135, 169, 135, 0.08)";
         ctx.fill();
         ctx.lineWidth = 2;

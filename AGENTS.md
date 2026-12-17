@@ -15,6 +15,11 @@ Architectural notes, invariants, and developer workflows for future sessions and
   - Why `workers-rs` + Askama + HTMX instead of `tola-ssg` or a WASM SPA: 100% of pages are behind authentication and backed by live D1 state; HTMX + Askama keeps the codebase pure Rust + HTML/CSS (~540 KB gzipped WASM, well below Cloudflare Free Tier's 3 MB compressed Worker limit).
 - **Database**: **Cloudflare D1** (`DB` binding, SQLite). Schema in `migrations/0001_init.sql`.
 - **Design System**: Kanagawa Dragon palette ported from `~/Projects/blog/static/web-assets/css/style.css` (`#0d0c0c`, `#181616`, `#1d1c19`, `#c5c9c5`, `#a6a69c`, `#c4b28a`, `#87a987`, `#c4746e`; fonts `Alegreya`, `Alegreya Sans`, `Inconsolata`; `.table-card`, `.card`, and pure-Rust inline SVGs).
+  - **Corner Radius / No Pills Rule**: Prefer crisp **slightly rounded rectangles** across the entire UI — **never use pill/capsule shapes** (`border-radius: 999px` or a radius `>= height / 2`) on buttons, badges, chips, cards, or progress bars.
+    - Buttons, inputs, chips, badges, icon buttons: `5px` corner radius.
+    - Cards, banners, panels, table wrappers: `6px` corner radius (`10px` max on desktop full-frame containers like the Wrapped deck).
+    - Thin progress bars & SVG horizontal bars: `2px`–`3px` corner radius (`rx="2"`–`2.5"` in SVG; `1px`–`2px` on inner fills inside `1px` bordered tracks) so thin bars stay visibly rectangular rather than collapsing into pills.
+    - Allowed exceptions: tiny circular status dots (`.dot`) and the ultra-thin Instagram-story-style top progress segments (`.wr-seg`).
 
 ---
 

@@ -304,13 +304,13 @@ pub fn render_wrapped_category_bars_svg(categories: &[CategoryStat]) -> String {
         );
         let _ = write!(
             svg,
-            "<rect x=\"{bar_x:.1}\" y=\"{:.1}\" width=\"{bar_max_w:.1}\" height=\"12\" rx=\"5\" fill=\"#1d1c19\" stroke=\"#282727\" stroke-width=\"1\"/>",
+            "<rect x=\"{bar_x:.1}\" y=\"{:.1}\" width=\"{bar_max_w:.1}\" height=\"12\" rx=\"2.5\" fill=\"#1d1c19\" stroke=\"#282727\" stroke-width=\"1\"/>",
             y + 3.0
         );
         if bw > 0.0 {
             let _ = write!(
                 svg,
-                "<rect x=\"{bar_x:.1}\" y=\"{:.1}\" width=\"{bw:.1}\" height=\"12\" rx=\"5\" fill=\"{fill}\"><title>{name}: {}% ({} pts)</title></rect>",
+                "<rect x=\"{bar_x:.1}\" y=\"{:.1}\" width=\"{bw:.1}\" height=\"12\" rx=\"2.5\" fill=\"{fill}\"><title>{name}: {}% ({} pts)</title></rect>",
                 y + 3.0,
                 fmt_rounded(c.pct),
                 fmt_rounded(c.points)
