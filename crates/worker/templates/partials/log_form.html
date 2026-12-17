@@ -1,4 +1,11 @@
-<form id="log-set-form" hx-post="/sets" hx-target="#dashboard-body" hx-swap="innerHTML" hx-indicator="#log-spinner">
+<form id="log-set-form"
+      hx-post="/sets"
+      hx-target="#dashboard-body"
+      hx-swap="innerHTML"
+      hx-indicator="#log-submit-btn"
+      hx-disabled-elt="#log-submit-btn"
+      hx-sync="this:drop"
+      hx-disinherit="hx-indicator hx-disabled-elt hx-sync">
   <div class="logger-grid">
     <div class="field logger-exercise">
       <label for="exercise">Exercise</label>
@@ -78,9 +85,22 @@
     </div>
 
     <div class="field logger-submit">
-      <button type="submit" class="btn btn-primary-log">
-        <span id="log-cta-label">{{ preview.cta_label }}</span>
-        <span id="log-spinner" class="htmx-indicator">…</span>
+      <button id="log-submit-btn" type="submit" class="btn btn-primary-log" aria-live="polite">
+        <span class="log-btn-idle">
+          <span id="log-cta-label">{{ preview.cta_label }}</span>
+        </span>
+        <span class="log-btn-busy">
+          <span class="btn-spinner" aria-hidden="true"></span>
+          <span>Logging…</span>
+        </span>
+        <span class="log-btn-done">
+          <svg class="icon" aria-hidden="true"><use href="#icon-check"/></svg>
+          <span data-log-done-label>Logged!</span>
+        </span>
+        <span class="log-btn-error">
+          <span data-log-error-label>Failed — tap to retry</span>
+        </span>
+        <span class="log-btn-cooldown" aria-hidden="true"></span>
       </button>
     </div>
   </div>

@@ -9,7 +9,8 @@ use crate::db::{
     DashboardData, LastSetPrefill, NavDailyStatus,
 };
 use crate::routes::{
-    render_daily_status_oob, render_error, render_html, render_html_with_oob, NavContext,
+    render_daily_status_oob, render_error, render_html, render_html_with_oob,
+    render_html_with_oob_and_trigger, NavContext,
 };
 use crate::wrapped::{load_homepage_banners, load_nav_wrapped_link, WrappedBannerView};
 use askama::Template;
@@ -560,6 +561,28 @@ async fn build_set_preview(
         target_date: target_date.to_string(),
         is_retroactive_date,
     })
+}
+
+fn format_logged_button_label(sets: i64, total_pts: Option<f64>) -> String {
+    let prefix = if sets > 1 {
+        format!("Logged {sets} sets!")
+    } else {
+        "Logged!".to_string()
+    };
+    match total_pts {
+        Some(t) => format!("{prefix} +{} pts", fmt_rounded(t)),
+        None => prefix,
+    }
+}
+
+fn build_set_logged_trigger_json(sets: i64, total_pts: Option<f64>) -> String {
+    let label = format_logged_button_label(sets, total_pts);
+    serde_json::json!({
+        "ft:setLogged": {
+            "label": label,
+        }
+    })
+    .to_string()
 }
 
 fn render_preview_oob_bundle(
@@ -1298,7 +1321,8 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
         undo,
         repeat,
     };
-    render_html_with_oob(&tpl, &oob, 200)
+    let trigger_json = build_set_logged_trigger_json(sets, total_pts);
+    render_html_with_oob_and_trigger(&tpl, &oob, Some(&trigger_json), 200)
 }
 
 pub async fn post_undo_sets(
@@ -1512,7 +1536,7 @@ pub async fn post_undo_sets(
         undo: None,
         repeat: None,
     };
-    render_html_with_oob(&tpl, &oob, 200)
+    render_html_with_oob_and_trigger(&tpl, &oob, Some("{\"ft:setUndone\":{}}"), 200)
 }
 
 #[cfg(test)]
@@ -1764,5 +1788,21 @@ mod tests {
         assert_eq!(reps_str, "10");
         assert!((load_pct - 0.0).abs() < 1e-6);
         assert_eq!(mods, vec!["Standard".to_string()]);
+    }
+
+    #[test]
+    fn test_format_logged_button_label_and_trigger() {
+        assert_eq!(format_logged_button_label(1, Some(50.4)), "Logged! +50 pts");
+        assert_eq!(
+            format_logged_button_label(3, Some(150.0)),
+            "Logged 3 sets! +150 pts"
+        );
+        assert_eq!(format_logged_button_label(1, None), "Logged!");
+        assert_eq!(format_logged_button_label(2, None), "Logged 2 sets!");
+
+        let trigger = build_set_logged_trigger_json(2, Some(120.0));
+        assert!(trigger.is_ascii());
+        let parsed: serde_json::Value = serde_json::from_str(&trigger).unwrap();
+        assert_eq!(parsed["ft:setLogged"]["label"], "Logged 2 sets! +120 pts");
     }
 }

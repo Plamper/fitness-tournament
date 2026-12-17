@@ -11,6 +11,12 @@
   var hangStartedAt = 0;
   var hangElapsedBase = 0;
   var hangRunning = false;
+  var LOG_COOLDOWN_MS = 2200;
+  var LOG_ERROR_MS = 3000;
+  var logCooldownTimer = null;
+  var logErrorTimer = null;
+  var logCooldownActive = false;
+  var logInFlight = false;
   var deferredInstallPrompt = null;
   var PWA_DISMISS_KEY = "ft_pwa_dismissed";
   var PUSH_DISMISS_KEY = "ft_push_dismissed";
@@ -924,7 +930,160 @@
     }
   });
 
+  function getLogSubmitBtn() {
+    return document.getElementById("log-submit-btn");
+  }
+
+  function clearLogError() {
+    if (logErrorTimer) {
+      clearTimeout(logErrorTimer);
+      logErrorTimer = null;
+    }
+    var btn = getLogSubmitBtn();
+    if (btn) {
+      btn.classList.remove("is-error");
+    }
+  }
+
+  function clearLogCooldown() {
+    if (logCooldownTimer) {
+      clearTimeout(logCooldownTimer);
+      logCooldownTimer = null;
+    }
+    logCooldownActive = false;
+    var btn = getLogSubmitBtn();
+    if (btn) {
+      btn.classList.remove("is-logged");
+      if (!logInFlight && !btn.hasAttribute("data-disabled-by-htmx")) {
+        btn.disabled = false;
+        btn.removeAttribute("aria-disabled");
+      }
+    }
+  }
+
+  function setLogBusy(busy) {
+    logInFlight = busy;
+    var btn = getLogSubmitBtn();
+    if (!btn) return;
+    if (busy) {
+      clearLogError();
+      clearLogCooldown();
+      btn.classList.add("is-logging");
+      btn.setAttribute("aria-busy", "true");
+      btn.disabled = true;
+    } else {
+      btn.classList.remove("is-logging");
+      btn.removeAttribute("aria-busy");
+      if (logCooldownActive) {
+        btn.disabled = true;
+        btn.setAttribute("aria-disabled", "true");
+      } else {
+        btn.disabled = false;
+        btn.removeAttribute("aria-disabled");
+      }
+    }
+  }
+
+  function showLogConfirmed(label) {
+    clearLogError();
+    if (logCooldownTimer) {
+      clearTimeout(logCooldownTimer);
+      logCooldownTimer = null;
+    }
+    logInFlight = false;
+    logCooldownActive = true;
+    var btn = getLogSubmitBtn();
+    if (!btn) return;
+    var doneLabel = btn.querySelector("[data-log-done-label]");
+    if (doneLabel) {
+      doneLabel.textContent = label || "Logged!";
+    }
+    btn.classList.remove("is-logging");
+    btn.removeAttribute("aria-busy");
+    btn.classList.remove("is-logged");
+    void btn.offsetWidth;
+    btn.classList.add("is-logged");
+    btn.disabled = true;
+    btn.setAttribute("aria-disabled", "true");
+    logCooldownTimer = setTimeout(function () {
+      clearLogCooldown();
+    }, LOG_COOLDOWN_MS);
+  }
+
+  function showLogError(label) {
+    clearLogCooldown();
+    logInFlight = false;
+    var btn = getLogSubmitBtn();
+    if (!btn) return;
+    var errLabel = btn.querySelector("[data-log-error-label]");
+    if (errLabel) {
+      errLabel.textContent = label || "Failed — tap to retry";
+    }
+    btn.classList.remove("is-logging");
+    btn.removeAttribute("aria-busy");
+    btn.classList.add("is-error");
+    btn.disabled = false;
+    btn.removeAttribute("aria-disabled");
+    if (logErrorTimer) clearTimeout(logErrorTimer);
+    logErrorTimer = setTimeout(function () {
+      clearLogError();
+    }, LOG_ERROR_MS);
+  }
+
+  function isLogSetRequest(e) {
+    return Boolean(e && e.detail && e.detail.elt && e.detail.elt.id === "log-set-form");
+  }
+
+  document.addEventListener(
+    "submit",
+    function (e) {
+      if (e.target && e.target.id === "log-set-form" && (logInFlight || logCooldownActive)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    },
+    true
+  );
+
+  document.addEventListener("htmx:beforeRequest", function (e) {
+    if (!isLogSetRequest(e)) return;
+    if (logInFlight || logCooldownActive) {
+      e.preventDefault();
+      return;
+    }
+    setLogBusy(true);
+  });
+
+  document.addEventListener("htmx:afterRequest", function (e) {
+    if (!isLogSetRequest(e)) return;
+    setLogBusy(false);
+  });
+
+  document.addEventListener("htmx:sendError", function (e) {
+    if (!isLogSetRequest(e)) return;
+    showLogError("Offline — tap to retry");
+  });
+
+  document.addEventListener("htmx:responseError", function (e) {
+    if (!isLogSetRequest(e)) return;
+    showLogError("Failed — tap to retry");
+  });
+
+  document.addEventListener("ft:setLogged", function (e) {
+    var label = e && e.detail && e.detail.label ? e.detail.label : "Logged!";
+    showLogConfirmed(label);
+  });
+
+  document.addEventListener("ft:setUndone", function () {
+    clearLogCooldown();
+    clearLogError();
+  });
+
   document.addEventListener("change", function (e) {
+    if (e.target && e.target.closest && e.target.closest("#log-set-form")) {
+      clearLogCooldown();
+      clearLogError();
+    }
     if (e.target && e.target.id === "exercise") {
       syncExerciseUI(e.target.value);
     }
@@ -943,6 +1102,10 @@
 
   document.addEventListener("input", function (e) {
     if (!e.target) return;
+    if (e.target.closest && e.target.closest("#log-set-form")) {
+      clearLogCooldown();
+      clearLogError();
+    }
     if (e.target.id === "sets") syncSetPills(e.target.value);
     if (e.target.id === "added_load_pct") syncLoadUI("pct");
     if (e.target.id === "added_load_kg" || e.target.id === "bodyweight_kg") {
@@ -978,6 +1141,11 @@
   });
 
   document.addEventListener("htmx:afterSwap", function (e) {
+    if (e && e.detail && e.detail.target && e.detail.target.id === "log-set-form-wrap") {
+      logInFlight = false;
+      clearLogCooldown();
+      clearLogError();
+    }
     var ex = document.getElementById("exercise");
     if (ex) syncExerciseUI(ex.value);
     var reps = document.getElementById("reps");

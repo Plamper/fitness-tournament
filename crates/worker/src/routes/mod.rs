@@ -119,6 +119,15 @@ pub fn render_html<T: Template>(tpl: &T, status: u16) -> Result<Response> {
 }
 
 pub fn render_html_with_oob<T: Template>(tpl: &T, oob_html: &str, status: u16) -> Result<Response> {
+    render_html_with_oob_and_trigger(tpl, oob_html, None, status)
+}
+
+pub fn render_html_with_oob_and_trigger<T: Template>(
+    tpl: &T,
+    oob_html: &str,
+    hx_trigger_after_swap: Option<&str>,
+    status: u16,
+) -> Result<Response> {
     let mut html = tpl
         .render()
         .map_err(|e| worker::Error::RustError(format!("Template render error: {e}")))?;
@@ -129,6 +138,9 @@ pub fn render_html_with_oob<T: Template>(tpl: &T, oob_html: &str, status: u16) -
     let headers = Headers::new();
     headers.set("Content-Type", "text/html; charset=utf-8")?;
     headers.set("Cache-Control", "no-store")?;
+    if let Some(trigger) = hx_trigger_after_swap {
+        headers.set("HX-Trigger-After-Swap", trigger)?;
+    }
     Ok(Response::from_html(html)?
         .with_headers(headers)
         .with_status(status))

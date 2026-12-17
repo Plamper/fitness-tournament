@@ -1,6 +1,6 @@
 {% match flash_msg %}
   {% when Some with (msg) %}
-  <div class="notice notice-{{ flash_kind }} notice-row">
+  <div class="notice notice-{{ flash_kind }} notice-row" role="status">
     <span>{{ msg }}</span>
     <span class="notice-actions">
       {% match repeat %}
@@ -9,7 +9,9 @@
                 hx-post="/sets"
                 hx-vals='{{ rp.hx_vals_json() }}'
                 hx-target="#dashboard-body"
-                hx-swap="innerHTML">
+                hx-swap="innerHTML"
+                hx-disabled-elt="this"
+                hx-sync="this:drop">
           +1 again
         </button>
         {% when None %}{% endmatch %}
@@ -20,7 +22,9 @@
                 hx-vals='{{ u.hx_vals_json() }}'
                 hx-include="#log-set-form"
                 hx-target="#dashboard-body"
-                hx-swap="innerHTML">
+                hx-swap="innerHTML"
+                hx-disabled-elt="this"
+                hx-sync="this:drop">
           Undo
         </button>
         {% when None %}{% endmatch %}
