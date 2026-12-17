@@ -197,6 +197,8 @@ pub struct AthleteWrappedPayload {
     pub quests_claimed: usize,
     pub quest_points: f64,
     pub favorite_quest: Option<String>,
+    #[serde(default)]
+    pub favorite_quest_count: usize,
     pub burpee_days: usize,
     pub burpee_points: f64,
     pub hof_highlights: Vec<HallOfFameHighlight>,
@@ -1157,10 +1159,11 @@ pub fn compute_wrapped_data(
             .map(|(k, v)| (Some(k), v))
             .unwrap_or((None, 0));
 
-        let favorite_quest = quest_counts
+        let (favorite_quest, favorite_quest_count) = quest_counts
             .into_iter()
             .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
-            .map(|(k, _)| k);
+            .map(|(k, v)| (Some(k), v))
+            .unwrap_or((None, 0));
 
         let peak_hour = hourly_counts
             .iter()
@@ -1281,6 +1284,7 @@ pub fn compute_wrapped_data(
             quests_claimed,
             quest_points,
             favorite_quest,
+            favorite_quest_count,
             burpee_days,
             burpee_points,
             hof_highlights: hof_by_aid.remove(&aid).unwrap_or_default(),
@@ -2219,6 +2223,8 @@ mod tests {
         assert_eq!(felix.high_rep_bonuses, 1);
         assert_eq!(felix.favorite_modifier.as_deref(), Some("Rings"));
         assert_eq!(felix.quests_claimed, 1);
+        assert_eq!(felix.favorite_quest.as_deref(), Some("Full Body Athlete"));
+        assert_eq!(felix.favorite_quest_count, 1);
         assert_eq!(felix.burpee_days, 1);
         assert_eq!(felix.hof_highlights.len(), 1);
         assert_eq!(felix.pr_count, 1);

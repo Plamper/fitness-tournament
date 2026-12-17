@@ -353,7 +353,7 @@
               {% match favorite_quest %}
                 {% when Some with (fq) %}
                 <div class="wr-stat-box wr-stat-box--wide">
-                  <span class="wr-stat-val" style="font-size: 1.15rem;">{{ fq }}</span>
+                  <span class="wr-stat-val" style="font-size: 1.15rem;">{{ fq }}{% if favorite_quest_count > 0 %} <span class="wr-val-ok">({{ favorite_quest_count }}×)</span>{% endif %}</span>
                   <span class="wr-stat-lbl">Most Claimed Quest</span>
                 </div>
                 {% when None %}{% endmatch %}
@@ -444,11 +444,28 @@
                 <div class="wr-poster-top-lbl">TOP EXERCISES</div>
                 <ol>
                   {% for ex in top_exercises %}
-                  <li><span>{{ ex.name }}</span><span>{{ ex.points_fmt }} pts</span></li>
+                  <li>
+                    <span>{{ ex.name }}</span>
+                    <span class="wr-poster-ex-meta">
+                      <span class="wr-poster-reps">{{ ex.reps_label }}</span> · {{ ex.points_fmt }} pts
+                    </span>
+                  </li>
                   {% endfor %}
                 </ol>
               </div>
               {% endif %}
+              {% match favorite_quest %}
+                {% when Some with (fq) %}
+                <div class="wr-poster-quest">
+                  <div class="wr-poster-top-lbl">TOP QUEST</div>
+                  <div class="wr-poster-quest-row">
+                    <span>{{ fq }}</span>
+                    {% if favorite_quest_count > 0 %}
+                    <span class="wr-poster-quest-cnt">{{ favorite_quest_count }}×</span>
+                    {% endif %}
+                  </div>
+                </div>
+                {% when None %}{% endmatch %}
               <div class="wr-poster-foot">fitness.plamper.org</div>
             </div>
             <div class="wr-share-actions wr-anim" style="--d: 210ms">

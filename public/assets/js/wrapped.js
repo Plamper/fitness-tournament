@@ -296,8 +296,13 @@
         lines.push("Top Exercises:");
         for (var i = 0; i < d.top_exercises.length; i++) {
           var ex = d.top_exercises[i];
-          lines.push("  " + (i + 1) + ". " + ex.name + " (" + ex.points + " pts)");
+          var repsTxt = ex.reps ? " — " + ex.reps : "";
+          lines.push("  " + (i + 1) + ". " + ex.name + repsTxt + " (" + ex.points + " pts)");
         }
+      }
+      if (d.favorite_quest) {
+        var qCnt = d.favorite_quest_count > 0 ? " (" + d.favorite_quest_count + "x)" : "";
+        lines.push("Top Quest: " + d.favorite_quest + qCnt);
       }
       lines.push(d.site_label || "fitness.plamper.org");
       copyPlainText(lines.join("\n"), "Recap copied to clipboard!");
@@ -357,24 +362,24 @@
       // Header
       ctx.fillStyle = "#e6c384";
       ctx.font = "700 28px Inconsolata, monospace";
-      ctx.fillText((d.title || "WRAPPED").toUpperCase(), 108, 136);
+      ctx.fillText((d.title || "WRAPPED").toUpperCase(), 108, 128);
       ctx.fillStyle = "#a6a69c";
-      ctx.font = "400 26px Inconsolata, monospace";
+      ctx.font = "400 25px Inconsolata, monospace";
       ctx.textAlign = "right";
-      ctx.fillText(d.period || "", W - 108, 136);
+      ctx.fillText(d.period || "", W - 108, 128);
       ctx.textAlign = "left";
 
       // Athlete Name & Archetype
       ctx.fillStyle = "#dcd7ba";
-      ctx.font = "700 76px Alegreya, Georgia, serif";
-      ctx.fillText(d.athlete || "", 108, 244);
+      ctx.font = "700 72px Alegreya, Georgia, serif";
+      ctx.fillText(d.athlete || "", 108, 224);
 
       ctx.fillStyle = "#c4b28a";
-      ctx.font = "600 36px 'Alegreya Sans', sans-serif";
-      ctx.fillText(d.archetype_title || "", 108, 304);
+      ctx.font = "600 34px 'Alegreya Sans', sans-serif";
+      ctx.fillText(d.archetype_title || "", 108, 278);
       ctx.fillStyle = "#87a987";
-      ctx.font = "700 24px Inconsolata, monospace";
-      ctx.fillText(d.archetype_badge || "", 108, 344);
+      ctx.font = "700 22px Inconsolata, monospace";
+      ctx.fillText(d.archetype_badge || "", 108, 314);
 
       // 4-Stat Strip
       var stats = [
@@ -386,7 +391,7 @@
       var boxW = (W - 216 - 54) / 4;
       for (var s = 0; s < stats.length; s++) {
         var bx = 108 + s * (boxW + 18);
-        drawRoundedRect(ctx, bx, 396, boxW, 168, 20);
+        drawRoundedRect(ctx, bx, 354, boxW, 142, 14);
         ctx.fillStyle = "#121010";
         ctx.fill();
         ctx.lineWidth = 2;
@@ -394,46 +399,81 @@
         ctx.stroke();
 
         ctx.fillStyle = s === 0 ? "#87a987" : "#dcd7ba";
-        ctx.font = "700 44px Inconsolata, monospace";
+        ctx.font = "700 42px Inconsolata, monospace";
         ctx.textAlign = "center";
-        ctx.fillText(stats[s].val, bx + boxW / 2, 476);
+        ctx.fillText(stats[s].val, bx + boxW / 2, 424);
         ctx.fillStyle = "#a6a69c";
-        ctx.font = "400 20px Inconsolata, monospace";
-        ctx.fillText(stats[s].lbl, bx + boxW / 2, 526);
+        ctx.font = "400 19px Inconsolata, monospace";
+        ctx.fillText(stats[s].lbl, bx + boxW / 2, 468);
       }
       ctx.textAlign = "left";
 
-      // Top Exercises
+      // Top Exercises (with reps + points)
       ctx.fillStyle = "#a6a69c";
-      ctx.font = "700 24px Inconsolata, monospace";
-      ctx.fillText("TOP EXERCISES", 108, 640);
+      ctx.font = "700 22px Inconsolata, monospace";
+      ctx.fillText("TOP EXERCISES", 108, 548);
 
       var exList = d.top_exercises || [];
       if (!exList.length) {
         ctx.fillStyle = "#a6a69c";
         ctx.font = "400 30px 'Alegreya Sans', sans-serif";
-        ctx.fillText("Ready for set #1 next season.", 108, 706);
+        ctx.fillText("Ready for set #1 next season.", 108, 614);
       } else {
         for (var e = 0; e < Math.min(5, exList.length); e++) {
-          var ey = 678 + e * 96;
-          drawRoundedRect(ctx, 108, ey, W - 216, 78, 16);
+          var ey = 574 + e * 88;
+          drawRoundedRect(ctx, 108, ey, W - 216, 76, 12);
           ctx.fillStyle = "#141212";
           ctx.fill();
           ctx.strokeStyle = "#282727";
           ctx.stroke();
 
           ctx.fillStyle = "#c4b28a";
-          ctx.font = "700 30px Inconsolata, monospace";
-          ctx.fillText("#" + (e + 1), 136, ey + 50);
+          ctx.font = "700 26px Inconsolata, monospace";
+          ctx.fillText("#" + (e + 1), 134, ey + 48);
 
           ctx.fillStyle = "#dcd7ba";
-          ctx.font = "600 32px 'Alegreya Sans', sans-serif";
-          ctx.fillText(exList[e].name, 200, ey + 50);
+          ctx.font = "600 28px 'Alegreya Sans', sans-serif";
+          ctx.fillText(exList[e].name, 190, ey + 48);
 
-          ctx.fillStyle = "#e6c384";
-          ctx.font = "700 28px Inconsolata, monospace";
           ctx.textAlign = "right";
-          ctx.fillText(exList[e].points + " pts", W - 136, ey + 50);
+          ctx.fillStyle = "#e6c384";
+          ctx.font = "700 25px Inconsolata, monospace";
+          ctx.fillText(exList[e].points + " pts", W - 134, ey + 33);
+
+          ctx.fillStyle = "#87a987";
+          ctx.font = "500 20px Inconsolata, monospace";
+          var volLine = exList[e].volume || exList[e].reps || "";
+          ctx.fillText(volLine, W - 134, ey + 60);
+          ctx.textAlign = "left";
+        }
+      }
+
+      // Top Quest spotlight box
+      if (d.favorite_quest) {
+        var qy = 1032;
+        drawRoundedRect(ctx, 108, qy, W - 216, 108, 14);
+        ctx.fillStyle = "rgba(135, 169, 135, 0.08)";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "rgba(135, 169, 135, 0.38)";
+        ctx.stroke();
+
+        ctx.fillStyle = "#a6a69c";
+        ctx.font = "700 20px Inconsolata, monospace";
+        ctx.fillText("TOP QUEST", 136, qy + 36);
+
+        ctx.fillStyle = "#dcd7ba";
+        ctx.font = "600 30px 'Alegreya Sans', sans-serif";
+        ctx.fillText(d.favorite_quest, 136, qy + 80);
+
+        if (d.favorite_quest_count > 0) {
+          ctx.textAlign = "right";
+          ctx.fillStyle = "#87a987";
+          ctx.font = "700 36px Inconsolata, monospace";
+          ctx.fillText(d.favorite_quest_count + "×", W - 136, qy + 56);
+          ctx.fillStyle = "#a6a69c";
+          ctx.font = "400 18px Inconsolata, monospace";
+          ctx.fillText("COMPLETED", W - 136, qy + 86);
           ctx.textAlign = "left";
         }
       }
@@ -441,8 +481,8 @@
       // Footer
       ctx.strokeStyle = "#282727";
       ctx.beginPath();
-      ctx.moveTo(108, H - 156);
-      ctx.lineTo(W - 108, H - 156);
+      ctx.moveTo(108, H - 154);
+      ctx.lineTo(W - 108, H - 154);
       ctx.stroke();
 
       ctx.fillStyle = "#a6a69c";

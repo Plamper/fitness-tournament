@@ -821,6 +821,32 @@ html, body {
 .wr-poster-top li span:last-child {
   font-family: var(--font-mono);
   color: var(--gold);
+  white-space: nowrap;
+}
+
+.wr-poster-reps {
+  color: var(--ok);
+}
+
+.wr-poster-quest {
+  border-top: 1px solid var(--border);
+  padding-top: 0.45rem;
+}
+
+.wr-poster-quest-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--fg-bright);
+}
+
+.wr-poster-quest-cnt {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--ok);
+  white-space: nowrap;
 }
 
 .wr-poster-foot {

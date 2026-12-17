@@ -38,6 +38,7 @@ struct WrappedArchiveTemplate {
 pub struct TopExerciseView {
     pub rank: usize,
     pub name: String,
+    pub reps_label: String,
     pub volume_label: String,
     pub points_fmt: String,
     pub pct_of_top: f64,
@@ -63,6 +64,7 @@ pub struct PodiumView {
 #[derive(Debug, Clone, Serialize)]
 struct ShareCardExercise {
     name: String,
+    reps: String,
     volume: String,
     points: String,
 }
@@ -83,6 +85,9 @@ struct ShareCardData {
     archetype_badge: String,
     archetype_tagline: String,
     top_exercises: Vec<ShareCardExercise>,
+    favorite_quest: Option<String>,
+    favorite_quest_count: usize,
+    quests_claimed: usize,
     site_label: String,
 }
 
@@ -163,6 +168,7 @@ struct WrappedStoryTemplate {
     quests_claimed: usize,
     quest_points_fmt: String,
     favorite_quest: Option<String>,
+    favorite_quest_count: usize,
     burpee_days: usize,
     burpee_points_fmt: String,
     hof_highlights: Vec<HallOfFameHighlight>,
@@ -216,6 +222,7 @@ fn empty_fallback_athlete(athlete_id: i64, display_name: String) -> AthleteWrapp
         quests_claimed: 0,
         quest_points: 0.0,
         favorite_quest: None,
+        favorite_quest_count: 0,
         burpee_days: 0,
         burpee_points: 0.0,
         hof_highlights: vec![],
@@ -402,14 +409,16 @@ pub async fn get_wrapped_edition(
         .iter()
         .enumerate()
         .map(|(i, ex)| {
-            let volume_label = if ex.is_hang {
-                format!("{} · {} sets", format_duration_secs(ex.total_reps), ex.sets)
+            let reps_label = if ex.is_hang {
+                format_duration_secs(ex.total_reps)
             } else {
-                format!("{} reps · {} sets", fmt_rounded(ex.total_reps), ex.sets)
+                format!("{} reps", fmt_rounded(ex.total_reps))
             };
+            let volume_label = format!("{reps_label} · {} sets", ex.sets);
             TopExerciseView {
                 rank: i + 1,
                 name: ex.name.clone(),
+                reps_label,
                 volume_label,
                 points_fmt: fmt_rounded(ex.points),
                 pct_of_top: ex.pct_of_top,
@@ -501,10 +510,14 @@ pub async fn get_wrapped_edition(
             .iter()
             .map(|e| ShareCardExercise {
                 name: e.name.clone(),
+                reps: e.reps_label.clone(),
                 volume: e.volume_label.clone(),
                 points: e.points_fmt.clone(),
             })
             .collect(),
+        favorite_quest: athlete.favorite_quest.clone(),
+        favorite_quest_count: athlete.favorite_quest_count,
+        quests_claimed: athlete.quests_claimed,
         site_label: "fitness.plamper.org".to_string(),
     };
     // Escape `<` so JSON inside `<script type="application/json">` cannot break out of the tag
@@ -585,6 +598,7 @@ pub async fn get_wrapped_edition(
         quests_claimed: athlete.quests_claimed,
         quest_points_fmt: fmt_rounded(athlete.quest_points),
         favorite_quest: athlete.favorite_quest,
+        favorite_quest_count: athlete.favorite_quest_count,
         burpee_days: athlete.burpee_days,
         burpee_points_fmt: fmt_rounded(athlete.burpee_points),
         hof_highlights: athlete.hof_highlights,
