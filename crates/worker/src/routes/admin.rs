@@ -1,12 +1,16 @@
 use crate::auth::{env_str, is_local_dev, AuthUser};
-use crate::cron::run_rollover_for_date;
+use crate::cron::{run_daily_win_for_date, run_streak_rollover_for_date};
 use crate::db::{
     fmt_rounded, is_valid_ymd, list_athletes, load_scoring_config, now_utc_iso, opt_str_js,
-    yesterday_berlin, AthleteRow, QuestRow,
+    today_berlin, yesterday_berlin, AthleteRow, QuestRow,
 };
 use crate::kanidm_admin::{
     derive_kanidm_username, is_provisioner_configured, is_valid_username, provision_player,
     validate_email,
+};
+use crate::push::{
+    build_streak_reminder_copy, build_winner_copy, enqueue_push_jobs,
+    list_subscriptions_for_athlete, load_vapid_config, PushJob,
 };
 use crate::routes::{render_error, render_html, NavContext};
 use askama::Template;
@@ -21,6 +25,8 @@ struct RolloverRow {
     winner_athlete_ids: String,
     winner_points: f64,
     processed_at: String,
+    win_processed_at: Option<String>,
+    streak_processed_at: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -28,11 +34,21 @@ pub struct RolloverView {
     pub tournament_date: String,
     pub winner_names: String,
     pub winner_points_fmt: String,
+    pub win_done: bool,
+    pub streak_done: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct PushSubscriberView {
+    pub athlete_id: i64,
+    pub display_name: String,
+    pub device_count: usize,
 }
 
 #[derive(Clone)]
 struct AdminRenderCtx {
     kanidm_onboard_ready: bool,
+    push_vapid_ready: bool,
     is_dev_mode: bool,
     site_origin: String,
 }
@@ -60,6 +76,7 @@ impl AdminRenderCtx {
         };
         Self {
             kanidm_onboard_ready: is_provisioner_configured(dev, env),
+            push_vapid_ready: load_vapid_config(env).is_some(),
             is_dev_mode: dev,
             site_origin,
         }
@@ -75,7 +92,12 @@ struct AdminTemplate {
     quests: Vec<QuestRow>,
     rollovers: Vec<RolloverView>,
     default_rollover_date: String,
+    default_win_date: String,
     kanidm_onboard_ready: bool,
+    push_vapid_ready: bool,
+    push_subscribers: Vec<PushSubscriberView>,
+    push_total_devices: usize,
+    default_push_athlete_id: i64,
     is_dev_mode: bool,
     site_origin: String,
     flash_msg: Option<String>,
@@ -125,7 +147,7 @@ async fn render_admin(
 
     let raw_rollovers = db
         .prepare(
-            "SELECT tournament_date, winner_athlete_ids, winner_points, processed_at \
+            "SELECT tournament_date, winner_athlete_ids, winner_points, processed_at, win_processed_at, streak_processed_at \
              FROM daily_rollovers ORDER BY tournament_date DESC LIMIT 20",
         )
         .all()
@@ -148,9 +170,44 @@ async fn render_admin(
                 tournament_date: r.tournament_date,
                 winner_names,
                 winner_points_fmt: fmt_rounded(r.winner_points),
+                win_done: r.win_processed_at.is_some(),
+                streak_done: r.streak_processed_at.is_some(),
             }
         })
         .collect();
+
+    #[derive(Deserialize)]
+    struct PushCountRow {
+        athlete_id: i64,
+        cnt: i64,
+    }
+    let push_counts = db
+        .prepare(
+            "SELECT athlete_id, COUNT(*) AS cnt FROM push_subscriptions GROUP BY athlete_id ORDER BY athlete_id ASC",
+        )
+        .all()
+        .await
+        .and_then(|r| r.results::<PushCountRow>())
+        .unwrap_or_default();
+    let mut push_total_devices = 0usize;
+    let push_subscribers: Vec<PushSubscriberView> = push_counts
+        .into_iter()
+        .filter_map(|row| {
+            let name = name_by_id.get(&row.athlete_id)?;
+            let count = row.cnt.max(0) as usize;
+            push_total_devices += count;
+            Some(PushSubscriberView {
+                athlete_id: row.athlete_id,
+                display_name: (*name).to_string(),
+                device_count: count,
+            })
+        })
+        .collect();
+    let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
+    let default_push_athlete_id = my_athlete_id
+        .filter(|id| push_subscribers.iter().any(|s| s.athlete_id == *id))
+        .or_else(|| push_subscribers.first().map(|s| s.athlete_id))
+        .unwrap_or(0);
 
     let nav = NavContext::load_for_user(db, user, "admin", None).await?;
     let tpl = AdminTemplate {
@@ -160,7 +217,12 @@ async fn render_admin(
         quests,
         rollovers,
         default_rollover_date: yesterday_berlin(),
+        default_win_date: today_berlin(),
         kanidm_onboard_ready: ctx.kanidm_onboard_ready,
+        push_vapid_ready: ctx.push_vapid_ready,
+        push_subscribers,
+        push_total_devices,
+        default_push_athlete_id,
         is_dev_mode: ctx.is_dev_mode,
         site_origin: ctx.site_origin.clone(),
         flash_msg,
@@ -716,30 +778,197 @@ pub async fn post_manual_rollover(
     let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
         .into_owned()
         .collect();
+    let mode = form.get("mode").map(String::as_str).unwrap_or("streak");
+    let send_notifications = form.contains_key("send_notifications");
     let date = form
         .get("tournament_date")
         .map(|s| s.trim().to_string())
-        .unwrap_or_else(yesterday_berlin);
+        .unwrap_or_else(|| {
+            if mode == "win" {
+                today_berlin()
+            } else {
+                yesterday_berlin()
+            }
+        });
 
     if !is_valid_ymd(&date) {
         return render_admin(&ctx, db, user, Some("Invalid date format.".into()), "error").await;
     }
 
-    let summary = run_rollover_for_date(db, &date).await?;
-    let msg = if summary.already_processed {
-        format!("Rollover for {date} was already processed.")
-    } else if summary.winner_names.is_empty() {
-        format!("Processed rollover for {date} (no activity logged).")
+    let msg = if mode == "win" {
+        let summary = run_daily_win_for_date(Some(env), db, &date, send_notifications).await?;
+        if summary.already_processed {
+            format!("Daily win for {date} was already settled.")
+        } else if summary.winner_names.is_empty() {
+            format!(
+                "Settled daily win for {date} (no activity logged; {} push notification(s) queued).",
+                summary.notifications_queued
+            )
+        } else {
+            format!(
+                "Settled daily win for {}: winner(s) {} ({} pts), {} push notification(s) queued.",
+                date,
+                summary.winner_names.join(", "),
+                fmt_rounded(summary.winner_points),
+                summary.notifications_queued
+            )
+        }
     } else {
-        format!(
-            "Processed rollover for {}: winner(s) {} ({} pts), {} goal(s) met.",
-            date,
-            summary.winner_names.join(", "),
-            fmt_rounded(summary.winner_points),
-            summary.goals_met_count
-        )
+        let summary = run_streak_rollover_for_date(db, &date).await?;
+        if summary.already_processed {
+            format!("Midnight streak rollover for {date} was already processed.")
+        } else if summary.win_was_already_settled {
+            format!(
+                "Settled midnight streaks for {}: {} goal(s) met (21:30 winner preserved).",
+                date, summary.goals_met_count
+            )
+        } else if summary.winner_names.is_empty() {
+            format!("Processed rollover for {date} (no activity logged).")
+        } else {
+            format!(
+                "Processed full rollover for {}: winner(s) {} ({} pts), {} goal(s) met.",
+                date,
+                summary.winner_names.join(", "),
+                fmt_rounded(summary.winner_points),
+                summary.goals_met_count
+            )
+        }
     };
     render_admin(&ctx, db, user, Some(msg), "ok").await
+}
+
+pub async fn post_admin_test_push(
+    mut req: Request,
+    env: &Env,
+    db: &D1Database,
+    user: &AuthUser,
+) -> Result<Response> {
+    if let Err(resp) = require_organizer(user) {
+        return Ok(resp);
+    }
+    let ctx = AdminRenderCtx::from_req(&req, env);
+
+    if load_vapid_config(env).is_none() {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some("VAPID secrets (VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY) are not configured.".into()),
+            "error",
+        )
+        .await;
+    }
+
+    let body = req.text().await?;
+    let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
+        .into_owned()
+        .collect();
+    let athlete_id: i64 = form
+        .get("athlete_id")
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0);
+    let kind = form.get("kind").map(String::as_str).unwrap_or("streak");
+
+    let athletes = list_athletes(db, false).await?;
+    let Some(target) = athletes.iter().find(|a| a.id == athlete_id) else {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some("Please select a subscribed athlete to send a test notification.".into()),
+            "error",
+        )
+        .await;
+    };
+
+    let subs = list_subscriptions_for_athlete(db, athlete_id).await?;
+    if subs.is_empty() {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some(format!(
+                "{} has no active browser push subscriptions yet.",
+                target.display_name
+            )),
+            "error",
+        )
+        .await;
+    }
+
+    let scoring = load_scoring_config(db).await?;
+    let goal = scoring.settings.daily_goal_points;
+    let today = today_berlin();
+    let copy = match kind {
+        "win" => build_winner_copy(
+            &today,
+            target.id,
+            goal + 180.0,
+            goal,
+            target.current_streak,
+            &[],
+            true,
+        ),
+        "combined" => build_winner_copy(
+            &today,
+            target.id,
+            (goal * 0.65).round(),
+            goal,
+            target.current_streak.max(3),
+            &[],
+            false,
+        ),
+        _ => build_streak_reminder_copy(
+            &today,
+            target.id,
+            (goal * 0.4).round(),
+            goal,
+            target.current_streak.max(3),
+        ),
+    };
+
+    let jobs: Vec<PushJob> = subs
+        .into_iter()
+        .map(|sub| PushJob {
+            subscription_id: sub.id,
+            athlete_id: sub.athlete_id,
+            endpoint: sub.endpoint,
+            p256dh: sub.p256dh,
+            auth: sub.auth,
+            title: format!("[Test] {}", copy.title),
+            body: copy.body.clone(),
+            url: copy.url.clone(),
+            tag: format!("ft-test-{kind}"),
+            ttl_secs: 300,
+            urgency: copy.urgency.to_string(),
+        })
+        .collect();
+
+    match enqueue_push_jobs(env, jobs).await {
+        Ok(queued) => {
+            render_admin(
+                &ctx,
+                db,
+                user,
+                Some(format!(
+                    "Queued {queued} test \"{kind}\" notification(s) for {} via PUSH_QUEUE.",
+                    target.display_name
+                )),
+                "ok",
+            )
+            .await
+        }
+        Err(err) => {
+            render_admin(
+                &ctx,
+                db,
+                user,
+                Some(format!("Failed to enqueue test notification: {err}")),
+                "error",
+            )
+            .await
+        }
+    }
 }
 
 pub async fn get_export_json(db: &D1Database, user: &AuthUser) -> Result<Response> {
@@ -753,7 +982,7 @@ pub async fn get_export_json(db: &D1Database, user: &AuthUser) -> Result<Respons
         .await?
         .results::<QuestRow>()?;
     let rollovers = db
-        .prepare("SELECT tournament_date, winner_athlete_ids, winner_points, processed_at FROM daily_rollovers ORDER BY tournament_date DESC")
+        .prepare("SELECT tournament_date, winner_athlete_ids, winner_points, processed_at, win_processed_at, streak_processed_at FROM daily_rollovers ORDER BY tournament_date DESC")
         .all()
         .await?
         .results::<RolloverRow>()?;

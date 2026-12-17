@@ -1,0 +1,1116 @@
+use crate::auth::env_str;
+use crate::db::{fmt_rounded, now_utc_iso, opt_str_js};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use hmac::{Hmac, Mac};
+use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+use url::Url;
+use wasm_bindgen::JsValue;
+use worker::{D1Database, Env, Result};
+
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+type HmacSha256 = Hmac<Sha256>;
+
+pub const PUSH_QUEUE_BINDING: &str = "PUSH_QUEUE";
+const MAX_QUEUE_BATCH_SIZE: usize = 100;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+const RECORD_SIZE: u32 = 4096;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PushJob {
+    pub subscription_id: i64,
+    pub athlete_id: i64,
+    pub endpoint: String,
+    pub p256dh: String,
+    pub auth: String,
+    pub title: String,
+    pub body: String,
+    pub url: String,
+    pub tag: String,
+    pub ttl_secs: u32,
+    pub urgency: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PushSubscriptionRow {
+    pub id: i64,
+    pub athlete_id: i64,
+    pub endpoint: String,
+    pub p256dh: String,
+    pub auth: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct VapidConfig {
+    pub public_key: String,
+    #[allow(dead_code)]
+    pub private_key: String,
+    #[allow(dead_code)]
+    pub subject: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeliveryOutcome {
+    Sent,
+    Gone,
+    Retry,
+    PermanentFailure,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotificationCopy {
+    pub title: String,
+    pub body: String,
+    pub url: String,
+    pub tag: String,
+    pub urgency: &'static str,
+}
+
+pub fn load_vapid_config(env: &Env) -> Option<VapidConfig> {
+    let public_key = env_str(env, "VAPID_PUBLIC_KEY")?;
+    let private_key = env_str(env, "VAPID_PRIVATE_KEY")?;
+    let subject = env_str(env, "VAPID_SUBJECT")
+        .or_else(|| env_str(env, "SITE_ORIGIN"))
+        .unwrap_or_else(|| "https://fitness.plamper.org".to_string());
+    if build_vapid_jwk(&public_key, &private_key).is_err() {
+        return None;
+    }
+    Some(VapidConfig {
+        public_key,
+        private_key,
+        subject,
+    })
+}
+
+pub fn vapid_public_key_if_configured(env: &Env) -> Option<String> {
+    load_vapid_config(env).map(|c| c.public_key)
+}
+
+pub fn classify_push_status(status: u16) -> DeliveryOutcome {
+    match status {
+        200..=299 => DeliveryOutcome::Sent,
+        404 | 410 => DeliveryOutcome::Gone,
+        408 | 425 | 429 | 500..=599 => DeliveryOutcome::Retry,
+        _ => DeliveryOutcome::PermanentFailure,
+    }
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn extract_push_audience(endpoint: &str) -> std::result::Result<String, String> {
+    let url = Url::parse(endpoint).map_err(|e| format!("Invalid push endpoint URL: {e}"))?;
+    let scheme = url.scheme();
+    if scheme != "https" && scheme != "http" {
+        return Err(format!("Unsupported push endpoint scheme: {scheme}"));
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| "Push endpoint missing host".to_string())?;
+    match url.port() {
+        Some(port) => Ok(format!("{scheme}://{host}:{port}")),
+        None => Ok(format!("{scheme}://{host}")),
+    }
+}
+
+pub fn decode_b64url(input: &str) -> std::result::Result<Vec<u8>, String> {
+    let trimmed = input.trim().trim_end_matches('=');
+    URL_SAFE_NO_PAD
+        .decode(trimmed.as_bytes())
+        .map_err(|e| format!("Invalid base64url: {e}"))
+}
+
+pub fn build_vapid_jwk(
+    pub_b64url: &str,
+    priv_b64url: &str,
+) -> std::result::Result<serde_json::Value, String> {
+    let pub_bytes = decode_b64url(pub_b64url)?;
+    if pub_bytes.len() != 65 || pub_bytes[0] != 0x04 {
+        return Err(format!(
+            "VAPID_PUBLIC_KEY must be a 65-byte uncompressed P-256 point (got {} bytes)",
+            pub_bytes.len()
+        ));
+    }
+    let priv_bytes = decode_b64url(priv_b64url)?;
+    if priv_bytes.len() != 32 {
+        return Err(format!(
+            "VAPID_PRIVATE_KEY must be a 32-byte raw P-256 scalar (got {} bytes)",
+            priv_bytes.len()
+        ));
+    }
+    let x = URL_SAFE_NO_PAD.encode(&pub_bytes[1..33]);
+    let y = URL_SAFE_NO_PAD.encode(&pub_bytes[33..65]);
+    let d = URL_SAFE_NO_PAD.encode(&priv_bytes);
+
+    Ok(serde_json::json!({
+        "kty": "EC",
+        "crv": "P-256",
+        "x": x,
+        "y": y,
+        "d": d,
+        "ext": true
+    }))
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn build_vapid_signing_input(aud: &str, sub: &str, exp: i64) -> String {
+    let header = URL_SAFE_NO_PAD.encode(r#"{"typ":"JWT","alg":"ES256"}"#);
+    let claims_json = serde_json::json!({
+        "aud": aud,
+        "exp": exp,
+        "sub": sub,
+    })
+    .to_string();
+    let claims = URL_SAFE_NO_PAD.encode(claims_json.as_bytes());
+    format!("{header}.{claims}")
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
+    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts any key size");
+    for part in parts {
+        mac.update(part);
+    }
+    let out = mac.finalize().into_bytes();
+    let mut arr = [0u8; 32];
+    arr.copy_from_slice(&out);
+    arr
+}
+
+/// Derive `(CEK (16B), NONCE (12B))` per RFC 8291 Section 3.3 & 3.4 (`aes128gcm`).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn derive_aes128gcm_keys(
+    ecdh_secret: &[u8],
+    auth_secret: &[u8],
+    ua_public: &[u8],
+    as_public: &[u8],
+    salt: &[u8; 16],
+) -> ([u8; 16], [u8; 12]) {
+    // 1. PRK_key = HMAC-SHA-256(auth_secret, ecdh_secret)
+    let prk_key = hmac_sha256(auth_secret, &[ecdh_secret]);
+
+    // 2. key_info = "WebPush: info" || 0x00 || ua_public || as_public
+    // 3. IKM = HKDF-Expand(PRK_key, key_info, 32) = HMAC-SHA-256(PRK_key, key_info || 0x01)
+    let ikm = hmac_sha256(
+        &prk_key,
+        &[b"WebPush: info\x00", ua_public, as_public, &[0x01]],
+    );
+
+    // 4. PRK = HMAC-SHA-256(salt, IKM)
+    let prk = hmac_sha256(salt, &[&ikm]);
+
+    // 5. CEK = HMAC-SHA-256(PRK, "Content-Encoding: aes128gcm\0" || 0x01)[..16]
+    let cek_full = hmac_sha256(&prk, &[b"Content-Encoding: aes128gcm\x00", &[0x01]]);
+    let mut cek = [0u8; 16];
+    cek.copy_from_slice(&cek_full[..16]);
+
+    // 6. NONCE = HMAC-SHA-256(PRK, "Content-Encoding: nonce\0" || 0x01)[..12]
+    let nonce_full = hmac_sha256(&prk, &[b"Content-Encoding: nonce\x00", &[0x01]]);
+    let mut nonce = [0u8; 12];
+    nonce.copy_from_slice(&nonce_full[..12]);
+
+    (cek, nonce)
+}
+
+/// Format RFC 8188 / RFC 8291 `aes128gcm` HTTP body:
+/// `salt (16) || rs (4, u32 BE = 4096) || idlen (1, u8 = 65) || as_public (65) || ciphertext`.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn format_aes128gcm_body(
+    salt: &[u8; 16],
+    as_public: &[u8],
+    ciphertext: &[u8],
+) -> std::result::Result<Vec<u8>, String> {
+    if as_public.len() != 65 {
+        return Err(format!(
+            "Ephemeral public key must be 65 bytes (got {})",
+            as_public.len()
+        ));
+    }
+    let mut body = Vec::with_capacity(16 + 4 + 1 + 65 + ciphertext.len());
+    body.extend_from_slice(salt);
+    body.extend_from_slice(&RECORD_SIZE.to_be_bytes());
+    body.push(as_public.len() as u8);
+    body.extend_from_slice(as_public);
+    body.extend_from_slice(ciphertext);
+    Ok(body)
+}
+
+// ---------------------------------------------------------------------------
+// Rotating Notification Copy Builders (Deterministic by date + athlete_id)
+// ---------------------------------------------------------------------------
+
+fn variant_index(tournament_date: &str, athlete_id: i64, salt: u64, len: usize) -> usize {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ salt;
+    for b in tournament_date.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h ^= (athlete_id as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    h = h.wrapping_mul(0x0100_0000_01b3);
+    (h as usize) % len
+}
+
+const ACTIVE_STREAK_TEMPLATES: &[(&str, &str)] = &[
+    (
+        "Protect your {streak}-day streak!",
+        "2.5h left until midnight — you're at {pts}/{goal} pts ({rem} to go).",
+    ),
+    (
+        "Streak check: {streak} days on the line",
+        "Only {rem} pts left before midnight to lock in day #{next_streak}!",
+    ),
+    (
+        "21:30 bell! Keep the {streak}-day flame lit",
+        "You've got {pts} pts so far. Knock out {rem} more before 00:00.",
+    ),
+    (
+        "Don't let a {streak}-day streak slip away",
+        "{rem} pts stand between you and day #{next_streak}. Midnight cutoff!",
+    ),
+    (
+        "Late-night reps save streaks",
+        "Currently at {pts}/{goal} pts. {rem} pts before midnight keeps your {streak}-day streak alive.",
+    ),
+    (
+        "{rem} pts to save your {streak}-day streak",
+        "The daily win is locked, but the streak clock runs until midnight. Go get it!",
+    ),
+    (
+        "Crunch time for your {streak}-day streak",
+        "You're {rem} pts shy of {goal}. A few quick sets before midnight and you're golden.",
+    ),
+    (
+        "Keep the {streak}-day fire burning",
+        "{pts} pts logged today — {rem} more before 00:00 keeps the streak rolling.",
+    ),
+    (
+        "Final 2.5 hours — {streak} days at stake",
+        "Log {rem} more pts before midnight to hit {goal} and extend to {next_streak} days.",
+    ),
+    (
+        "Your {streak}-day streak is calling",
+        "Still need {rem} pts (at {pts}/{goal}). Quick set or daily quest before midnight?",
+    ),
+    (
+        "Tick-tock: {streak}-day streak alert",
+        "Midnight is 2.5h away! Add {rem} pts to turn {streak} days into {next_streak}.",
+    ),
+    (
+        "Don't break the chain ({streak} days)",
+        "You're at {pts}/{goal} pts — just {rem} more before 00:00 keeps it unbroken.",
+    ),
+];
+
+const FRESH_GOAL_TEMPLATES: &[(&str, &str)] = &[
+    (
+        "2.5 hours left for today's {goal} pts!",
+        "You're at {pts} pts — {rem} more before midnight starts a fresh streak.",
+    ),
+    (
+        "Start a new streak tonight",
+        "{rem} pts left before 00:00 to hit today's {goal} pt goal.",
+    ),
+    (
+        "Evening check-in: {rem} pts to go",
+        "You've logged {pts}/{goal} pts today. Still plenty of time before midnight!",
+    ),
+    (
+        "Day 1 starts before midnight",
+        "Knock out {rem} pts in the next 2.5 hours to lock in today's goal.",
+    ),
+    (
+        "Don't end today on {pts} pts!",
+        "Just {rem} pts away from {goal} — finish strong before 00:00.",
+    ),
+    (
+        "21:30 nudge: {goal} pts still in reach",
+        "Currently {pts}/{goal} pts. Grab {rem} more before midnight to get on the board!",
+    ),
+    (
+        "Time for a quick evening session?",
+        "{rem} pts left for today's goal (now at {pts} pts). Midnight is the deadline.",
+    ),
+    (
+        "Last call for today's streak",
+        "Log {rem} more pts before 00:00 to claim your {goal} pt daily goal.",
+    ),
+    (
+        "Light the spark before midnight",
+        "At {pts}/{goal} pts — {rem} more kicks off a brand new streak!",
+    ),
+    (
+        "2.5h on the clock!",
+        "You need {rem} pts to cross {goal} today. Even a fast set or quest counts!",
+    ),
+    (
+        "Still time to hit {goal} tonight",
+        "You're {rem} pts out (at {pts} pts). Squeeze in a quick round before 00:00!",
+    ),
+    (
+        "Midnight goal reminder",
+        "{pts}/{goal} pts logged so far — {rem} more gets today's checkmark.",
+    ),
+];
+
+const WINNER_SOLO_TEMPLATES: &[(&str, &str)] = &[
+    (
+        "You won today! 👑",
+        "You took the 21:30 win with {pts} pts. Nice work!",
+    ),
+    (
+        "Crown secured! 👑",
+        "Top of the board at 21:30 with {pts} pts — another win in the books.",
+    ),
+    (
+        "Daily champion! 👑",
+        "Nobody caught your {pts} pts by 21:30. Enjoy the W!",
+    ),
+    (
+        "21:30 winner: You! 👑",
+        "Locked in today's win with {pts} pts — and your {goal} pt goal is done.",
+    ),
+    (
+        "Victory lap! 👑",
+        "You led the pack at 21:30 with {pts} pts. Today's crown is yours!",
+    ),
+    (
+        "Top scorer at 21:30! 👑",
+        "{pts} pts was enough to take today's crown. Well earned!",
+    ),
+];
+
+const WINNER_TIE_TEMPLATES: &[(&str, &str)] = &[
+    (
+        "You tied for today's win! 👑",
+        "Shared the 21:30 crown with {co_winners} at {pts} pts!",
+    ),
+    (
+        "Co-champion at 21:30! 👑",
+        "You and {co_winners} deadlocked at {pts} pts — you both take the win!",
+    ),
+    (
+        "Shared crown today! 👑",
+        "Neck and neck with {co_winners} at {pts} pts by 21:30. Win locked in!",
+    ),
+];
+
+const WINNER_SUB_GOAL_TEMPLATES: &[(&str, &str)] = &[
+    (
+        "You won today — now save your streak! 👑",
+        "You took the 21:30 win with {pts} pts! Log {rem} more before midnight to hit {goal}.",
+    ),
+    (
+        "Crown claimed, {rem} pts left for your streak 👑",
+        "You led at 21:30 with {pts} pts — finish {rem} more before 00:00 to lock in {goal}.",
+    ),
+    (
+        "21:30 Winner! Finish the job before midnight 👑",
+        "Win secured at {pts} pts, still {rem} pts shy of your daily {goal} pt goal.",
+    ),
+    (
+        "You took the W at {pts} pts! 👑",
+        "Don't stop now — {rem} more pts before midnight seals your daily streak too.",
+    ),
+];
+
+fn fill_template(
+    tpl: &str,
+    pts: &str,
+    goal: &str,
+    rem: &str,
+    streak: i64,
+    co_winners: &str,
+) -> String {
+    tpl.replace("{pts}", pts)
+        .replace("{goal}", goal)
+        .replace("{rem}", rem)
+        .replace("{streak}", &streak.to_string())
+        .replace("{next_streak}", &(streak + 1).to_string())
+        .replace("{co_winners}", co_winners)
+}
+
+pub fn build_streak_reminder_copy(
+    tournament_date: &str,
+    athlete_id: i64,
+    points: f64,
+    daily_goal: f64,
+    current_streak: i64,
+) -> NotificationCopy {
+    let pts = fmt_rounded(points);
+    let goal = fmt_rounded(daily_goal);
+    let rem = fmt_rounded((daily_goal - points).max(1.0));
+    let (title_tpl, body_tpl) = if current_streak > 0 {
+        let idx = variant_index(
+            tournament_date,
+            athlete_id,
+            1,
+            ACTIVE_STREAK_TEMPLATES.len(),
+        );
+        ACTIVE_STREAK_TEMPLATES[idx]
+    } else {
+        let idx = variant_index(tournament_date, athlete_id, 2, FRESH_GOAL_TEMPLATES.len());
+        FRESH_GOAL_TEMPLATES[idx]
+    };
+
+    NotificationCopy {
+        title: fill_template(title_tpl, &pts, &goal, &rem, current_streak, ""),
+        body: fill_template(body_tpl, &pts, &goal, &rem, current_streak, ""),
+        url: "/".to_string(),
+        tag: format!("ft-streak-{tournament_date}"),
+        urgency: "high",
+    }
+}
+
+pub fn build_winner_copy(
+    tournament_date: &str,
+    athlete_id: i64,
+    points: f64,
+    daily_goal: f64,
+    current_streak: i64,
+    co_winner_names: &[String],
+    goal_met: bool,
+) -> NotificationCopy {
+    let pts = fmt_rounded(points);
+    let goal = fmt_rounded(daily_goal);
+    let rem = fmt_rounded((daily_goal - points).max(1.0));
+    let co_winners = co_winner_names.join(", ");
+
+    let (title_tpl, body_tpl, urgency) = if !goal_met {
+        let idx = variant_index(
+            tournament_date,
+            athlete_id,
+            3,
+            WINNER_SUB_GOAL_TEMPLATES.len(),
+        );
+        let (t, b) = WINNER_SUB_GOAL_TEMPLATES[idx];
+        (t, b, "high")
+    } else if co_winner_names.is_empty() {
+        let idx = variant_index(tournament_date, athlete_id, 4, WINNER_SOLO_TEMPLATES.len());
+        let (t, b) = WINNER_SOLO_TEMPLATES[idx];
+        (t, b, "normal")
+    } else {
+        let idx = variant_index(tournament_date, athlete_id, 5, WINNER_TIE_TEMPLATES.len());
+        let (t, b) = WINNER_TIE_TEMPLATES[idx];
+        (t, b, "normal")
+    };
+
+    let mut body = fill_template(body_tpl, &pts, &goal, &rem, current_streak, &co_winners);
+    if !goal_met && !co_winner_names.is_empty() {
+        body = format!(
+            "Tied with {co_winners} at {pts} pts — log {rem} more before midnight to hit {goal}!"
+        );
+    }
+
+    NotificationCopy {
+        title: fill_template(title_tpl, &pts, &goal, &rem, current_streak, &co_winners),
+        body,
+        url: "/".to_string(),
+        tag: format!("ft-win-{tournament_date}"),
+        urgency,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// D1 Subscription Helpers
+// ---------------------------------------------------------------------------
+
+pub async fn list_subscriptions_for_athletes(
+    db: &D1Database,
+    athlete_ids: &[i64],
+) -> Result<Vec<PushSubscriptionRow>> {
+    if athlete_ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let all = db
+        .prepare(
+            "SELECT id, athlete_id, endpoint, p256dh, auth FROM push_subscriptions ORDER BY id ASC",
+        )
+        .all()
+        .await?
+        .results::<PushSubscriptionRow>()?;
+    Ok(all
+        .into_iter()
+        .filter(|s| athlete_ids.contains(&s.athlete_id))
+        .collect())
+}
+
+pub async fn list_subscriptions_for_athlete(
+    db: &D1Database,
+    athlete_id: i64,
+) -> Result<Vec<PushSubscriptionRow>> {
+    db.prepare(
+        "SELECT id, athlete_id, endpoint, p256dh, auth FROM push_subscriptions WHERE athlete_id = ?1 ORDER BY id ASC",
+    )
+    .bind(&[JsValue::from_f64(athlete_id as f64)])?
+    .all()
+    .await?
+    .results::<PushSubscriptionRow>()
+}
+
+pub async fn upsert_subscription(
+    db: &D1Database,
+    athlete_id: i64,
+    endpoint: &str,
+    p256dh: &str,
+    auth: &str,
+    user_agent: Option<&str>,
+) -> Result<()> {
+    let now = now_utc_iso();
+    db.prepare(
+        "INSERT INTO push_subscriptions (athlete_id, endpoint, p256dh, auth, user_agent, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6) \
+         ON CONFLICT(endpoint) DO UPDATE SET \
+           athlete_id = excluded.athlete_id, \
+           p256dh = excluded.p256dh, \
+           auth = excluded.auth, \
+           user_agent = excluded.user_agent, \
+           updated_at = excluded.updated_at",
+    )
+    .bind(&[
+        JsValue::from_f64(athlete_id as f64),
+        JsValue::from_str(endpoint),
+        JsValue::from_str(p256dh),
+        JsValue::from_str(auth),
+        opt_str_js(user_agent),
+        JsValue::from_str(&now),
+    ])?
+    .run()
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_subscription_for_athlete(
+    db: &D1Database,
+    athlete_id: i64,
+    endpoint: &str,
+) -> Result<()> {
+    db.prepare("DELETE FROM push_subscriptions WHERE athlete_id = ?1 AND endpoint = ?2")
+        .bind(&[
+            JsValue::from_f64(athlete_id as f64),
+            JsValue::from_str(endpoint),
+        ])?
+        .run()
+        .await?;
+    Ok(())
+}
+
+pub async fn delete_subscription_by_endpoint(db: &D1Database, endpoint: &str) -> Result<()> {
+    db.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?1")
+        .bind(&[JsValue::from_str(endpoint)])?
+        .run()
+        .await?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Queue Producer Helper
+// ---------------------------------------------------------------------------
+
+pub async fn enqueue_push_jobs(env: &Env, jobs: Vec<PushJob>) -> Result<usize> {
+    if jobs.is_empty() {
+        return Ok(0);
+    }
+    let queue = env.queue(PUSH_QUEUE_BINDING)?;
+    let total = jobs.len();
+    for chunk in jobs.chunks(MAX_QUEUE_BATCH_SIZE) {
+        let msgs: Vec<_> = chunk
+            .iter()
+            .cloned()
+            .map(|j| worker::MessageBuilder::new(j).build())
+            .collect();
+        queue
+            .send_batch(worker::BatchMessageBuilder::new().messages(msgs).build())
+            .await?;
+    }
+    Ok(total)
+}
+
+// ---------------------------------------------------------------------------
+// Native WebCrypto Web Push Delivery (wasm32)
+// ---------------------------------------------------------------------------
+
+#[cfg(target_arch = "wasm32")]
+mod webcrypto {
+    use super::*;
+    use chrono::Utc;
+    use js_sys::{Array, Object, Reflect, Uint8Array};
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen_futures::JsFuture;
+    use web_sys::{Crypto, CryptoKey, SubtleCrypto};
+    use worker::{Fetch, Headers, Method, Request, RequestInit};
+
+    fn js_err(context: &str, err: JsValue) -> worker::Error {
+        worker::Error::RustError(format!("{context}: {err:?}"))
+    }
+
+    fn subtle_crypto() -> Result<SubtleCrypto> {
+        let global = js_sys::global();
+        let crypto_val = Reflect::get(&global, &JsValue::from_str("crypto"))
+            .map_err(|e| js_err("globalThis.crypto lookup failed", e))?;
+        let crypto: Crypto = crypto_val
+            .dyn_into()
+            .map_err(|e| js_err("globalThis.crypto is not a Crypto instance", e))?;
+        Ok(crypto.subtle())
+    }
+
+    fn js_obj(pairs: &[(&str, JsValue)]) -> Result<Object> {
+        let obj = Object::new();
+        for (k, v) in pairs {
+            Reflect::set(&obj, &JsValue::from_str(k), v)
+                .map_err(|e| js_err("Reflect::set failed", e))?;
+        }
+        Ok(obj)
+    }
+
+    fn usages_array(usages: &[&str]) -> Array {
+        let arr = Array::new();
+        for u in usages {
+            arr.push(&JsValue::from_str(u));
+        }
+        arr
+    }
+
+    async fn sign_vapid_jwt(
+        subtle: &SubtleCrypto,
+        vapid: &VapidConfig,
+        audience: &str,
+    ) -> Result<String> {
+        let jwk_json = build_vapid_jwk(&vapid.public_key, &vapid.private_key)
+            .map_err(worker::Error::RustError)?;
+        let jwk_str = jwk_json.to_string();
+        let jwk_js =
+            js_sys::JSON::parse(&jwk_str).map_err(|e| js_err("Failed to parse VAPID JWK", e))?;
+        let jwk_obj: Object = jwk_js
+            .dyn_into()
+            .map_err(|e| js_err("VAPID JWK is not an Object", e))?;
+
+        let import_alg = js_obj(&[
+            ("name", JsValue::from_str("ECDSA")),
+            ("namedCurve", JsValue::from_str("P-256")),
+        ])?;
+        let key_val = JsFuture::from(
+            subtle
+                .import_key_with_object(
+                    "jwk",
+                    &jwk_obj,
+                    &import_alg,
+                    false,
+                    &usages_array(&["sign"]),
+                )
+                .map_err(|e| js_err("subtle.importKey(VAPID) failed", e))?,
+        )
+        .await
+        .map_err(|e| js_err("subtle.importKey(VAPID) rejected", e))?;
+        let signing_key: CryptoKey = key_val
+            .dyn_into()
+            .map_err(|e| js_err("VAPID key cast failed", e))?;
+
+        let exp = Utc::now().timestamp() + 12 * 3600;
+        let signing_input = build_vapid_signing_input(audience, &vapid.subject, exp);
+        let input_bytes = signing_input.as_bytes();
+
+        let sign_alg = js_obj(&[
+            ("name", JsValue::from_str("ECDSA")),
+            ("hash", JsValue::from_str("SHA-256")),
+        ])?;
+        let sig_buf = JsFuture::from(
+            subtle
+                .sign_with_object_and_u8_array(&sign_alg, &signing_key, input_bytes)
+                .map_err(|e| js_err("subtle.sign(VAPID) failed", e))?,
+        )
+        .await
+        .map_err(|e| js_err("subtle.sign(VAPID) rejected", e))?;
+
+        let sig_bytes = Uint8Array::new(&sig_buf).to_vec();
+        let sig_b64 = URL_SAFE_NO_PAD.encode(&sig_bytes);
+        Ok(format!("{signing_input}.{sig_b64}"))
+    }
+
+    async fn encrypt_aes128gcm(
+        subtle: &SubtleCrypto,
+        p256dh_b64: &str,
+        auth_b64: &str,
+        plaintext: &[u8],
+    ) -> Result<Vec<u8>> {
+        let ua_public = decode_b64url(p256dh_b64).map_err(worker::Error::RustError)?;
+        if ua_public.len() != 65 || ua_public[0] != 0x04 {
+            return Err(worker::Error::RustError(
+                "Subscriber p256dh must be a 65-byte uncompressed P-256 point".into(),
+            ));
+        }
+        let auth_secret = decode_b64url(auth_b64).map_err(worker::Error::RustError)?;
+        if auth_secret.len() != 16 {
+            return Err(worker::Error::RustError(
+                "Subscriber auth secret must be 16 bytes".into(),
+            ));
+        }
+
+        // 1. Ephemeral P-256 ECDH keypair
+        let ecdh_gen_alg = js_obj(&[
+            ("name", JsValue::from_str("ECDH")),
+            ("namedCurve", JsValue::from_str("P-256")),
+        ])?;
+        let pair_val = JsFuture::from(
+            subtle
+                .generate_key_with_object(&ecdh_gen_alg, true, &usages_array(&["deriveBits"]))
+                .map_err(|e| js_err("subtle.generateKey(ECDH) failed", e))?,
+        )
+        .await
+        .map_err(|e| js_err("subtle.generateKey(ECDH) rejected", e))?;
+
+        let as_pub_key: CryptoKey = Reflect::get(&pair_val, &JsValue::from_str("publicKey"))
+            .map_err(|e| js_err("keyPair.publicKey missing", e))?
+            .dyn_into()
+            .map_err(|e| js_err("keyPair.publicKey cast failed", e))?;
+        let as_priv_key: CryptoKey = Reflect::get(&pair_val, &JsValue::from_str("privateKey"))
+            .map_err(|e| js_err("keyPair.privateKey missing", e))?
+            .dyn_into()
+            .map_err(|e| js_err("keyPair.privateKey cast failed", e))?;
+
+        // 2. Export ephemeral public key (raw 65 bytes)
+        let as_pub_buf = JsFuture::from(
+            subtle
+                .export_key("raw", &as_pub_key)
+                .map_err(|e| js_err("subtle.exportKey(raw) failed", e))?,
+        )
+        .await
+        .map_err(|e| js_err("subtle.exportKey(raw) rejected", e))?;
+        let as_public = Uint8Array::new(&as_pub_buf).to_vec();
+
+        // 3. Import subscriber's p256dh public key
+        let ua_u8 = Uint8Array::from(ua_public.as_slice());
+        let ua_key_val = JsFuture::from(
+            subtle
+                .import_key_with_object(
+                    "raw",
+                    &ua_u8.into(),
+                    &ecdh_gen_alg,
+                    false,
+                    &usages_array(&[]),
+                )
+                .map_err(|e| js_err("subtle.importKey(ua_public) failed", e))?,
+        )
+        .await
+        .map_err(|e| js_err("subtle.importKey(ua_public) rejected", e))?;
+        let ua_pub_key: CryptoKey = ua_key_val
+            .dyn_into()
+            .map_err(|e| js_err("ua_public CryptoKey cast failed", e))?;
+
+        // 4. ECDH shared secret (256 bits)
+        let derive_alg = js_obj(&[
+            ("name", JsValue::from_str("ECDH")),
+            ("public", ua_pub_key.into()),
+        ])?;
+        let secret_buf = JsFuture::from(
+            subtle
+                .derive_bits_with_object(&derive_alg, &as_priv_key, 256)
+                .map_err(|e| js_err("subtle.deriveBits(ECDH) failed", e))?,
+        )
+        .await
+        .map_err(|e| js_err("subtle.deriveBits(ECDH) rejected", e))?;
+        let ecdh_secret = Uint8Array::new(&secret_buf).to_vec();
+
+        // 5. Random 16-byte salt + pure-Rust RFC 8291 HKDF derivation
+        let mut salt = [0u8; 16];
+        getrandom::getrandom(&mut salt)
+            .map_err(|e| worker::Error::RustError(format!("getrandom failed: {e}")))?;
+        let (cek, nonce) =
+            derive_aes128gcm_keys(&ecdh_secret, &auth_secret, &ua_public, &as_public, &salt);
+
+        // 6. AES-128-GCM encrypt (plaintext || 0x02 final-record delimiter)
+        let cek_u8 = Uint8Array::from(cek.as_slice());
+        let aes_import_alg = js_obj(&[("name", JsValue::from_str("AES-GCM"))])?;
+        let cek_key_val = JsFuture::from(
+            subtle
+                .import_key_with_object(
+                    "raw",
+                    &cek_u8.into(),
+                    &aes_import_alg,
+                    false,
+                    &usages_array(&["encrypt"]),
+                )
+                .map_err(|e| js_err("subtle.importKey(AES-GCM) failed", e))?,
+        )
+        .await
+        .map_err(|e| js_err("subtle.importKey(AES-GCM) rejected", e))?;
+        let cek_key: CryptoKey = cek_key_val
+            .dyn_into()
+            .map_err(|e| js_err("AES-GCM CryptoKey cast failed", e))?;
+
+        let nonce_u8 = Uint8Array::from(nonce.as_slice());
+        let aes_enc_alg = js_obj(&[
+            ("name", JsValue::from_str("AES-GCM")),
+            ("iv", nonce_u8.into()),
+            ("tagLength", JsValue::from_f64(128.0)),
+        ])?;
+        let mut padded = Vec::with_capacity(plaintext.len() + 1);
+        padded.extend_from_slice(plaintext);
+        padded.push(0x02);
+
+        let ct_buf = JsFuture::from(
+            subtle
+                .encrypt_with_object_and_u8_array(&aes_enc_alg, &cek_key, &padded)
+                .map_err(|e| js_err("subtle.encrypt(AES-GCM) failed", e))?,
+        )
+        .await
+        .map_err(|e| js_err("subtle.encrypt(AES-GCM) rejected", e))?;
+        let ciphertext = Uint8Array::new(&ct_buf).to_vec();
+
+        format_aes128gcm_body(&salt, &as_public, &ciphertext).map_err(worker::Error::RustError)
+    }
+
+    pub async fn send_web_push(vapid: &VapidConfig, job: &PushJob) -> Result<u16> {
+        let subtle = subtle_crypto()?;
+        let audience = extract_push_audience(&job.endpoint).map_err(worker::Error::RustError)?;
+        let jwt = sign_vapid_jwt(&subtle, vapid, &audience).await?;
+
+        let payload_json = serde_json::json!({
+            "title": job.title,
+            "body": job.body,
+            "url": job.url,
+            "tag": job.tag,
+        })
+        .to_string();
+
+        let encrypted =
+            encrypt_aes128gcm(&subtle, &job.p256dh, &job.auth, payload_json.as_bytes()).await?;
+
+        let headers = Headers::new();
+        headers.set(
+            "Authorization",
+            &format!("vapid t={jwt}, k={}", vapid.public_key),
+        )?;
+        headers.set("Content-Encoding", "aes128gcm")?;
+        headers.set("Content-Type", "application/octet-stream")?;
+        headers.set("TTL", &job.ttl_secs.to_string())?;
+        headers.set("Urgency", &job.urgency)?;
+
+        let body_u8 = Uint8Array::from(encrypted.as_slice());
+        let mut init = RequestInit::new();
+        init.with_method(Method::Post)
+            .with_headers(headers)
+            .with_body(Some(body_u8.into()));
+
+        let req = Request::new_with_init(&job.endpoint, &init)?;
+        let resp = Fetch::Request(req).send().await?;
+        Ok(resp.status_code())
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod webcrypto {
+    use super::*;
+
+    pub async fn send_web_push(_vapid: &VapidConfig, _job: &PushJob) -> Result<u16> {
+        Err(worker::Error::RustError(
+            "Web Push delivery requires wasm32 WebCrypto runtime".into(),
+        ))
+    }
+}
+
+pub async fn deliver_push_job(env: &Env, db: &D1Database, job: &PushJob) -> DeliveryOutcome {
+    let Some(vapid) = load_vapid_config(env) else {
+        worker::console_error!(
+            "Skipping push job for athlete {} — VAPID secrets not configured",
+            job.athlete_id
+        );
+        return DeliveryOutcome::PermanentFailure;
+    };
+
+    match webcrypto::send_web_push(&vapid, job).await {
+        Ok(status) => {
+            let outcome = classify_push_status(status);
+            match outcome {
+                DeliveryOutcome::Sent => {
+                    worker::console_log!(
+                        "Push delivered (status {}) to athlete {} (sub #{})",
+                        status,
+                        job.athlete_id,
+                        job.subscription_id
+                    );
+                }
+                DeliveryOutcome::Gone => {
+                    worker::console_log!(
+                        "Push subscription #{} expired (status {}), deleting from D1",
+                        job.subscription_id,
+                        status
+                    );
+                    if let Err(err) = delete_subscription_by_endpoint(db, &job.endpoint).await {
+                        worker::console_error!("Failed to delete expired push sub: {:?}", err);
+                    }
+                }
+                DeliveryOutcome::Retry => {
+                    worker::console_error!(
+                        "Transient push error (status {}) for sub #{}; will retry",
+                        status,
+                        job.subscription_id
+                    );
+                }
+                DeliveryOutcome::PermanentFailure => {
+                    worker::console_error!(
+                        "Permanent push error (status {}) for sub #{}; dropping",
+                        status,
+                        job.subscription_id
+                    );
+                }
+            }
+            outcome
+        }
+        Err(err) => {
+            worker::console_error!(
+                "Push network/crypto error for sub #{}: {:?}",
+                job.subscription_id,
+                err
+            );
+            DeliveryOutcome::Retry
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_rfc8291_section5_key_derivation_vector() {
+        // Official RFC 8291 Section 5 test vector ("When I grow up, I want to be a watermelon")
+        let ua_public = decode_b64url(
+            "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+        )
+        .unwrap();
+        let as_public = decode_b64url(
+            "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8",
+        )
+        .unwrap();
+        let auth_secret = decode_b64url("BTBZMqHH6r4Tts7J_aSIgg").unwrap();
+        let ecdh_secret = decode_b64url("kyrL1jIIOHEzg3sM2ZWRHDRB62YACZhhSlknJ672kSs").unwrap();
+        let salt_vec = decode_b64url("DGv6ra1nlYgDCS1FRnbzlw").unwrap();
+        let salt: [u8; 16] = salt_vec.try_into().unwrap();
+
+        let (cek, nonce) =
+            derive_aes128gcm_keys(&ecdh_secret, &auth_secret, &ua_public, &as_public, &salt);
+
+        assert_eq!(URL_SAFE_NO_PAD.encode(cek), "oIhVW04MRdy2XN9CiKLxTg");
+        assert_eq!(URL_SAFE_NO_PAD.encode(nonce), "4h_95klXJ5E_qnoN");
+    }
+
+    #[test]
+    fn test_format_aes128gcm_body_header() {
+        let salt = [0xAAu8; 16];
+        let mut as_pub = [0x11u8; 65];
+        as_pub[0] = 0x04;
+        let ct = [0xDE, 0xAD, 0xBE, 0xEF];
+
+        let body = format_aes128gcm_body(&salt, &as_pub, &ct).unwrap();
+        assert_eq!(body.len(), 16 + 4 + 1 + 65 + 4);
+        assert_eq!(&body[0..16], &salt);
+        assert_eq!(&body[16..20], &4096u32.to_be_bytes());
+        assert_eq!(body[20], 65);
+        assert_eq!(&body[21..86], &as_pub);
+        assert_eq!(&body[86..90], &ct);
+    }
+
+    #[test]
+    fn test_vapid_audience_and_jwk() {
+        assert_eq!(
+            extract_push_audience("https://fcm.googleapis.com/fcm/send/abc123").unwrap(),
+            "https://fcm.googleapis.com"
+        );
+        assert_eq!(
+            extract_push_audience("https://web.push.apple.com/QBS12345").unwrap(),
+            "https://web.push.apple.com"
+        );
+        assert_eq!(
+            extract_push_audience("https://updates.push.services.mozilla.com:4443/wpush/v2/xyz")
+                .unwrap(),
+            "https://updates.push.services.mozilla.com:4443"
+        );
+        assert!(extract_push_audience("ftp://invalid.example").is_err());
+
+        let mut pub_raw = [0x22u8; 65];
+        pub_raw[0] = 0x04;
+        let priv_raw = [0x33u8; 32];
+        let jwk = build_vapid_jwk(
+            &URL_SAFE_NO_PAD.encode(pub_raw),
+            &URL_SAFE_NO_PAD.encode(priv_raw),
+        )
+        .unwrap();
+        assert_eq!(jwk["kty"], "EC");
+        assert_eq!(jwk["crv"], "P-256");
+        assert_eq!(jwk["x"], URL_SAFE_NO_PAD.encode(&pub_raw[1..33]));
+        assert_eq!(jwk["y"], URL_SAFE_NO_PAD.encode(&pub_raw[33..65]));
+        assert_eq!(jwk["d"], URL_SAFE_NO_PAD.encode(priv_raw));
+
+        // Invalid lengths rejected
+        assert!(build_vapid_jwk("AAAA", &URL_SAFE_NO_PAD.encode(priv_raw)).is_err());
+        assert!(build_vapid_jwk(&URL_SAFE_NO_PAD.encode(pub_raw), "AAAA").is_err());
+
+        let signing = build_vapid_signing_input(
+            "https://fcm.googleapis.com",
+            "mailto:admin@plamper.org",
+            1_800_000_000,
+        );
+        let parts: Vec<&str> = signing.split('.').collect();
+        assert_eq!(parts.len(), 2);
+        let header: serde_json::Value =
+            serde_json::from_slice(&decode_b64url(parts[0]).unwrap()).unwrap();
+        let claims: serde_json::Value =
+            serde_json::from_slice(&decode_b64url(parts[1]).unwrap()).unwrap();
+        assert_eq!(header["alg"], "ES256");
+        assert_eq!(claims["aud"], "https://fcm.googleapis.com");
+        assert_eq!(claims["sub"], "mailto:admin@plamper.org");
+        assert_eq!(claims["exp"], 1_800_000_000);
+    }
+
+    #[test]
+    fn test_classify_push_status() {
+        assert_eq!(classify_push_status(201), DeliveryOutcome::Sent);
+        assert_eq!(classify_push_status(200), DeliveryOutcome::Sent);
+        assert_eq!(classify_push_status(404), DeliveryOutcome::Gone);
+        assert_eq!(classify_push_status(410), DeliveryOutcome::Gone);
+        assert_eq!(classify_push_status(429), DeliveryOutcome::Retry);
+        assert_eq!(classify_push_status(500), DeliveryOutcome::Retry);
+        assert_eq!(classify_push_status(503), DeliveryOutcome::Retry);
+        assert_eq!(classify_push_status(400), DeliveryOutcome::PermanentFailure);
+        assert_eq!(classify_push_status(403), DeliveryOutcome::PermanentFailure);
+    }
+
+    #[test]
+    fn test_rotating_notification_copy_varies_across_dates() {
+        let mut seen_titles = std::collections::HashSet::new();
+        for day in 1..=20 {
+            let date = format!("2026-12-{day:02}");
+            let copy = build_streak_reminder_copy(&date, 1, 220.0, 500.0, 5);
+            assert!(copy.body.contains("280") || copy.title.contains("280"));
+            assert!(copy.body.contains('5') || copy.title.contains('5'));
+            seen_titles.insert(copy.title);
+        }
+        assert!(
+            seen_titles.len() >= 5,
+            "Expected varied reminder titles across 20 days, got {}",
+            seen_titles.len()
+        );
+
+        let sub_win = build_winner_copy("2026-12-17", 2, 320.0, 500.0, 3, &[], false);
+        assert!(
+            sub_win.title.contains("320") || sub_win.body.contains("320"),
+            "Expected points in combined win notification: {sub_win:?}"
+        );
+        assert!(
+            sub_win.title.contains("180") || sub_win.body.contains("180"),
+            "Expected remaining points in combined win notification: {sub_win:?}"
+        );
+        assert_eq!(sub_win.urgency, "high");
+
+        let tie_win = build_winner_copy(
+            "2026-12-17",
+            2,
+            640.0,
+            500.0,
+            3,
+            &["Oliver".to_string()],
+            true,
+        );
+        assert!(tie_win.body.contains("Oliver"));
+        assert!(tie_win.body.contains("640"));
+    }
+}

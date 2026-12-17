@@ -3,6 +3,7 @@ pub mod dashboard;
 pub mod hall_of_fame;
 pub mod logs;
 pub mod profiles;
+pub mod push;
 pub mod quests;
 pub mod rules;
 pub mod scoring_admin;

@@ -3,6 +3,7 @@ mod charts;
 mod cron;
 mod db;
 mod kanidm_admin;
+mod push;
 mod routes;
 
 use crate::auth::{
@@ -14,8 +15,8 @@ use crate::routes::{render_error, render_html, NavContext};
 use askama::Template;
 use url::Url;
 use worker::{
-    event, Context, Env, Headers, Method, Request, Response, Result, ScheduleContext,
-    ScheduledEvent,
+    event, Context, Env, Headers, MessageBatch, MessageExt, Method, Request, Response, Result,
+    ScheduleContext, ScheduledEvent,
 };
 
 #[derive(Template)]
@@ -192,6 +193,12 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
 
         (Method::Get, "/rules") => routes::rules::get_rules(&db, &user).await,
 
+        (Method::Get, "/push/config") => routes::push::get_push_config(&env, &db, &user).await,
+        (Method::Post, "/push/subscribe") => routes::push::post_subscribe(req, &db, &user).await,
+        (Method::Post, "/push/unsubscribe") => {
+            routes::push::post_unsubscribe(req, &db, &user).await
+        }
+
         (Method::Get, "/admin") => routes::admin::get_admin(&req, &env, &db, &user).await,
         (Method::Get, "/admin/scoring") => {
             routes::scoring_admin::get_scoring_admin(&db, &user).await
@@ -277,6 +284,9 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
         (Method::Post, "/admin/rollover") => {
             routes::admin::post_manual_rollover(req, &env, &db, &user).await
         }
+        (Method::Post, "/admin/push/test") => {
+            routes::admin::post_admin_test_push(req, &env, &db, &user).await
+        }
         (Method::Get, "/admin/export.json") => routes::admin::get_export_json(&db, &user).await,
 
         _ => render_error(
@@ -300,12 +310,42 @@ async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
 }
 
 #[event(scheduled)]
-async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
-    if let Ok(db) = env.d1("DB") {
-        if let Err(err) = cron::run_scheduled_rollover(&db).await {
-            worker::console_error!("Scheduled rollover failed: {:?}", err);
+async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
+    let Ok(db) = env.d1("DB") else {
+        worker::console_error!("Scheduled event failed: DB binding unavailable");
+        return;
+    };
+    let cron_expr = event.cron();
+    if cron_expr == cron::CRON_DAILY_WIN {
+        if let Err(err) = cron::run_scheduled_daily_win(&env, &db).await {
+            worker::console_error!("Scheduled daily win failed: {:?}", err);
+        }
+    } else if cron_expr == cron::CRON_MIDNIGHT_STREAKS || !cron_expr.is_empty() {
+        if let Err(err) = cron::run_scheduled_streak_rollover(&db).await {
+            worker::console_error!("Scheduled streak rollover failed: {:?}", err);
+        }
+    } else if let Err(err) = cron::run_scheduled_streak_rollover(&db).await {
+        worker::console_error!("Scheduled streak rollover failed: {:?}", err);
+    }
+}
+
+#[event(queue)]
+async fn queue(batch: MessageBatch<push::PushJob>, env: Env, _ctx: Context) -> Result<()> {
+    let db = env.d1("DB")?;
+    for message in batch.messages()? {
+        let job = message.body();
+        match push::deliver_push_job(&env, &db, job).await {
+            push::DeliveryOutcome::Sent
+            | push::DeliveryOutcome::Gone
+            | push::DeliveryOutcome::PermanentFailure => {
+                message.ack();
+            }
+            push::DeliveryOutcome::Retry => {
+                message.retry();
+            }
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]

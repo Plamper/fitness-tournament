@@ -159,6 +159,8 @@ pub struct DashboardData {
     pub next_date: String,
     pub has_next_date: bool,
     pub is_today: bool,
+    pub win_settled: bool,
+    pub winner_summary: Option<String>,
     pub active_athletes: Vec<AthleteRow>,
     pub leaderboard: Vec<LeaderboardEntry>,
     pub streaks: Vec<StreakEntry>,
@@ -702,6 +704,63 @@ pub async fn build_dashboard_data(
     let scale_max = leader_points.max(daily_goal).max(1.0);
     let goal_line_pct = (daily_goal / scale_max) * 100.0;
 
+    // Look up authoritative 21:30 / rollover winner for `date` so post-21:30 workouts
+    // never overwrite the official Day Winner badge.
+    #[derive(Deserialize)]
+    struct DayWinRow {
+        winner_athlete_ids: String,
+        winner_points: f64,
+        scores_snapshot_json: String,
+        win_processed_at: Option<String>,
+    }
+    let rollover_row = db
+        .prepare(
+            "SELECT winner_athlete_ids, winner_points, scores_snapshot_json, win_processed_at \
+             FROM daily_rollovers WHERE tournament_date = ?1 LIMIT 1",
+        )
+        .bind(&[JsValue::from_str(date)])?
+        .all()
+        .await?
+        .results::<DayWinRow>()?
+        .into_iter()
+        .next();
+
+    let mut settled_winner_ids: Option<Vec<i64>> = None;
+    let mut settled_winner_points = 0.0_f64;
+    if let Some(r) = rollover_row {
+        let is_imported_watermark =
+            serde_json::from_str::<serde_json::Value>(&r.scores_snapshot_json)
+                .ok()
+                .and_then(|v| v.get("imported").and_then(|b| b.as_bool()))
+                .unwrap_or(false);
+        if !is_imported_watermark && r.win_processed_at.is_some() {
+            let ids: Vec<i64> = serde_json::from_str(&r.winner_athlete_ids).unwrap_or_default();
+            settled_winner_ids = Some(ids);
+            settled_winner_points = r.winner_points;
+        }
+    }
+
+    let win_settled = settled_winner_ids.is_some();
+    let winner_summary = settled_winner_ids.as_ref().and_then(|ids| {
+        if ids.is_empty() {
+            return None;
+        }
+        let names: Vec<&str> = active_athletes
+            .iter()
+            .filter(|a| ids.contains(&a.id))
+            .map(|a| a.display_name.as_str())
+            .collect();
+        if names.is_empty() {
+            None
+        } else {
+            Some(format!(
+                "{} ({} pts)",
+                names.join(", "),
+                fmt_rounded(settled_winner_points)
+            ))
+        }
+    });
+
     let leaderboard: Vec<LeaderboardEntry> = lb_items
         .iter()
         .enumerate()
@@ -726,6 +785,10 @@ pub async fn build_dashboard_data(
                         .collect()
                 })
                 .unwrap_or_default();
+            let is_winner = match settled_winner_ids.as_ref() {
+                Some(ids) => ids.contains(&a.id),
+                None => !is_today && *pts > 0.0 && (*pts - leader_points).abs() < 1e-6,
+            };
 
             LeaderboardEntry {
                 rank: idx + 1,
@@ -734,7 +797,7 @@ pub async fn build_dashboard_data(
                 points_fmt: fmt_rounded(*pts),
                 goal_met: *pts >= daily_goal,
                 is_me: my_athlete_id == Some(a.id),
-                is_winner: !is_today && idx == 0 && *pts > 0.0,
+                is_winner,
                 bar_pct: ((*pts / scale_max) * 100.0).min(100.0),
                 gap_label,
                 live_streak: live_streak_by_id.get(&a.id).copied().unwrap_or(0),
@@ -813,6 +876,8 @@ pub async fn build_dashboard_data(
         next_date,
         has_next_date,
         is_today,
+        win_settled,
+        winner_summary,
         active_athletes,
         leaderboard,
         streaks,

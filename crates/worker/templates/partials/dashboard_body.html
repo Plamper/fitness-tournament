@@ -79,8 +79,21 @@
 <div class="card card-compact-status">
   <div class="card-title" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.5rem;">
     <span>Daily Status — {{ data.date }}</span>
-    <span class="badge {% if data.is_today %}badge-ok{% endif %}">
-      {% if data.is_today %}Live (Europe/Berlin){% else %}Historical{% endif %}
+    <span style="display: inline-flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+      {% match data.winner_summary %}
+        {% when Some with (summary) %}
+        <span class="badge badge-accent inline-icon" title="Official 21:30 Day Winner">
+          <svg class="icon" aria-hidden="true"><use href="#icon-crown"/></svg>
+          <span>21:30 Winner: {{ summary }}</span>
+        </span>
+        {% when None %}
+        {% if data.win_settled %}
+        <span class="badge">21:30 settled</span>
+        {% endif %}
+      {% endmatch %}
+      <span class="badge {% if data.is_today %}badge-ok{% endif %}">
+        {% if data.is_today %}Live (Europe/Berlin){% else %}Historical{% endif %}
+      </span>
     </span>
   </div>
 

@@ -163,17 +163,35 @@
   </div>
 
   <div class="card" style="margin: 0;">
-    <div class="card-title">Daily Midnight Rollover</div>
-    <p style="font-size: 0.9rem; color: var(--fg-muted); margin-bottom: 0.85rem;">
-      Cloudflare Cron runs hourly and idempotently settles yesterday (<code>Europe/Berlin</code>). You can trigger a missed date manually below.
+    <div class="card-title">Daily Win (21:30) &amp; Midnight Streaks</div>
+    <p style="font-size: 0.88rem; color: var(--fg-muted); margin-bottom: 0.85rem;">
+      Two crons run automatically in <code>Europe/Berlin</code>: <strong>21:30</strong> settles today&rsquo;s daily win and queues push notifications; <strong>00:05</strong> settles yesterday&rsquo;s daily goals and streaks.
     </p>
+    <form method="post" action="/admin/rollover" style="display: flex; flex-direction: column; gap: 0.55rem; margin-bottom: 0.9rem; padding-bottom: 0.9rem; border-bottom: 1px solid var(--border-subtle);">
+      <input type="hidden" name="mode" value="win">
+      <div class="form-grid">
+        <div class="field">
+          <label for="win_date">Daily Win Date (21:30)</label>
+          <input id="win_date" name="tournament_date" type="date" value="{{ default_win_date }}">
+        </div>
+        <div class="field" style="align-self: end;">
+          <button type="submit" class="btn btn-sm">Settle Daily Win</button>
+        </div>
+      </div>
+      <label class="mod-pill" style="width: fit-content;">
+        <input type="checkbox" name="send_notifications" value="1">
+        <span>Also enqueue push notifications</span>
+      </label>
+    </form>
+
     <form method="post" action="/admin/rollover" class="form-grid" style="margin-bottom: 1rem;">
+      <input type="hidden" name="mode" value="streak">
       <div class="field">
-        <label for="roll_date">Tournament Date</label>
+        <label for="roll_date">Midnight Streak Date (00:00)</label>
         <input id="roll_date" name="tournament_date" type="date" value="{{ default_rollover_date }}">
       </div>
-      <div class="field">
-        <button type="submit" class="btn">Run Rollover</button>
+      <div class="field" style="align-self: end;">
+        <button type="submit" class="btn btn-sm btn-ghost">Settle Streaks</button>
       </div>
     </form>
 
@@ -184,6 +202,8 @@
             <th>Date</th>
             <th>Winner(s)</th>
             <th class="num">Pts</th>
+            <th>Win</th>
+            <th>Streak</th>
           </tr>
         </thead>
         <tbody>
@@ -192,12 +212,58 @@
             <td class="mono">{{ r.tournament_date }}</td>
             <td>{{ r.winner_names }}</td>
             <td class="num">{{ r.winner_points_fmt }}</td>
+            <td>{% if r.win_done %}<span class="badge badge-ok">done</span>{% else %}<span class="badge">—</span>{% endif %}</td>
+            <td>{% if r.streak_done %}<span class="badge badge-ok">done</span>{% else %}<span class="badge">pending</span>{% endif %}</td>
           </tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
   </div>
+</div>
+
+<div class="card" style="margin-top: 1.25rem;">
+  <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.75rem;">
+    <div class="card-title" style="margin-bottom: 0;">PWA Push Notifications (Test &amp; Subscriptions)</div>
+    <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;">
+      <span class="badge">{{ push_subscribers.len() }} athlete(s) · {{ push_total_devices }} device(s)</span>
+      {% if push_vapid_ready %}
+        <span class="badge badge-ok">vapid configured</span>
+      {% else %}
+        <span class="badge badge-danger">vapid not configured</span>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if push_vapid_ready && !push_subscribers.is_empty() %}
+  <form method="post" action="/admin/push/test" style="display: flex; flex-direction: column; gap: 0.75rem;">
+    <div class="form-grid">
+      <div class="field">
+        <label for="push_test_athlete">Subscribed Athlete</label>
+        <select id="push_test_athlete" name="athlete_id">
+          {% for sub in push_subscribers %}
+          <option value="{{ sub.athlete_id }}" {% if sub.athlete_id == default_push_athlete_id %}selected{% endif %}>
+            {{ sub.display_name }} ({{ sub.device_count }} device{% if sub.device_count != 1 %}s{% endif %})
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+    <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+      <button type="submit" name="kind" value="streak" class="btn btn-sm">Send Test Streak Reminder</button>
+      <button type="submit" name="kind" value="win" class="btn btn-sm btn-ghost">Send Test Win Notification</button>
+      <button type="submit" name="kind" value="combined" class="btn btn-sm btn-ghost">Send Test Sub-Goal Win</button>
+    </div>
+  </form>
+  {% else if !push_vapid_ready %}
+  <p style="font-size: 0.88rem; color: var(--fg-muted); margin: 0;">
+    Run <code>python3 scripts/generate-vapid-keys.py</code> and set <code>VAPID_PUBLIC_KEY</code>, <code>VAPID_PRIVATE_KEY</code>, and <code>VAPID_SUBJECT</code> via <code>wrangler secret put</code> (or in <code>.dev.vars</code> locally) to enable PWA browser push notifications.
+  </p>
+  {% else %}
+  <p style="font-size: 0.88rem; color: var(--fg-muted); margin: 0;">
+    No devices have enabled push notifications yet. Enable notifications from the account menu or banner on your browser/PWA, then reload this page to send a test push.
+  </p>
+  {% endif %}
 </div>
 
 <figure class="table-card" style="margin-top: 1.5rem;">
