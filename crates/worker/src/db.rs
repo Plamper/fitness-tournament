@@ -855,3 +855,261 @@ pub fn session_expiry_iso(days: i64) -> String {
     let exp: DateTime<Utc> = Utc::now() + Duration::days(days);
     exp.format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_athletes_and_maxes() -> (Vec<AthleteRow>, Vec<AthleteMaxes>) {
+        let athletes = vec![
+            AthleteRow {
+                id: 1,
+                display_name: "Seb".to_string(),
+                kanidm_sub: None,
+                kanidm_username: None,
+                is_active: 1,
+                wins: 2,
+                daily_goals_met: 5,
+                current_streak: 3,
+                created_at: "2026-01-01T00:00:00Z".to_string(),
+            },
+            AthleteRow {
+                id: 2,
+                display_name: "Alex".to_string(),
+                kanidm_sub: None,
+                kanidm_username: None,
+                is_active: 1,
+                wins: 0,
+                daily_goals_met: 0,
+                current_streak: 0,
+                created_at: "2026-01-01T00:00:00Z".to_string(),
+            },
+        ];
+        let maxes = vec![
+            AthleteMaxes {
+                athlete_id: 1,
+                display_name: "Seb".to_string(),
+                maxes: HashMap::from([
+                    ("Push-ups".to_string(), Some(50.0)),
+                    ("Dips".to_string(), Some(25.0)),
+                    ("Squats".to_string(), Some(100.0)),
+                ]),
+            },
+            AthleteMaxes {
+                athlete_id: 2,
+                display_name: "Alex".to_string(),
+                maxes: HashMap::from([
+                    ("Push-ups".to_string(), None),
+                    ("Dips".to_string(), None),
+                    ("Squats".to_string(), Some(50.0)),
+                ]),
+            },
+        ];
+        (athletes, maxes)
+    }
+
+    #[test]
+    fn test_date_navigation_and_validation() {
+        // Leap day & year boundaries
+        assert_eq!(prev_ymd("2024-03-01"), "2024-02-29");
+        assert_eq!(next_ymd("2024-02-28"), "2024-02-29");
+        assert_eq!(prev_ymd("2026-01-01"), "2025-12-31");
+        assert_eq!(next_ymd("2025-12-31"), "2026-01-01");
+        // Invalid input returned unchanged
+        assert_eq!(prev_ymd("not-a-date"), "not-a-date");
+        assert_eq!(next_ymd("not-a-date"), "not-a-date");
+
+        assert!(is_valid_ymd("2024-02-29"));
+        assert!(!is_valid_ymd("2025-02-29"));
+        assert!(!is_valid_ymd("2026/12/16"));
+        assert_eq!(date_to_excel_serial("2026-12-16"), Some(46372));
+        assert_eq!(date_to_excel_serial("invalid"), None);
+    }
+
+    #[test]
+    fn test_berlin_time_formatting_cet_cest_and_fallback() {
+        // Winter (CET = UTC+1)
+        assert_eq!(format_berlin_hhmm("2026-12-16T22:30:00Z"), "23:30");
+        assert_eq!(
+            format_berlin_datetime("2026-12-16T23:15:00Z"),
+            "2026-12-17 00:15"
+        );
+        assert_eq!(format_berlin_date("2026-12-16T23:15:00Z"), "2026-12-17");
+
+        // Summer (CEST = UTC+2)
+        assert_eq!(format_berlin_hhmm("2026-07-10T22:30:00Z"), "00:30");
+        assert_eq!(
+            format_berlin_datetime("2026-07-10T22:30:00Z"),
+            "2026-07-11 00:30"
+        );
+        assert_eq!(format_berlin_date("2026-07-10T22:30:00Z"), "2026-07-11");
+
+        // Malformed timestamp fallbacks
+        assert_eq!(format_berlin_hhmm("2026-12-16 09:45"), "09:45");
+        assert_eq!(format_berlin_hhmm("short"), "—");
+        assert_eq!(
+            format_berlin_datetime("2026-12-16T09:45"),
+            "2026-12-16 09:45"
+        );
+        assert_eq!(format_berlin_date("2026-12-16 bad"), "2026-12-16");
+    }
+
+    #[test]
+    fn test_fmt_num_and_fmt_rounded() {
+        assert_eq!(fmt_num(10.0), "10");
+        assert_eq!(fmt_num(9.5), "9.5");
+        assert_eq!(fmt_num(3.25), "3.25");
+        assert_eq!(fmt_num(3.256), "3.26");
+        assert_eq!(fmt_rounded(0.0), "0");
+        assert_eq!(fmt_rounded(499.4), "499");
+        assert_eq!(fmt_rounded(499.5), "500");
+    }
+
+    #[test]
+    fn test_nav_daily_status_from_values() {
+        let cfg = ScoringConfig::default();
+
+        // Below goal
+        let partial = NavDailyStatus::from_values(250.0, 3, &cfg);
+        assert!(!partial.goal_met);
+        assert_eq!(partial.live_streak, 3);
+        assert_eq!(partial.today_points_fmt, "250");
+        assert_eq!(partial.remaining_fmt, "250");
+        assert!((partial.goal_pct - 50.0).abs() < 1e-9);
+
+        // Just under goal (0.2 pts remaining) floors displayed remaining to "1"
+        let almost = NavDailyStatus::from_values(499.8, 3, &cfg);
+        assert!(!almost.goal_met);
+        assert_eq!(almost.remaining_fmt, "1");
+
+        // Exceeding goal caps bar at 100%, marks goal_met, increments live_streak
+        let done = NavDailyStatus::from_values(750.0, 3, &cfg);
+        assert!(done.goal_met);
+        assert_eq!(done.live_streak, 4);
+        assert_eq!(done.remaining_fmt, "0");
+        assert_eq!(done.goal_pct, 100.0);
+
+        // Zero daily goal edge case
+        let mut zero_cfg = cfg;
+        zero_cfg.settings.daily_goal_points = 0.0;
+        let zero_status = NavDailyStatus::from_values(0.0, 2, &zero_cfg);
+        assert!(zero_status.goal_met);
+        assert_eq!(zero_status.goal_pct, 100.0);
+        assert_eq!(zero_status.live_streak, 3);
+    }
+
+    #[test]
+    fn test_compute_day_points_matrix_and_preview() {
+        let cfg = ScoringConfig::default();
+        let (athletes, maxes) = sample_athletes_and_maxes();
+
+        let logs = vec![
+            ActivityLogRow {
+                id: 1,
+                logged_at: "2026-12-16T10:00:00Z".to_string(),
+                tournament_date: "2026-12-16".to_string(),
+                athlete_id: 1,
+                entry_type: "exercise".to_string(),
+                item_name: "Dips".to_string(),
+                reps: 10.0,
+                modifiers: "Standard".to_string(),
+                added_load_pct: 0.0,
+                effective_reps: 10.0,
+                created_by_sub: None,
+            },
+            ActivityLogRow {
+                id: 2,
+                logged_at: "2026-12-16T10:05:00Z".to_string(),
+                tournament_date: "2026-12-16".to_string(),
+                athlete_id: 1,
+                entry_type: "quest".to_string(),
+                item_name: "Wall Y-Raise".to_string(),
+                reps: 150.0,
+                modifiers: String::new(),
+                added_load_pct: 0.0,
+                effective_reps: 0.0,
+                created_by_sub: None,
+            },
+            ActivityLogRow {
+                id: 3,
+                logged_at: "2026-12-16T10:10:00Z".to_string(),
+                tournament_date: "2026-12-16".to_string(),
+                athlete_id: 2,
+                entry_type: "challenge".to_string(),
+                item_name: "100 Days of Burpees".to_string(),
+                reps: 100.0,
+                modifiers: String::new(),
+                added_load_pct: 0.0,
+                effective_reps: 0.0,
+                created_by_sub: None,
+            },
+            // Exercise with unset max for Alex contributes 0 points
+            ActivityLogRow {
+                id: 4,
+                logged_at: "2026-12-16T10:15:00Z".to_string(),
+                tournament_date: "2026-12-16".to_string(),
+                athlete_id: 2,
+                entry_type: "exercise".to_string(),
+                item_name: "Dips".to_string(),
+                reps: 10.0,
+                modifiers: "Standard".to_string(),
+                added_load_pct: 0.0,
+                effective_reps: 10.0,
+                created_by_sub: None,
+            },
+        ];
+
+        let totals = compute_day_points_by_athlete(&logs, &maxes, &cfg);
+        // Seb: 10 eff reps * 9.5 base * 1.0 personal scaler + 150 quest = 245.0
+        assert!((totals[&1] - 245.0).abs() < 1e-6);
+        // Alex: 100 challenge + 0 (Dips max unset)
+        assert!((totals[&2] - 100.0).abs() < 1e-6);
+
+        let (names, rows) = build_points_matrix(&athletes, &maxes, &cfg);
+        assert_eq!(names, vec!["Seb", "Alex"]);
+        let dips_row = rows.iter().find(|r| r.exercise == "Dips").unwrap();
+        assert_eq!(dips_row.base_points_fmt, "9.5");
+        assert_eq!(dips_row.cells, vec!["9.5", "—"]);
+
+        // compute_preview multiplies per-set by sets and clamps sets <= 0 to 1
+        let (eff, per_set, total, _) = compute_preview(
+            1,
+            "Dips",
+            10.0,
+            3,
+            &["Standard".to_string()],
+            0.0,
+            &maxes,
+            &cfg,
+        );
+        assert!((eff - 10.0).abs() < 1e-6);
+        assert!((per_set.unwrap() - 95.0).abs() < 1e-6);
+        assert!((total.unwrap() - 285.0).abs() < 1e-6);
+
+        let (_, per_set_zero, total_zero, _) = compute_preview(
+            1,
+            "Dips",
+            10.0,
+            0,
+            &["Standard".to_string()],
+            0.0,
+            &maxes,
+            &cfg,
+        );
+        assert_eq!(per_set_zero, total_zero);
+
+        // Unset max returns None points
+        let (_, alex_per_set, alex_total, _) = compute_preview(
+            2,
+            "Dips",
+            10.0,
+            2,
+            &["Standard".to_string()],
+            0.0,
+            &maxes,
+            &cfg,
+        );
+        assert!(alex_per_set.is_none());
+        assert!(alex_total.is_none());
+    }
+}
