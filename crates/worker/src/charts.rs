@@ -1,4 +1,5 @@
 use crate::db::fmt_rounded;
+use crate::wrapped::{CategoryStat, PeriodBucketStat};
 use chrono::{Datelike, Duration, NaiveDate};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -182,6 +183,237 @@ pub fn render_sparkline_svg(points: &[(String, f64)]) -> String {
     svg
 }
 
+fn escape_svg_text(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Render a vertical bar chart of period points (monthly or weekly buckets) for Wrapped Slide 3.
+#[allow(dead_code)]
+pub fn render_wrapped_period_bars_svg(buckets: &[PeriodBucketStat]) -> String {
+    let w = 360.0_f64;
+    let h = 124.0_f64;
+    if buckets.is_empty() {
+        return "<svg viewBox=\"0 0 360 124\" width=\"360\" height=\"124\" role=\"img\" aria-label=\"Period activity chart\" style=\"max-width:100%;height:auto;display:block;\"></svg>".to_string();
+    }
+
+    let max_pts = buckets
+        .iter()
+        .map(|b| b.points)
+        .fold(0.0_f64, f64::max)
+        .max(1.0);
+    let pad_x = 12.0_f64;
+    let top_pad = 16.0_f64;
+    let bottom_pad = 24.0_f64;
+    let chart_h = h - top_pad - bottom_pad;
+    let n = buckets.len();
+    let slot = (w - 2.0 * pad_x) / (n as f64);
+    let bar_w = (slot * 0.64).clamp(4.0, 26.0);
+    let label_step = if n > 12 {
+        n.div_ceil(6)
+    } else if n > 8 {
+        2
+    } else {
+        1
+    };
+
+    let mut svg = String::with_capacity(2048);
+    let _ = write!(
+        svg,
+        "<svg viewBox=\"0 0 360 124\" width=\"360\" height=\"124\" role=\"img\" aria-label=\"Points over period\" style=\"max-width:100%;height:auto;display:block;\">"
+    );
+    let baseline_y = top_pad + chart_h;
+    let _ = write!(
+        svg,
+        "<line x1=\"{pad_x:.1}\" y1=\"{baseline_y:.1}\" x2=\"{:.1}\" y2=\"{baseline_y:.1}\" stroke=\"#282727\" stroke-width=\"1\"/>",
+        w - pad_x
+    );
+
+    for (i, b) in buckets.iter().enumerate() {
+        let ratio = (b.points / max_pts).clamp(0.0, 1.0);
+        let bh = if b.points > 0.0 {
+            (ratio * chart_h).max(4.0)
+        } else {
+            2.0
+        };
+        let cx = pad_x + (i as f64 + 0.5) * slot;
+        let x = cx - bar_w / 2.0;
+        let y = baseline_y - bh;
+        let is_peak = b.points > 0.0 && (b.points - max_pts).abs() < 1e-6;
+        let fill = if is_peak {
+            "#c4b28a"
+        } else if b.points > 0.0 {
+            "#87a987"
+        } else {
+            "#282727"
+        };
+        let lbl = escape_svg_text(&b.label);
+        let _ = write!(
+            svg,
+            "<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{bar_w:.1}\" height=\"{bh:.1}\" rx=\"3\" fill=\"{fill}\"><title>{lbl}: {} pts ({} goals)</title></rect>",
+            fmt_rounded(b.points),
+            b.goal_days
+        );
+        if i % label_step == 0 || i == n - 1 {
+            let _ = write!(
+                svg,
+                "<text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" fill=\"#a6a69c\" font-family=\"Inconsolata, monospace\" font-size=\"9\">{lbl}</text>",
+                h - 6.0
+            );
+        }
+    }
+
+    svg.push_str("</svg>");
+    svg
+}
+
+/// Render horizontal category balance bars (Push / Pull / Legs / Core) for Wrapped Slide 5.
+#[allow(dead_code)]
+pub fn render_wrapped_category_bars_svg(categories: &[CategoryStat]) -> String {
+    let w = 360.0_f64;
+    let row_h = 30.0_f64;
+    let h = (categories.len().max(1) as f64) * row_h + 8.0;
+    let bar_x = 64.0_f64;
+    let bar_max_w = 216.0_f64;
+
+    let mut svg = String::with_capacity(1024);
+    let _ = write!(
+        svg,
+        "<svg viewBox=\"0 0 {w:.0} {h:.0}\" width=\"{w:.0}\" height=\"{h:.0}\" role=\"img\" aria-label=\"Movement category breakdown\" style=\"max-width:100%;height:auto;display:block;\">"
+    );
+
+    for (i, c) in categories.iter().enumerate() {
+        let y = 8.0 + (i as f64) * row_h;
+        let fill = match c.key.as_str() {
+            "push" => "#c4b28a",
+            "pull" => "#7e9cd8",
+            "legs" => "#87a987",
+            "core" => "#8992a7",
+            _ => "#a6a69c",
+        };
+        let bw = if c.pct > 0.0 {
+            ((c.pct / 100.0) * bar_max_w).clamp(4.0, bar_max_w)
+        } else {
+            0.0
+        };
+        let name = escape_svg_text(&c.name);
+        let _ = write!(
+            svg,
+            "<text x=\"0\" y=\"{:.1}\" fill=\"#c5c9c5\" font-family=\"Alegreya Sans, sans-serif\" font-size=\"12\" font-weight=\"500\">{name}</text>",
+            y + 13.0
+        );
+        let _ = write!(
+            svg,
+            "<rect x=\"{bar_x:.1}\" y=\"{:.1}\" width=\"{bar_max_w:.1}\" height=\"12\" rx=\"6\" fill=\"#1d1c19\" stroke=\"#282727\" stroke-width=\"1\"/>",
+            y + 3.0
+        );
+        if bw > 0.0 {
+            let _ = write!(
+                svg,
+                "<rect x=\"{bar_x:.1}\" y=\"{:.1}\" width=\"{bw:.1}\" height=\"12\" rx=\"6\" fill=\"{fill}\"><title>{name}: {}% ({} pts)</title></rect>",
+                y + 3.0,
+                fmt_rounded(c.pct),
+                fmt_rounded(c.points)
+            );
+        }
+        let _ = write!(
+            svg,
+            "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"end\" fill=\"#a6a69c\" font-family=\"Inconsolata, monospace\" font-size=\"11\">{}%</text>",
+            w - 2.0,
+            y + 13.0,
+            fmt_rounded(c.pct)
+        );
+    }
+
+    svg.push_str("</svg>");
+    svg
+}
+
+/// Render a 24-hour Europe/Berlin activity histogram with a 21:30 cutoff marker for Wrapped Slide 8.
+#[allow(dead_code)]
+pub fn render_wrapped_hourly_histogram_svg(hourly_counts: &[usize]) -> String {
+    let w = 360.0_f64;
+    let h = 112.0_f64;
+    let pad_x = 12.0_f64;
+    let top_pad = 16.0_f64;
+    let bottom_pad = 22.0_f64;
+    let chart_h = h - top_pad - bottom_pad;
+    let baseline_y = top_pad + chart_h;
+    let slot = (w - 2.0 * pad_x) / 24.0;
+    let bar_w = (slot * 0.72).max(4.0);
+    let max_c = hourly_counts.iter().copied().max().unwrap_or(0).max(1) as f64;
+
+    let mut svg = String::with_capacity(2048);
+    let _ = write!(
+        svg,
+        "<svg viewBox=\"0 0 360 112\" width=\"360\" height=\"112\" role=\"img\" aria-label=\"24-hour workout clock (Europe/Berlin)\" style=\"max-width:100%;height:auto;display:block;\">"
+    );
+    let _ = write!(
+        svg,
+        "<line x1=\"{pad_x:.1}\" y1=\"{baseline_y:.1}\" x2=\"{:.1}\" y2=\"{baseline_y:.1}\" stroke=\"#282727\" stroke-width=\"1\"/>",
+        w - pad_x
+    );
+
+    // 21:30 daily win cutoff dashed marker
+    let cutoff_x = pad_x + 21.5 * slot;
+    let _ = write!(
+        svg,
+        "<line x1=\"{cutoff_x:.1}\" y1=\"{top_pad:.1}\" x2=\"{cutoff_x:.1}\" y2=\"{baseline_y:.1}\" stroke=\"#c4746e\" stroke-width=\"1\" stroke-dasharray=\"3 2\" opacity=\"0.75\"/>"
+    );
+    let _ = write!(
+        svg,
+        "<text x=\"{:.1}\" y=\"11\" text-anchor=\"end\" fill=\"#c4746e\" font-family=\"Inconsolata, monospace\" font-size=\"8.5\">21:30 cutoff</text>",
+        cutoff_x - 2.0
+    );
+
+    for hr in 0..24usize {
+        let count = hourly_counts.get(hr).copied().unwrap_or(0);
+        let bh = if count > 0 {
+            ((count as f64 / max_c) * chart_h).max(4.0)
+        } else {
+            2.0
+        };
+        let cx = pad_x + (hr as f64 + 0.5) * slot;
+        let x = cx - bar_w / 2.0;
+        let y = baseline_y - bh;
+        let is_peak = count > 0 && (count as f64 - max_c).abs() < 1e-6;
+        let fill = if is_peak {
+            "#c4b28a"
+        } else if count == 0 {
+            "#282727"
+        } else if hr >= 20 || hr <= 2 {
+            "#8992a7"
+        } else {
+            "#87a987"
+        };
+        let _ = write!(
+            svg,
+            "<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{bar_w:.1}\" height=\"{bh:.1}\" rx=\"2\" fill=\"{fill}\"><title>{hr:02}:00–{:02}:00: {count} logs</title></rect>",
+            (hr + 1) % 24
+        );
+    }
+
+    for (hr, label) in [
+        (0, "00h"),
+        (6, "06h"),
+        (12, "12h"),
+        (18, "18h"),
+        (23, "23h"),
+    ] {
+        let cx = pad_x + (hr as f64 + 0.5) * slot;
+        let _ = write!(
+            svg,
+            "<text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" fill=\"#a6a69c\" font-family=\"Inconsolata, monospace\" font-size=\"9\">{label}</text>",
+            h - 5.0
+        );
+    }
+
+    svg.push_str("</svg>");
+    svg
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,5 +509,58 @@ mod tests {
         ]);
         assert!(flat.contains("stroke=\"#c4b28a\""));
         assert!(!flat.contains("NaN"));
+    }
+
+    #[test]
+    fn test_render_wrapped_svgs_valid_and_safe() {
+        let buckets = vec![
+            PeriodBucketStat {
+                label: "Jan".to_string(),
+                points: 4200.0,
+                goal_days: 8,
+            },
+            PeriodBucketStat {
+                label: "Feb".to_string(),
+                points: 9100.0,
+                goal_days: 15,
+            },
+            PeriodBucketStat {
+                label: "Mar".to_string(),
+                points: 0.0,
+                goal_days: 0,
+            },
+        ];
+        let period_svg = render_wrapped_period_bars_svg(&buckets);
+        assert!(period_svg.starts_with("<svg "));
+        assert!(period_svg.ends_with("</svg>"));
+        assert!(period_svg.contains("Feb: 9100 pts (15 goals)"));
+        assert!(period_svg.contains("fill=\"#c4b28a\""));
+        assert!(!period_svg.contains("NaN"));
+
+        let cats = vec![
+            CategoryStat {
+                name: "Push".to_string(),
+                key: "push".to_string(),
+                points: 5000.0,
+                pct: 50.0,
+            },
+            CategoryStat {
+                name: "Pull".to_string(),
+                key: "pull".to_string(),
+                points: 5000.0,
+                pct: 50.0,
+            },
+        ];
+        let cat_svg = render_wrapped_category_bars_svg(&cats);
+        assert!(cat_svg.contains("Push: 50% (5000 pts)"));
+        assert!(cat_svg.contains("fill=\"#7e9cd8\""));
+
+        let mut hours = vec![0usize; 24];
+        hours[20] = 12;
+        hours[7] = 4;
+        let hour_svg = render_wrapped_hourly_histogram_svg(&hours);
+        assert!(hour_svg.contains("21:30 cutoff"));
+        assert!(hour_svg.contains("20:00–21:00: 12 logs"));
+        assert!(hour_svg.contains("fill=\"#c4b28a\""));
     }
 }
