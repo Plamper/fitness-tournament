@@ -65,7 +65,6 @@ pub struct SnapshotEntry {
 }
 
 /// Returns true if `scores_snapshot_json` is a synthetic pre-import watermark (`{"imported": true}`).
-#[allow(dead_code)]
 pub fn is_imported_watermark_json(snapshot_json: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(snapshot_json)
         .ok()

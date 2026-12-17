@@ -25,7 +25,7 @@
 
     <div class="mini-ribbon" aria-label="14-day activity">
       {% for day in r.ribbon %}
-      <span class="mini-sq {{ day.status }}" title="{{ day.date }}: {{ day.points_fmt }} pts{% if day.status == "win" %} (Day Win){% endif %}"></span>
+      <span class="mini-sq {{ day.status }}" title="{{ day.date }}: {{ day.points_fmt }} pts{% if day.status == "adjusted" %} (Streak adjusted){% else if day.status == "win" %} (Day Win){% endif %}"></span>
       {% endfor %}
     </div>
   </a>

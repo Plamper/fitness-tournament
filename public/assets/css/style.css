@@ -1431,6 +1431,11 @@ details.collapsible > summary {
   opacity: 0.75;
 }
 
+.mini-sq.adjusted {
+  background: #4a6452;
+  border-color: var(--ok);
+}
+
 .mini-sq.done {
   background: var(--ok);
   border-color: var(--ok);

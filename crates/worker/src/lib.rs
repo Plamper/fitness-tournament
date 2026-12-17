@@ -2,6 +2,7 @@ mod auth;
 mod charts;
 mod cron;
 mod db;
+mod history;
 mod kanidm_admin;
 mod push;
 mod routes;

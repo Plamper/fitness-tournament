@@ -15,6 +15,8 @@ pub fn heatmap_start_date(end_date: NaiveDate, weeks: usize) -> NaiveDate {
 /// Render a GitHub-style `weeks`-column (7 rows) SVG activity heatmap in Kanagawa Dragon colors.
 pub fn render_activity_heatmap_svg(
     daily_points: &HashMap<String, f64>,
+    goal_met_dates: &HashSet<String>,
+    adjusted_dates: &HashSet<String>,
     win_dates: &HashSet<String>,
     end_date: NaiveDate,
     weeks: usize,
@@ -67,9 +69,13 @@ pub fn render_activity_heatmap_svg(
             let ymd = cur.format("%Y-%m-%d").to_string();
             let pts = daily_points.get(&ymd).copied().unwrap_or(0.0);
             let is_win = win_dates.contains(&ymd);
+            let is_goal = goal_met_dates.contains(&ymd) || pts >= daily_goal_points;
+            let is_adjusted = !is_goal && adjusted_dates.contains(&ymd);
 
-            let fill = if pts >= daily_goal_points {
+            let fill = if is_goal {
                 "#87a987"
+            } else if is_adjusted {
+                "#4a6452"
             } else if pts >= daily_goal_points * 0.5 {
                 "#c4b28a"
             } else if pts > 0.0 {
@@ -77,15 +83,26 @@ pub fn render_activity_heatmap_svg(
             } else {
                 "#1d1c19"
             };
-            let stroke = if is_win { "#e6c384" } else { "#282727" };
+            let stroke = if is_win {
+                "#e6c384"
+            } else if is_adjusted {
+                "#87a987"
+            } else {
+                "#282727"
+            };
             let sw = if is_win { "1.5" } else { "1" };
 
             let x = left_pad + (w as i32) * step;
             let y = top_pad + (d as i32) * step;
+            let adj_note = if is_adjusted {
+                " (Streak adjusted)"
+            } else {
+                ""
+            };
             let win_note = if is_win { " (Day Win)" } else { "" };
             let _ = write!(
                 svg,
-                "<rect x=\"{x}\" y=\"{y}\" width=\"{cell}\" height=\"{cell}\" rx=\"2.5\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"{sw}\"><title>{ymd}: {} pts{win_note}</title></rect>",
+                "<rect x=\"{x}\" y=\"{y}\" width=\"{cell}\" height=\"{cell}\" rx=\"2.5\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"{sw}\"><title>{ymd}: {} pts{adj_note}{win_note}</title></rect>",
                 fmt_rounded(pts)
             );
         }
@@ -199,15 +216,28 @@ mod tests {
             ("2026-12-14".to_string(), 620.0), // >= 500 goal -> green (#87a987) + win
             ("2026-12-15".to_string(), 300.0), // >= 250 half -> gold (#c4b28a)
             ("2026-12-16".to_string(), 80.0),  // > 0 -> muted (#544d3c)
+            ("2026-12-13".to_string(), 200.0), // < 500 but streak-adjusted -> sage (#4a6452)
             ("2026-12-18".to_string(), 999.0), // future date after end_date -> excluded
         ]);
+        let goal_met_dates = HashSet::from(["2026-12-14".to_string()]);
+        let adjusted_dates = HashSet::from(["2026-12-13".to_string()]);
         let win_dates = HashSet::from(["2026-12-14".to_string()]);
 
-        let svg = render_activity_heatmap_svg(&daily_points, &win_dates, end, 4, 500.0);
+        let svg = render_activity_heatmap_svg(
+            &daily_points,
+            &goal_met_dates,
+            &adjusted_dates,
+            &win_dates,
+            end,
+            4,
+            500.0,
+        );
         assert!(svg.starts_with("<svg "));
         assert!(svg.ends_with("</svg>"));
         assert!(svg.contains("2026-12-14: 620 pts (Day Win)"));
+        assert!(svg.contains("2026-12-13: 200 pts (Streak adjusted)"));
         assert!(svg.contains("fill=\"#87a987\" stroke=\"#e6c384\""));
+        assert!(svg.contains("fill=\"#4a6452\" stroke=\"#87a987\""));
         assert!(svg.contains("fill=\"#c4b28a\""));
         assert!(svg.contains("fill=\"#544d3c\""));
         assert!(svg.contains("fill=\"#1d1c19\""));

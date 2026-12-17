@@ -4,10 +4,17 @@ use crate::db::{
     fmt_num, fmt_rounded, format_berlin_date, get_athlete_maxes, list_athletes,
     load_scoring_config, now_utc_iso, opt_f64_js, today_berlin, AthleteRow,
 };
+use crate::history::{
+    compute_active_streak_adjusted_dates, compute_best_streak, load_all_max_logs,
+    load_last_settled_date, merge_rollover_snapshots, score_logs_with_historical_maxes,
+    CompactHistLog,
+};
 use crate::routes::{render_error, render_html, NavContext};
 use askama::Template;
 use chrono::{Duration, NaiveDate};
-use fitness_scoring::{compute_base_points, compute_personal_scalers, points_per_exercise_display};
+use fitness_scoring::{
+    compute_base_points, compute_live_streak, compute_personal_scalers, points_per_exercise_display,
+};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use wasm_bindgen::JsValue;
@@ -92,6 +99,7 @@ struct ProfilesTemplate {
 struct ProfileDetailTemplate {
     nav: NavContext,
     athlete: AthleteRow,
+    live_streak: i64,
     best_streak: i64,
     total_sets: usize,
     pts_30d_fmt: String,
@@ -117,36 +125,7 @@ struct RolloverWinnerRow {
     scores_snapshot_json: String,
 }
 
-#[derive(Deserialize)]
-struct CompactLogRow {
-    tournament_date: String,
-    athlete_id: i64,
-    entry_type: String,
-    item_name: String,
-    reps: f64,
-    effective_reps: f64,
-}
-
 const HEATMAP_WEEKS: usize = 16;
-
-fn score_compact_log(
-    log: &CompactLogRow,
-    base_points: &HashMap<String, f64>,
-    scalers: &HashMap<(i64, String), Option<f64>>,
-) -> f64 {
-    match log.entry_type.as_str() {
-        "quest" | "challenge" => log.reps,
-        _ => {
-            let bp = base_points.get(&log.item_name).copied().unwrap_or(0.0);
-            let sc = scalers
-                .get(&(log.athlete_id, log.item_name.clone()))
-                .copied()
-                .flatten()
-                .unwrap_or(0.0);
-            log.effective_reps * bp * sc
-        }
-    }
-}
 
 /// Returns true for synthetic cutover watermark rows inserted by `scripts/import-xlsx.py`
 /// (`winner_athlete_ids = '[]'`, `winner_points = 0`, `scores_snapshot_json = '{"imported": true}'`).
@@ -231,41 +210,30 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
 
     let recent_logs = db
         .prepare(
-            "SELECT tournament_date, athlete_id, entry_type, item_name, reps, effective_reps \
+            "SELECT tournament_date, athlete_id, entry_type, item_name, reps, effective_reps, is_retroactive \
              FROM activity_logs WHERE tournament_date >= ?1 AND deleted_at IS NULL",
         )
         .bind(&[JsValue::from_str(&since_30d)])?
         .all()
         .await?
-        .results::<CompactLogRow>()?;
+        .results::<CompactHistLog>()?;
 
-    let base_points = compute_base_points(&scoring, &maxes);
-    let scalers = compute_personal_scalers(&scoring, &maxes);
+    let all_max_logs = load_all_max_logs(db).await?;
+    let last_settled_date = load_last_settled_date(db, today_date, &today_str).await?;
     let daily_goal = scoring.settings.daily_goal_points;
 
     let active_ids: HashSet<i64> = athletes.iter().map(|a| a.id).collect();
-    let mut daily_pts_by_aid: HashMap<i64, HashMap<String, f64>> = HashMap::new();
-    let mut daily_pts_by_date: HashMap<String, HashMap<i64, f64>> = HashMap::new();
-    let mut total_30d_by_aid: HashMap<i64, f64> = HashMap::new();
-    for log in recent_logs {
-        if !active_ids.contains(&log.athlete_id) {
-            continue;
-        }
-        let pts = score_compact_log(&log, &base_points, &scalers);
-        if pts > 0.0 {
-            *daily_pts_by_aid
-                .entry(log.athlete_id)
-                .or_default()
-                .entry(log.tournament_date.clone())
-                .or_insert(0.0) += pts;
-            *daily_pts_by_date
-                .entry(log.tournament_date)
-                .or_default()
-                .entry(log.athlete_id)
-                .or_insert(0.0) += pts;
-            *total_30d_by_aid.entry(log.athlete_id).or_insert(0.0) += pts;
-        }
-    }
+    let active_recent_logs: Vec<CompactHistLog> = recent_logs
+        .into_iter()
+        .filter(|l| active_ids.contains(&l.athlete_id))
+        .collect();
+    let hist_bundle = score_logs_with_historical_maxes(
+        &active_recent_logs,
+        &maxes,
+        &all_max_logs,
+        &scoring,
+        &today_str,
+    );
 
     let rollovers = db
         .prepare(
@@ -276,31 +244,67 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
         .all()
         .await?
         .results::<RolloverWinnerRow>()?;
+    let snapshot_pairs: Vec<(String, String)> = rollovers
+        .iter()
+        .map(|r| (r.tournament_date.clone(), r.scores_snapshot_json.clone()))
+        .collect();
+    let summaries_by_aid = merge_rollover_snapshots(
+        &hist_bundle.points_by_athlete_date,
+        &snapshot_pairs,
+        daily_goal,
+    );
+
     let (recorded_dates, mut win_dates_by_aid) = parse_recorded_rollovers(rollovers);
     merge_inferred_past_wins(
-        &daily_pts_by_date,
+        &hist_bundle.win_eligible_by_date,
         &recorded_dates,
         &today_str,
         &mut win_dates_by_aid,
     );
 
+    let mut total_30d_by_aid: HashMap<i64, f64> = HashMap::new();
+    for (&aid, dmap) in &summaries_by_aid {
+        let sum: f64 = dmap
+            .iter()
+            .filter(|(d, _)| d.as_str() >= since_30d.as_str())
+            .map(|(_, s)| s.points)
+            .sum();
+        total_30d_by_aid.insert(aid, sum);
+    }
+
     let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
+    let mut live_streak_by_aid: HashMap<i64, i64> = HashMap::new();
     let mut roster: Vec<RosterCardView> = athletes
         .iter()
         .map(|a| {
-            let dmap = daily_pts_by_aid.get(&a.id);
+            let dmap = summaries_by_aid.get(&a.id);
             let wset = win_dates_by_aid.get(&a.id);
+            let adjusted =
+                compute_active_streak_adjusted_dates(a.current_streak, last_settled_date, dmap);
+            let today_pts = dmap
+                .and_then(|m| m.get(&today_str))
+                .map(|s| s.points)
+                .unwrap_or(0.0);
+            let (_, live_streak) =
+                compute_live_streak(&scoring.settings, a.current_streak, today_pts);
+            live_streak_by_aid.insert(a.id, live_streak);
+
             let mut ribbon = Vec::with_capacity(14);
             for offset in (0..14).rev() {
                 let d = (today_date - Duration::days(offset))
                     .format("%Y-%m-%d")
                     .to_string();
-                let pts = dmap.and_then(|m| m.get(&d).copied()).unwrap_or(0.0);
+                let summary = dmap.and_then(|m| m.get(&d));
+                let pts = summary.map(|s| s.points).unwrap_or(0.0);
+                let goal_met = summary.map(|s| s.goal_met).unwrap_or(false);
                 let is_win = wset.map(|s| s.contains(&d)).unwrap_or(false);
+                let is_adjusted = !goal_met && adjusted.contains(&d);
                 let status = if is_win {
                     "win"
-                } else if pts >= daily_goal {
+                } else if goal_met {
                     "done"
+                } else if is_adjusted {
+                    "adjusted"
                 } else if pts > 0.0 {
                     "partial"
                 } else {
@@ -318,7 +322,7 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
                 is_me: my_athlete_id == Some(a.id),
                 wins: a.wins,
                 daily_goals_met: a.daily_goals_met,
-                current_streak: a.current_streak,
+                current_streak: live_streak,
                 pts_30d_fmt: fmt_rounded(total_30d_by_aid.get(&a.id).copied().unwrap_or(0.0)),
                 ribbon,
             }
@@ -355,7 +359,10 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
                 display_name: a.display_name.clone(),
                 wins: a.wins,
                 daily_goals_met: a.daily_goals_met,
-                current_streak: a.current_streak,
+                current_streak: live_streak_by_aid
+                    .get(&a.id)
+                    .copied()
+                    .unwrap_or(a.current_streak),
                 max_cells,
             }
         })
@@ -415,57 +422,69 @@ async fn render_profile_detail(
         .find(|m| m.athlete_id == athlete_id)
         .map(|m| &m.maxes);
 
-    // Load all logs for this athlete to build heatmap, best streak, 30d points, and total sets
+    // Load all logs for this athlete + all max_logs (reused for historical replay & sparklines)
     let logs = db
         .prepare(
-            "SELECT tournament_date, athlete_id, entry_type, item_name, reps, effective_reps \
+            "SELECT tournament_date, athlete_id, entry_type, item_name, reps, effective_reps, is_retroactive \
              FROM activity_logs WHERE athlete_id = ?1 AND deleted_at IS NULL ORDER BY tournament_date ASC",
         )
         .bind(&[JsValue::from_f64(athlete_id as f64)])?
         .all()
         .await?
-        .results::<CompactLogRow>()?;
+        .results::<CompactHistLog>()?;
 
-    let mut daily_points: HashMap<String, f64> = HashMap::new();
-    let mut total_sets = 0usize;
-    for log in &logs {
-        if log.entry_type == "exercise" {
-            total_sets += 1;
-        }
-        let pts = score_compact_log(log, &base_points, &scalers);
-        if pts > 0.0 {
-            *daily_points
-                .entry(log.tournament_date.clone())
-                .or_insert(0.0) += pts;
-        }
-    }
-
-    // Compute best streak across sorted goal-met dates
-    let mut goal_dates: Vec<NaiveDate> = daily_points
-        .iter()
-        .filter(|(_, p)| **p >= daily_goal)
-        .filter_map(|(d, _)| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
-        .collect();
-    goal_dates.sort();
-    let mut best_streak = 0i64;
-    let mut run = 0i64;
-    let mut prev: Option<NaiveDate> = None;
-    for d in goal_dates {
-        if prev.map(|p| (d - p).num_days() == 1).unwrap_or(false) {
-            run += 1;
-        } else {
-            run = 1;
-        }
-        if run > best_streak {
-            best_streak = run;
-        }
-        prev = Some(d);
-    }
-    best_streak = best_streak.max(athlete.current_streak);
+    let total_sets = logs.iter().filter(|l| l.entry_type == "exercise").count();
+    let all_max_logs = load_all_max_logs(db).await?;
 
     let today_str = today_berlin();
     let today_date = NaiveDate::parse_from_str(&today_str, "%Y-%m-%d")
         .unwrap_or_else(|_| NaiveDate::from_ymd_opt(2026, 12, 16).unwrap());
+    let last_settled_date = load_last_settled_date(db, today_date, &today_str).await?;
+
+    let hist_bundle =
+        score_logs_with_historical_maxes(&logs, &all_maxes, &all_max_logs, &scoring, &today_str);
+
+    // Load authoritative rollovers (for frozen scores/goal status + official day winners)
+    let all_rollovers = db
+        .prepare(
+            "SELECT tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json \
+             FROM daily_rollovers ORDER BY tournament_date ASC",
+        )
+        .all()
+        .await?
+        .results::<RolloverWinnerRow>()?;
+    let snapshot_pairs: Vec<(String, String)> = all_rollovers
+        .iter()
+        .map(|r| (r.tournament_date.clone(), r.scores_snapshot_json.clone()))
+        .collect();
+    let summaries_by_aid = merge_rollover_snapshots(
+        &hist_bundle.points_by_athlete_date,
+        &snapshot_pairs,
+        daily_goal,
+    );
+    let athlete_summaries = summaries_by_aid.get(&athlete_id);
+
+    let mut daily_points: HashMap<String, f64> = HashMap::new();
+    let mut goal_met_dates: HashSet<String> = HashSet::new();
+    if let Some(map) = athlete_summaries {
+        for (d, s) in map {
+            daily_points.insert(d.clone(), s.points);
+            if s.goal_met {
+                goal_met_dates.insert(d.clone());
+            }
+        }
+    }
+
+    let today_pts = daily_points.get(&today_str).copied().unwrap_or(0.0);
+    let (_, live_streak) =
+        compute_live_streak(&scoring.settings, athlete.current_streak, today_pts);
+    let adjusted_dates = compute_active_streak_adjusted_dates(
+        athlete.current_streak,
+        last_settled_date,
+        athlete_summaries,
+    );
+    let best_streak = compute_best_streak(athlete_summaries, &adjusted_dates, live_streak);
+
     let since_30d = (today_date - Duration::days(29))
         .format("%Y-%m-%d")
         .to_string();
@@ -476,25 +495,21 @@ async fn render_profile_detail(
         .sum();
 
     // Win dates for the 16-week heatmap: prefer authoritative `daily_rollovers`,
-    // and infer pre-import past winners from `activity_logs` where no rollover exists.
+    // and infer pre-import past winners from non-retroactive `activity_logs` where no rollover exists.
     let heatmap_start_ymd = heatmap_start_date(today_date, HEATMAP_WEEKS)
         .format("%Y-%m-%d")
         .to_string();
-    let rollovers = db
-        .prepare(
-            "SELECT tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json \
-             FROM daily_rollovers WHERE tournament_date >= ?1",
-        )
-        .bind(&[JsValue::from_str(&heatmap_start_ymd)])?
-        .all()
-        .await?
-        .results::<RolloverWinnerRow>()?;
-    let (recorded_dates, mut win_dates_by_aid) = parse_recorded_rollovers(rollovers);
+    let heatmap_rollovers: Vec<RolloverWinnerRow> = all_rollovers
+        .into_iter()
+        .filter(|r| r.tournament_date.as_str() >= heatmap_start_ymd.as_str())
+        .collect();
+    let (recorded_dates, mut win_dates_by_aid) = parse_recorded_rollovers(heatmap_rollovers);
 
-    let candidate_dates: HashSet<String> = daily_points
+    let candidate_dates: HashSet<String> = hist_bundle
+        .win_eligible_by_date
         .iter()
-        .filter(|(d, pts)| {
-            **pts > 0.0
+        .filter(|(d, scores)| {
+            scores.get(&athlete_id).copied().unwrap_or(0.0) > 0.0
                 && d.as_str() >= heatmap_start_ymd.as_str()
                 && d.as_str() < today_str.as_str()
                 && !recorded_dates.contains(d.as_str())
@@ -509,9 +524,9 @@ async fn render_profile_detail(
         let window_logs = db
             .prepare(
                 "SELECT tournament_date, athlete_id, entry_type, item_name, \
-                        SUM(reps) AS reps, SUM(effective_reps) AS effective_reps \
+                        SUM(reps) AS reps, SUM(effective_reps) AS effective_reps, 0 AS is_retroactive \
                  FROM activity_logs \
-                 WHERE tournament_date >= ?1 AND tournament_date <= ?2 AND deleted_at IS NULL \
+                 WHERE tournament_date >= ?1 AND tournament_date <= ?2 AND deleted_at IS NULL AND is_retroactive = 0 \
                  GROUP BY tournament_date, athlete_id, entry_type, item_name",
             )
             .bind(&[
@@ -520,26 +535,23 @@ async fn render_profile_detail(
             ])?
             .all()
             .await?
-            .results::<CompactLogRow>()?;
+            .results::<CompactHistLog>()?;
 
-        let mut daily_pts_by_date: HashMap<String, HashMap<i64, f64>> = HashMap::new();
-        for log in window_logs {
-            if !active_ids.contains(&log.athlete_id)
-                || !candidate_dates.contains(&log.tournament_date)
-            {
-                continue;
-            }
-            let pts = score_compact_log(&log, &base_points, &scalers);
-            if pts > 0.0 {
-                *daily_pts_by_date
-                    .entry(log.tournament_date)
-                    .or_default()
-                    .entry(log.athlete_id)
-                    .or_insert(0.0) += pts;
-            }
-        }
+        let filtered_window: Vec<CompactHistLog> = window_logs
+            .into_iter()
+            .filter(|l| {
+                active_ids.contains(&l.athlete_id) && candidate_dates.contains(&l.tournament_date)
+            })
+            .collect();
+        let window_hist = score_logs_with_historical_maxes(
+            &filtered_window,
+            &all_maxes,
+            &all_max_logs,
+            &scoring,
+            &today_str,
+        );
         merge_inferred_past_wins(
-            &daily_pts_by_date,
+            &window_hist.win_eligible_by_date,
             &recorded_dates,
             &today_str,
             &mut win_dates_by_aid,
@@ -549,35 +561,24 @@ async fn render_profile_detail(
     let win_dates = win_dates_by_aid.remove(&athlete_id).unwrap_or_default();
     let heatmap_svg = render_activity_heatmap_svg(
         &daily_points,
+        &goal_met_dates,
+        &adjusted_dates,
         &win_dates,
         today_date,
         HEATMAP_WEEKS,
         daily_goal,
     );
 
-    // Core max progression sparklines
-    #[derive(Deserialize)]
-    struct AthleteMaxHistoryRow {
-        exercise: String,
-        max_reps: f64,
-        logged_at: String,
-    }
-    let mhistory = db
-        .prepare(
-            "SELECT exercise, max_reps, logged_at FROM max_logs WHERE athlete_id = ?1 ORDER BY logged_at ASC, id ASC",
-        )
-        .bind(&[JsValue::from_f64(athlete_id as f64)])?
-        .all()
-        .await?
-        .results::<AthleteMaxHistoryRow>()?;
-
+    // Core max progression sparklines (derived from already-loaded `all_max_logs`)
     let mut series_by_ex: BTreeMap<String, Vec<(String, f64)>> = BTreeMap::new();
-    for m in mhistory {
-        let short_date = format_berlin_date(&m.logged_at);
-        series_by_ex
-            .entry(m.exercise)
-            .or_default()
-            .push((short_date, m.max_reps));
+    for m in &all_max_logs {
+        if m.athlete_id == athlete_id {
+            let short_date = format_berlin_date(&m.logged_at);
+            series_by_ex
+                .entry(m.exercise.clone())
+                .or_default()
+                .push((short_date, m.max_reps));
+        }
     }
 
     let spark_cards: Vec<SparkCardView> = scoring
@@ -681,6 +682,7 @@ async fn render_profile_detail(
     let tpl = ProfileDetailTemplate {
         nav,
         athlete,
+        live_streak,
         best_streak,
         total_sets,
         pts_30d_fmt: fmt_rounded(pts_30d),
