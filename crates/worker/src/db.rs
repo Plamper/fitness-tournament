@@ -1,4 +1,4 @@
-use chrono::{DateTime, Duration, NaiveDate, Utc};
+use chrono::{DateTime, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Europe::Berlin;
 use fitness_scoring::{
     compute_base_points, compute_live_streak, compute_personal_scalers, parse_modifiers,
@@ -50,6 +50,8 @@ pub struct ActivityLogRow {
     pub added_load_pct: f64,
     pub effective_reps: f64,
     pub created_by_sub: Option<String>,
+    #[serde(default)]
+    pub is_retroactive: i64,
 }
 
 #[allow(dead_code)]
@@ -227,6 +229,49 @@ pub fn format_berlin_date(iso_utc: &str) -> String {
     DateTime::parse_from_rfc3339(iso_utc)
         .map(|dt| dt.with_timezone(&Berlin).format("%Y-%m-%d").to_string())
         .unwrap_or_else(|_| iso_utc.get(..10).unwrap_or(iso_utc).to_string())
+}
+
+#[allow(dead_code)]
+fn berlin_local_to_utc_iso(date: NaiveDate, time: NaiveTime) -> String {
+    let naive = date.and_time(time);
+    let utc_dt = match Berlin.from_local_datetime(&naive) {
+        chrono::LocalResult::Single(dt) => dt.with_timezone(&Utc),
+        chrono::LocalResult::Ambiguous(early, _) => early.with_timezone(&Utc),
+        chrono::LocalResult::None => {
+            // DST spring-forward gap: nudge forward 1 hour to land on valid local time.
+            let shifted = naive + Duration::hours(1);
+            Berlin
+                .from_local_datetime(&shifted)
+                .earliest()
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|| Utc.from_utc_datetime(&naive))
+        }
+    };
+    utc_dt.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+}
+
+/// Convert a past tournament date (`YYYY-MM-DD`) into a UTC ISO-8601 timestamp at 23:55:00
+/// `Europe/Berlin` so backdated logs sort cleanly at the end of that day in `/logs`.
+#[allow(dead_code)]
+pub fn berlin_date_to_retroactive_utc_iso(ymd: &str) -> String {
+    let Ok(date) = NaiveDate::parse_from_str(ymd, "%Y-%m-%d") else {
+        return now_utc_iso();
+    };
+    let time = NaiveTime::from_hms_opt(23, 55, 0).unwrap();
+    berlin_local_to_utc_iso(date, time)
+}
+
+/// Shift an existing UTC ISO-8601 timestamp onto `new_ymd` in `Europe/Berlin` while preserving
+/// its Berlin local time-of-day (falling back to 23:55:00 if the original timestamp is invalid).
+#[allow(dead_code)]
+pub fn shift_logged_at_to_berlin_date(iso_utc: &str, new_ymd: &str) -> String {
+    let Ok(date) = NaiveDate::parse_from_str(new_ymd, "%Y-%m-%d") else {
+        return iso_utc.to_string();
+    };
+    let time = DateTime::parse_from_rfc3339(iso_utc)
+        .map(|dt| dt.with_timezone(&Berlin).time())
+        .unwrap_or_else(|_| NaiveTime::from_hms_opt(23, 55, 0).unwrap());
+    berlin_local_to_utc_iso(date, time)
 }
 
 #[allow(dead_code)]
@@ -519,7 +564,7 @@ pub async fn get_athlete_maxes(
 
 pub async fn get_logs_for_date(db: &D1Database, ymd: &str) -> Result<Vec<ActivityLogRow>> {
     db.prepare(
-        "SELECT id, logged_at, tournament_date, athlete_id, entry_type, item_name, reps, modifiers, added_load_pct, effective_reps, created_by_sub \
+        "SELECT id, logged_at, tournament_date, athlete_id, entry_type, item_name, reps, modifiers, added_load_pct, effective_reps, created_by_sub, is_retroactive \
          FROM activity_logs WHERE tournament_date = ?1 AND deleted_at IS NULL ORDER BY logged_at DESC, id DESC",
     )
     .bind(&[JsValue::from_str(ymd)])?
@@ -528,16 +573,68 @@ pub async fn get_logs_for_date(db: &D1Database, ymd: &str) -> Result<Vec<Activit
     .results::<ActivityLogRow>()
 }
 
+/// Returns true if `tournament_date` already has an authoritative (non-placeholder) 21:30 daily
+/// win settlement in `daily_rollovers`.
+#[allow(dead_code)]
+pub async fn is_win_settled_for_date(db: &D1Database, tournament_date: &str) -> Result<bool> {
+    #[derive(Deserialize)]
+    struct WinRow {
+        scores_snapshot_json: String,
+        win_processed_at: Option<String>,
+    }
+    let row = db
+        .prepare(
+            "SELECT scores_snapshot_json, win_processed_at \
+             FROM daily_rollovers WHERE tournament_date = ?1 LIMIT 1",
+        )
+        .bind(&[JsValue::from_str(tournament_date)])?
+        .all()
+        .await?
+        .results::<WinRow>()?
+        .into_iter()
+        .next();
+    let Some(r) = row else {
+        return Ok(false);
+    };
+    let is_imported = serde_json::from_str::<serde_json::Value>(&r.scores_snapshot_json)
+        .ok()
+        .and_then(|v| v.get("imported").and_then(|b| b.as_bool()))
+        .unwrap_or(false);
+    Ok(!is_imported && r.win_processed_at.is_some())
+}
+
 pub fn compute_day_points_by_athlete(
     logs: &[ActivityLogRow],
     athlete_maxes: &[AthleteMaxes],
     scoring: &ScoringConfig,
+) -> HashMap<i64, f64> {
+    compute_day_points_filtered(logs, athlete_maxes, scoring, false)
+}
+
+/// Same as `compute_day_points_by_athlete`, excluding retroactive logs (`is_retroactive != 0`)
+/// so backdated/edited logs can never grant a day win.
+pub fn compute_win_eligible_day_points_by_athlete(
+    logs: &[ActivityLogRow],
+    athlete_maxes: &[AthleteMaxes],
+    scoring: &ScoringConfig,
+) -> HashMap<i64, f64> {
+    compute_day_points_filtered(logs, athlete_maxes, scoring, true)
+}
+
+fn compute_day_points_filtered(
+    logs: &[ActivityLogRow],
+    athlete_maxes: &[AthleteMaxes],
+    scoring: &ScoringConfig,
+    exclude_retroactive: bool,
 ) -> HashMap<i64, f64> {
     let base_points = compute_base_points(scoring, athlete_maxes);
     let scalers = compute_personal_scalers(scoring, athlete_maxes);
     let mut totals: HashMap<i64, f64> = HashMap::new();
 
     for log in logs {
+        if exclude_retroactive && log.is_retroactive != 0 {
+            continue;
+        }
         let pts = match log.entry_type.as_str() {
             "quest" | "challenge" => log.reps,
             _ => {
@@ -818,6 +915,16 @@ pub async fn build_dashboard_data(
         }
     });
 
+    let fallback_win_pts_by_id = if settled_winner_ids.is_none() && !is_today {
+        compute_win_eligible_day_points_by_athlete(&logs, &athlete_maxes, scoring)
+    } else {
+        HashMap::new()
+    };
+    let fallback_max_win_pts = fallback_win_pts_by_id
+        .values()
+        .copied()
+        .fold(0.0_f64, f64::max);
+
     let leaderboard: Vec<LeaderboardEntry> = lb_items
         .iter()
         .enumerate()
@@ -844,7 +951,12 @@ pub async fn build_dashboard_data(
                 .unwrap_or_default();
             let is_winner = match settled_winner_ids.as_ref() {
                 Some(ids) => ids.contains(&a.id),
-                None => !is_today && *pts > 0.0 && (*pts - leader_points).abs() < 1e-6,
+                None => {
+                    let elig = fallback_win_pts_by_id.get(&a.id).copied().unwrap_or(0.0);
+                    !is_today
+                        && fallback_max_win_pts > 0.0
+                        && (elig - fallback_max_win_pts).abs() < 1e-6
+                }
             };
 
             LeaderboardEntry {
@@ -1143,6 +1255,7 @@ mod tests {
                 added_load_pct: 0.0,
                 effective_reps: 10.0,
                 created_by_sub: None,
+                is_retroactive: 0,
             },
             ActivityLogRow {
                 id: 2,
@@ -1156,6 +1269,7 @@ mod tests {
                 added_load_pct: 0.0,
                 effective_reps: 0.0,
                 created_by_sub: None,
+                is_retroactive: 0,
             },
             ActivityLogRow {
                 id: 3,
@@ -1169,6 +1283,7 @@ mod tests {
                 added_load_pct: 0.0,
                 effective_reps: 0.0,
                 created_by_sub: None,
+                is_retroactive: 0,
             },
             // Exercise with unset max for Alex contributes 0 points
             ActivityLogRow {
@@ -1183,6 +1298,7 @@ mod tests {
                 added_load_pct: 0.0,
                 effective_reps: 10.0,
                 created_by_sub: None,
+                is_retroactive: 0,
             },
         ];
 
@@ -1285,5 +1401,65 @@ mod tests {
             last.modifiers,
             vec!["Explosive".to_string(), "Rings".to_string()]
         );
+    }
+
+    #[test]
+    fn test_retroactive_timestamps_and_win_eligible_filter() {
+        // CET (UTC+1): 23:55 Berlin == 22:55 UTC
+        assert_eq!(
+            berlin_date_to_retroactive_utc_iso("2026-12-15"),
+            "2026-12-15T22:55:00Z"
+        );
+        // CEST (UTC+2): 23:55 Berlin == 21:55 UTC
+        assert_eq!(
+            berlin_date_to_retroactive_utc_iso("2026-07-15"),
+            "2026-07-15T21:55:00Z"
+        );
+        // Shifting date preserves Berlin local HH:MM:SS across CET/CEST
+        assert_eq!(
+            shift_logged_at_to_berlin_date("2026-12-16T18:30:15Z", "2026-12-15"),
+            "2026-12-15T18:30:15Z"
+        );
+        assert_eq!(
+            shift_logged_at_to_berlin_date("2026-12-16T18:30:15Z", "2026-07-15"),
+            "2026-07-15T17:30:15Z"
+        );
+
+        let cfg = ScoringConfig::default();
+        let (_, maxes) = sample_athletes_and_maxes();
+        let logs = vec![
+            ActivityLogRow {
+                id: 1,
+                logged_at: "2026-12-15T18:00:00Z".to_string(),
+                tournament_date: "2026-12-15".to_string(),
+                athlete_id: 1,
+                entry_type: "quest".to_string(),
+                item_name: "Normal".to_string(),
+                reps: 300.0,
+                modifiers: "Standard".to_string(),
+                added_load_pct: 0.0,
+                effective_reps: 300.0,
+                created_by_sub: None,
+                is_retroactive: 0,
+            },
+            ActivityLogRow {
+                id: 2,
+                logged_at: "2026-12-15T22:55:00Z".to_string(),
+                tournament_date: "2026-12-15".to_string(),
+                athlete_id: 1,
+                entry_type: "quest".to_string(),
+                item_name: "Backfilled".to_string(),
+                reps: 250.0,
+                modifiers: "Standard".to_string(),
+                added_load_pct: 0.0,
+                effective_reps: 250.0,
+                created_by_sub: None,
+                is_retroactive: 1,
+            },
+        ];
+        let all_pts = compute_day_points_by_athlete(&logs, &maxes, &cfg);
+        let win_pts = compute_win_eligible_day_points_by_athlete(&logs, &maxes, &cfg);
+        assert!((all_pts[&1] - 550.0).abs() < 1e-6);
+        assert!((win_pts[&1] - 300.0).abs() < 1e-6);
     }
 }

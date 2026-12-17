@@ -1,15 +1,16 @@
 use crate::db::{
-    compute_day_points_by_athlete, get_athlete_maxes, get_logs_for_date, list_athletes,
-    load_scoring_config, now_utc_iso, today_berlin, yesterday_berlin, AthleteRow,
+    compute_day_points_by_athlete, compute_win_eligible_day_points_by_athlete, get_athlete_maxes,
+    get_logs_for_date, list_athletes, load_scoring_config, now_utc_iso, today_berlin,
+    yesterday_berlin, AthleteRow,
 };
 use crate::push::{
     build_streak_reminder_copy, build_winner_copy, enqueue_push_jobs,
     list_subscriptions_for_athletes, load_vapid_config, NotificationCopy, PushJob,
 };
-use chrono::{DateTime, Timelike, Utc};
+use chrono::{DateTime, NaiveDate, Timelike, Utc};
 use chrono_tz::Europe::Berlin;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use wasm_bindgen::JsValue;
 use worker::{D1Database, D1PreparedStatement, Env, Result};
 
@@ -50,20 +51,45 @@ pub fn is_berlin_win_cutoff_reached(now_utc: DateTime<Utc>) -> bool {
     hour > 21 || (hour == 21 && minute >= 30)
 }
 
-fn compute_rollover_plan(
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SnapshotEntry {
+    pub athlete_id: i64,
+    pub display_name: String,
+    pub points: f64,
+    pub goal_met: bool,
+    pub winner: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streak_before: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streak_after: Option<i64>,
+}
+
+/// Returns true if `scores_snapshot_json` is a synthetic pre-import watermark (`{"imported": true}`).
+#[allow(dead_code)]
+pub fn is_imported_watermark_json(snapshot_json: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(snapshot_json)
+        .ok()
+        .and_then(|v| v.get("imported").and_then(|b| b.as_bool()))
+        .unwrap_or(false)
+}
+
+fn compute_rollover_plan_with_win_points(
     athletes: &[AthleteRow],
-    points_by_id: &HashMap<i64, f64>,
+    goal_points_by_id: &HashMap<i64, f64>,
+    win_points_by_id: &HashMap<i64, f64>,
     daily_goal: f64,
 ) -> RolloverPlan {
     let max_points = athletes
         .iter()
-        .map(|a| points_by_id.get(&a.id).copied().unwrap_or(0.0))
+        .map(|a| win_points_by_id.get(&a.id).copied().unwrap_or(0.0))
         .fold(0.0_f64, f64::max);
 
     let winner_ids: Vec<i64> = if max_points > 0.0 {
         athletes
             .iter()
-            .filter(|a| (points_by_id.get(&a.id).copied().unwrap_or(0.0) - max_points).abs() < 1e-6)
+            .filter(|a| {
+                (win_points_by_id.get(&a.id).copied().unwrap_or(0.0) - max_points).abs() < 1e-6
+            })
             .map(|a| a.id)
             .collect()
     } else {
@@ -80,7 +106,7 @@ fn compute_rollover_plan(
     let mut outcomes = Vec::with_capacity(athletes.len());
 
     for a in athletes {
-        let pts = points_by_id.get(&a.id).copied().unwrap_or(0.0);
+        let pts = goal_points_by_id.get(&a.id).copied().unwrap_or(0.0);
         let goal_met = pts >= daily_goal;
         if goal_met {
             goals_met_count += 1;
@@ -103,6 +129,15 @@ fn compute_rollover_plan(
         goals_met_count,
         outcomes,
     }
+}
+
+#[cfg(test)]
+fn compute_rollover_plan(
+    athletes: &[AthleteRow],
+    points_by_id: &HashMap<i64, f64>,
+    daily_goal: f64,
+) -> RolloverPlan {
+    compute_rollover_plan_with_win_points(athletes, points_by_id, points_by_id, daily_goal)
 }
 
 /// Build per-athlete 21:30 push notification plans:
@@ -175,6 +210,7 @@ pub struct RolloverSummary {
 struct RolloverStatusRow {
     #[allow(dead_code)]
     tournament_date: String,
+    winner_athlete_ids: String,
     win_processed_at: Option<String>,
     streak_processed_at: Option<String>,
 }
@@ -185,7 +221,7 @@ async fn load_rollover_status(
 ) -> Result<Option<RolloverStatusRow>> {
     let rows = db
         .prepare(
-            "SELECT tournament_date, win_processed_at, streak_processed_at \
+            "SELECT tournament_date, winner_athlete_ids, win_processed_at, streak_processed_at \
              FROM daily_rollovers WHERE tournament_date = ?1 LIMIT 1",
         )
         .bind(&[JsValue::from_str(tournament_date)])?
@@ -195,18 +231,22 @@ async fn load_rollover_status(
     Ok(rows.into_iter().next())
 }
 
-fn snapshot_json_for_plan(plan: &RolloverPlan) -> Result<String> {
-    let snapshot: Vec<serde_json::Value> = plan
+fn snapshot_json_for_plan(plan: &RolloverPlan, include_streaks: bool) -> Result<String> {
+    let snapshot: Vec<SnapshotEntry> = plan
         .outcomes
         .iter()
-        .map(|o| {
-            serde_json::json!({
-                "athlete_id": o.athlete_id,
-                "display_name": o.display_name,
-                "points": o.points,
-                "goal_met": o.goal_met,
-                "winner": o.is_winner,
-            })
+        .map(|o| SnapshotEntry {
+            athlete_id: o.athlete_id,
+            display_name: o.display_name.clone(),
+            points: o.points,
+            goal_met: o.goal_met,
+            winner: o.is_winner,
+            streak_before: include_streaks.then_some(o.current_streak),
+            streak_after: include_streaks.then_some(if o.goal_met {
+                o.current_streak + 1
+            } else {
+                0
+            }),
         })
         .collect();
     serde_json::to_string(&snapshot).map_err(|e| worker::Error::RustError(e.to_string()))
@@ -236,9 +276,15 @@ pub async fn run_daily_win_for_date(
     let athletes = list_athletes(db, true).await?;
     let maxes = get_athlete_maxes(db, &athletes, &scoring).await?;
     let logs = get_logs_for_date(db, tournament_date).await?;
-    let points_by_id = compute_day_points_by_athlete(&logs, &maxes, &scoring);
+    let goal_points_by_id = compute_day_points_by_athlete(&logs, &maxes, &scoring);
+    let win_points_by_id = compute_win_eligible_day_points_by_athlete(&logs, &maxes, &scoring);
     let daily_goal = scoring.settings.daily_goal_points;
-    let plan = compute_rollover_plan(&athletes, &points_by_id, daily_goal);
+    let plan = compute_rollover_plan_with_win_points(
+        &athletes,
+        &goal_points_by_id,
+        &win_points_by_id,
+        daily_goal,
+    );
 
     let mut stmts: Vec<D1PreparedStatement> = Vec::new();
     for &wid in &plan.winner_ids {
@@ -250,7 +296,7 @@ pub async fn run_daily_win_for_date(
 
     let winner_ids_json = serde_json::to_string(&plan.winner_ids)
         .map_err(|e| worker::Error::RustError(e.to_string()))?;
-    let snapshot_json = snapshot_json_for_plan(&plan)?;
+    let snapshot_json = snapshot_json_for_plan(&plan, false)?;
     let processed_at = now_utc_iso();
 
     stmts.push(
@@ -377,13 +423,29 @@ pub async fn run_streak_rollover_for_date(
     let athletes = list_athletes(db, true).await?;
     let maxes = get_athlete_maxes(db, &athletes, &scoring).await?;
     let logs = get_logs_for_date(db, tournament_date).await?;
-    let points_by_id = compute_day_points_by_athlete(&logs, &maxes, &scoring);
+    let goal_points_by_id = compute_day_points_by_athlete(&logs, &maxes, &scoring);
+    let win_points_by_id = compute_win_eligible_day_points_by_athlete(&logs, &maxes, &scoring);
     let daily_goal = scoring.settings.daily_goal_points;
-    let plan = compute_rollover_plan(&athletes, &points_by_id, daily_goal);
+    let mut plan = compute_rollover_plan_with_win_points(
+        &athletes,
+        &goal_points_by_id,
+        &win_points_by_id,
+        daily_goal,
+    );
+
+    if win_already_settled {
+        let settled_winner_ids: Vec<i64> = existing
+            .as_ref()
+            .and_then(|r| serde_json::from_str(&r.winner_athlete_ids).ok())
+            .unwrap_or_default();
+        for o in &mut plan.outcomes {
+            o.is_winner = settled_winner_ids.contains(&o.athlete_id);
+        }
+    }
 
     let mut stmts: Vec<D1PreparedStatement> = Vec::new();
     let processed_at = now_utc_iso();
-    let snapshot_json = snapshot_json_for_plan(&plan)?;
+    let snapshot_json = snapshot_json_for_plan(&plan, true)?;
 
     if win_already_settled {
         for o in &plan.outcomes {
@@ -527,6 +589,512 @@ pub async fn run_scheduled_streak_rollover(db: &D1Database) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReconcileAthleteDelta {
+    pub athlete_id: i64,
+    pub display_name: String,
+    pub goals_delta: i64,
+    pub old_streak: i64,
+    pub new_streak: i64,
+    pub streak_updated: bool,
+    pub baseline_unknown: bool,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Default)]
+pub struct ReconcileReport {
+    pub settled_dates_updated: usize,
+    pub unsettled_past_dates: Vec<String>,
+    pub athlete_deltas: Vec<ReconcileAthleteDelta>,
+}
+
+#[allow(dead_code)]
+impl ReconcileReport {
+    pub fn format_note(&self) -> Option<String> {
+        let mut parts: Vec<String> = Vec::new();
+        for d in &self.athlete_deltas {
+            if d.goals_delta != 0 || d.streak_updated {
+                let goal_str = if d.goals_delta > 0 {
+                    format!("+{} goal", d.goals_delta)
+                } else if d.goals_delta < 0 {
+                    format!("{} goal", d.goals_delta)
+                } else {
+                    "goals unchanged".to_string()
+                };
+                if d.streak_updated {
+                    let warn = if d.baseline_unknown {
+                        " (pre-migration baseline missing — verify streak in /admin)"
+                    } else {
+                        ""
+                    };
+                    parts.push(format!(
+                        "{}: {}, streak {} → {}{}",
+                        d.display_name, goal_str, d.old_streak, d.new_streak, warn
+                    ));
+                } else {
+                    parts.push(format!("{}: {}", d.display_name, goal_str));
+                }
+            }
+        }
+        if !self.unsettled_past_dates.is_empty() {
+            parts.push(format!(
+                "pre-import date(s) {} updated in logs & heatmap (adjust historical streak/goals in /admin if needed)",
+                self.unsettled_past_dates.join(", ")
+            ));
+        }
+        if parts.is_empty() {
+            None
+        } else {
+            Some(parts.join(" · "))
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct TimelineReconcileOutput {
+    updated_snapshots: Vec<(String, Vec<SnapshotEntry>)>,
+    athlete_updates: Vec<(i64, i64, i64)>, // (athlete_id, new_daily_goals_met, new_current_streak)
+    athlete_deltas: Vec<ReconcileAthleteDelta>,
+}
+
+fn are_consecutive_ymd(prev_ymd: &str, cur_ymd: &str) -> bool {
+    let Ok(p) = NaiveDate::parse_from_str(prev_ymd, "%Y-%m-%d") else {
+        return false;
+    };
+    let Ok(c) = NaiveDate::parse_from_str(cur_ymd, "%Y-%m-%d") else {
+        return false;
+    };
+    (c - p).num_days() == 1
+}
+
+/// Pure reconciliation of settled `daily_rollovers` snapshots after retroactive edits/deletes.
+/// Surgically updates only affected `(athlete_id, date)` scores and replays streaks forward
+/// without ever modifying `winner` flags or `athletes.wins`.
+fn reconcile_snapshot_timeline(
+    mut timeline: Vec<(String, Vec<SnapshotEntry>)>,
+    prev_settled_date: Option<&str>,
+    prev_settled_entries: Option<&[SnapshotEntry]>,
+    athlete_state: &HashMap<i64, (String, i64, i64)>, // id -> (display_name, daily_goals_met, current_streak)
+    recomputed_points: &HashMap<(i64, String), f64>,
+    daily_goal: f64,
+) -> TimelineReconcileOutput {
+    let mut first_affected_date: HashMap<i64, String> = HashMap::new();
+    for (aid, date) in recomputed_points.keys() {
+        first_affected_date
+            .entry(*aid)
+            .and_modify(|existing| {
+                if date < existing {
+                    *existing = date.clone();
+                }
+            })
+            .or_insert_with(|| date.clone());
+    }
+
+    let mut goals_delta_by_aid: HashMap<i64, i64> = HashMap::new();
+    let mut goal_flipped_aids: HashSet<i64> = HashSet::new();
+    let mut old_goal_on_first_date: HashMap<i64, bool> = HashMap::new();
+    let mut dirty_dates: HashSet<String> = HashSet::new();
+
+    // Pass 1: Surgically update affected (athlete_id, date) points & goal_met (never winner!).
+    for (date, entries) in &mut timeline {
+        for (&(aid, ref d), &new_pts) in recomputed_points {
+            if d != date {
+                continue;
+            }
+            let new_goal_met = new_pts >= daily_goal;
+            let (display_name, _, _) = athlete_state
+                .get(&aid)
+                .cloned()
+                .unwrap_or_else(|| (format!("Athlete #{aid}"), 0, 0));
+
+            let old_goal_met = if let Some(entry) = entries.iter_mut().find(|e| e.athlete_id == aid)
+            {
+                let prev = entry.goal_met;
+                entry.points = new_pts;
+                entry.goal_met = new_goal_met;
+                prev
+            } else {
+                entries.push(SnapshotEntry {
+                    athlete_id: aid,
+                    display_name,
+                    points: new_pts,
+                    goal_met: new_goal_met,
+                    winner: false,
+                    streak_before: None,
+                    streak_after: None,
+                });
+                false
+            };
+
+            if first_affected_date.get(&aid).map(String::as_str) == Some(date.as_str()) {
+                old_goal_on_first_date.insert(aid, old_goal_met);
+            }
+
+            if old_goal_met != new_goal_met {
+                goal_flipped_aids.insert(aid);
+                *goals_delta_by_aid.entry(aid).or_insert(0) += if new_goal_met { 1 } else { -1 };
+            }
+            dirty_dates.insert(date.clone());
+        }
+    }
+
+    // Pass 2: Replay streak_before / streak_after forward ONLY for athletes whose goal_met flipped.
+    let mut athlete_updates: Vec<(i64, i64, i64)> = Vec::new();
+    let mut athlete_deltas: Vec<ReconcileAthleteDelta> = Vec::new();
+
+    let mut flipped_sorted: Vec<i64> = goal_flipped_aids.into_iter().collect();
+    flipped_sorted.sort_unstable();
+
+    for aid in flipped_sorted {
+        let Some(start_date) = first_affected_date.get(&aid) else {
+            continue;
+        };
+        let (display_name, old_goals, old_streak) = athlete_state
+            .get(&aid)
+            .cloned()
+            .unwrap_or_else(|| (format!("Athlete #{aid}"), 0, 0));
+        let goals_delta = goals_delta_by_aid.get(&aid).copied().unwrap_or(0);
+        let new_goals = (old_goals + goals_delta).max(0);
+
+        let Some(start_idx) = timeline.iter().position(|(d, _)| d == start_date) else {
+            continue;
+        };
+
+        // Determine streak entering `start_date`:
+        // 1) Recorded `streak_before` on `start_date`'s snapshot.
+        // 2) Previous settled day's `streak_after` (if consecutive calendar day).
+        // 3) If `start_date` is the latest settled day and old_goal_met was true, `old_streak - 1`.
+        // 4) Fallback 0 with `baseline_unknown = true`.
+        let mut baseline_unknown = false;
+        let recorded_before = timeline[start_idx]
+            .1
+            .iter()
+            .find(|e| e.athlete_id == aid)
+            .and_then(|e| e.streak_before);
+
+        let prev_day_after = if start_idx > 0 {
+            let (prev_d, prev_entries) = &timeline[start_idx - 1];
+            if are_consecutive_ymd(prev_d, start_date) {
+                prev_entries
+                    .iter()
+                    .find(|e| e.athlete_id == aid)
+                    .and_then(|e| e.streak_after)
+            } else {
+                Some(0)
+            }
+        } else if let (Some(prev_d), Some(prev_entries)) = (prev_settled_date, prev_settled_entries)
+        {
+            if are_consecutive_ymd(prev_d, start_date) {
+                prev_entries
+                    .iter()
+                    .find(|e| e.athlete_id == aid)
+                    .and_then(|e| e.streak_after)
+            } else {
+                Some(0)
+            }
+        } else {
+            None
+        };
+
+        let mut running_streak = if let Some(b) = recorded_before {
+            b.max(0)
+        } else if let Some(pa) = prev_day_after {
+            pa.max(0)
+        } else if start_idx + 1 == timeline.len()
+            && old_goal_on_first_date.get(&aid).copied().unwrap_or(false)
+        {
+            (old_streak - 1).max(0)
+        } else {
+            baseline_unknown = true;
+            0
+        };
+
+        let mut prev_replayed_date: Option<String> = None;
+        for (date, entries) in timeline.iter_mut().skip(start_idx) {
+            if let Some(ref pd) = prev_replayed_date {
+                if !are_consecutive_ymd(pd, date) {
+                    running_streak = 0;
+                }
+            }
+            let streak_before = running_streak;
+            let goal_met = if let Some(entry) = entries.iter_mut().find(|e| e.athlete_id == aid) {
+                let after = if entry.goal_met { streak_before + 1 } else { 0 };
+                entry.streak_before = Some(streak_before);
+                entry.streak_after = Some(after);
+                entry.goal_met
+            } else {
+                entries.push(SnapshotEntry {
+                    athlete_id: aid,
+                    display_name: display_name.clone(),
+                    points: 0.0,
+                    goal_met: false,
+                    winner: false,
+                    streak_before: Some(streak_before),
+                    streak_after: Some(0),
+                });
+                false
+            };
+            running_streak = if goal_met { streak_before + 1 } else { 0 };
+            dirty_dates.insert(date.clone());
+            prev_replayed_date = Some(date.clone());
+        }
+
+        let new_streak = running_streak;
+        athlete_updates.push((aid, new_goals, new_streak));
+        athlete_deltas.push(ReconcileAthleteDelta {
+            athlete_id: aid,
+            display_name,
+            goals_delta,
+            old_streak,
+            new_streak,
+            streak_updated: new_streak != old_streak || baseline_unknown,
+            baseline_unknown,
+        });
+    }
+
+    let updated_snapshots: Vec<(String, Vec<SnapshotEntry>)> = timeline
+        .into_iter()
+        .filter(|(d, _)| dirty_dates.contains(d))
+        .collect();
+
+    TimelineReconcileOutput {
+        updated_snapshots,
+        athlete_updates,
+        athlete_deltas,
+    }
+}
+
+/// Reconcile `daily_rollovers` snapshots, `athletes.daily_goals_met`, and `athletes.current_streak`
+/// after an organizer retroactively adds, edits, or deletes logs on past date(s).
+/// Strictly NEVER modifies `athletes.wins` or `daily_rollovers.winner_athlete_ids`.
+#[allow(dead_code)]
+pub async fn reconcile_settled_day_streaks(
+    db: &D1Database,
+    affected: &[(i64, String)],
+) -> Result<ReconcileReport> {
+    let today = today_berlin();
+    let past_pairs: BTreeSet<(i64, String)> = affected
+        .iter()
+        .filter(|(_, d)| d.as_str() < today.as_str())
+        .cloned()
+        .collect();
+    if past_pairs.is_empty() {
+        return Ok(ReconcileReport::default());
+    }
+
+    let min_date = past_pairs
+        .iter()
+        .map(|(_, d)| d.as_str())
+        .min()
+        .unwrap()
+        .to_string();
+
+    #[derive(Deserialize)]
+    struct SettledRow {
+        tournament_date: String,
+        scores_snapshot_json: String,
+    }
+
+    let settled_rows = db
+        .prepare(
+            "SELECT tournament_date, scores_snapshot_json \
+             FROM daily_rollovers \
+             WHERE tournament_date >= ?1 AND tournament_date < ?2 AND streak_processed_at IS NOT NULL \
+             ORDER BY tournament_date ASC",
+        )
+        .bind(&[JsValue::from_str(&min_date), JsValue::from_str(&today)])?
+        .all()
+        .await?
+        .results::<SettledRow>()?;
+
+    let mut timeline: Vec<(String, Vec<SnapshotEntry>)> = Vec::new();
+    let mut settled_date_set: HashSet<String> = HashSet::new();
+    for r in settled_rows {
+        if is_imported_watermark_json(&r.scores_snapshot_json) {
+            continue;
+        }
+        let entries: Vec<SnapshotEntry> =
+            serde_json::from_str(&r.scores_snapshot_json).unwrap_or_default();
+        settled_date_set.insert(r.tournament_date.clone());
+        timeline.push((r.tournament_date, entries));
+    }
+
+    let unsettled_past_dates: Vec<String> = past_pairs
+        .iter()
+        .map(|(_, d)| d.clone())
+        .filter(|d| !settled_date_set.contains(d))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+
+    let settled_pairs: Vec<(i64, String)> = past_pairs
+        .into_iter()
+        .filter(|(_, d)| settled_date_set.contains(d))
+        .collect();
+
+    if settled_pairs.is_empty() {
+        return Ok(ReconcileReport {
+            settled_dates_updated: 0,
+            unsettled_past_dates,
+            athlete_deltas: vec![],
+        });
+    }
+
+    // Load immediately preceding settled rollover (if any) to know `streak_after` entering `min_date`.
+    let prev_row = db
+        .prepare(
+            "SELECT tournament_date, scores_snapshot_json \
+             FROM daily_rollovers \
+             WHERE tournament_date < ?1 AND streak_processed_at IS NOT NULL \
+             ORDER BY tournament_date DESC LIMIT 1",
+        )
+        .bind(&[JsValue::from_str(&min_date)])?
+        .all()
+        .await?
+        .results::<SettledRow>()?
+        .into_iter()
+        .next()
+        .filter(|r| !is_imported_watermark_json(&r.scores_snapshot_json));
+
+    let prev_settled_date = prev_row.as_ref().map(|r| r.tournament_date.clone());
+    let prev_settled_entries: Option<Vec<SnapshotEntry>> = prev_row
+        .as_ref()
+        .and_then(|r| serde_json::from_str::<Vec<SnapshotEntry>>(&r.scores_snapshot_json).ok());
+
+    // Recompute points only for affected (athlete_id, settled_date) pairs.
+    let scoring = load_scoring_config(db).await?;
+    let all_athletes = list_athletes(db, false).await?;
+    let active_athletes: Vec<AthleteRow> = all_athletes
+        .iter()
+        .filter(|a| a.is_active == 1)
+        .cloned()
+        .collect();
+    let maxes = get_athlete_maxes(db, &active_athletes, &scoring).await?;
+    let athlete_state: HashMap<i64, (String, i64, i64)> = all_athletes
+        .iter()
+        .map(|a| {
+            (
+                a.id,
+                (a.display_name.clone(), a.daily_goals_met, a.current_streak),
+            )
+        })
+        .collect();
+
+    let mut dates_to_score: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+    for (aid, d) in &settled_pairs {
+        dates_to_score.entry(d.clone()).or_default().push(*aid);
+    }
+
+    let mut recomputed_points: HashMap<(i64, String), f64> = HashMap::new();
+    for (date, aids) in dates_to_score {
+        let logs = get_logs_for_date(db, &date).await?;
+        let pts_map = compute_day_points_by_athlete(&logs, &maxes, &scoring);
+        for aid in aids {
+            recomputed_points.insert(
+                (aid, date.clone()),
+                pts_map.get(&aid).copied().unwrap_or(0.0),
+            );
+        }
+    }
+
+    let out = reconcile_snapshot_timeline(
+        timeline,
+        prev_settled_date.as_deref(),
+        prev_settled_entries.as_deref(),
+        &athlete_state,
+        &recomputed_points,
+        scoring.settings.daily_goal_points,
+    );
+
+    let mut stmts: Vec<D1PreparedStatement> = Vec::new();
+    for (date, entries) in &out.updated_snapshots {
+        let json =
+            serde_json::to_string(entries).map_err(|e| worker::Error::RustError(e.to_string()))?;
+        stmts.push(
+            db.prepare(
+                "UPDATE daily_rollovers SET scores_snapshot_json = ?1 WHERE tournament_date = ?2",
+            )
+            .bind(&[JsValue::from_str(&json), JsValue::from_str(date)])?,
+        );
+    }
+    for &(aid, new_goals, new_streak) in &out.athlete_updates {
+        stmts.push(
+            db.prepare(
+                "UPDATE athletes SET daily_goals_met = ?1, current_streak = ?2 WHERE id = ?3",
+            )
+            .bind(&[
+                JsValue::from_f64(new_goals as f64),
+                JsValue::from_f64(new_streak as f64),
+                JsValue::from_f64(aid as f64),
+            ])?,
+        );
+    }
+    if !stmts.is_empty() {
+        db.batch(stmts).await?;
+    }
+
+    Ok(ReconcileReport {
+        settled_dates_updated: out.updated_snapshots.len(),
+        unsettled_past_dates,
+        athlete_deltas: out.athlete_deltas,
+    })
+}
+
+/// Sync `streak_after` on the latest real settled rollover snapshot for `athlete_id` after an
+/// organizer manually edits `athletes.current_streak` in `/admin`, so subsequent automatic
+/// reconciliations chain cleanly from the authoritative streak value.
+#[allow(dead_code)]
+pub async fn sync_latest_rollover_streak_after(
+    db: &D1Database,
+    athlete_id: i64,
+    new_streak: i64,
+) -> Result<()> {
+    #[derive(Deserialize)]
+    struct LatestRow {
+        tournament_date: String,
+        scores_snapshot_json: String,
+    }
+    let today = today_berlin();
+    let row = db
+        .prepare(
+            "SELECT tournament_date, scores_snapshot_json \
+             FROM daily_rollovers \
+             WHERE tournament_date < ?1 AND streak_processed_at IS NOT NULL \
+             ORDER BY tournament_date DESC LIMIT 1",
+        )
+        .bind(&[JsValue::from_str(&today)])?
+        .all()
+        .await?
+        .results::<LatestRow>()?
+        .into_iter()
+        .next();
+    let Some(r) = row else {
+        return Ok(());
+    };
+    if is_imported_watermark_json(&r.scores_snapshot_json) {
+        return Ok(());
+    }
+    let Ok(mut entries) = serde_json::from_str::<Vec<SnapshotEntry>>(&r.scores_snapshot_json)
+    else {
+        return Ok(());
+    };
+    if let Some(entry) = entries.iter_mut().find(|e| e.athlete_id == athlete_id) {
+        entry.streak_after = Some(new_streak.max(0));
+        let json =
+            serde_json::to_string(&entries).map_err(|e| worker::Error::RustError(e.to_string()))?;
+        db.prepare(
+            "UPDATE daily_rollovers SET scores_snapshot_json = ?1 WHERE tournament_date = ?2",
+        )
+        .bind(&[
+            JsValue::from_str(&json),
+            JsValue::from_str(&r.tournament_date),
+        ])?
+        .run()
+        .await?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -661,5 +1229,146 @@ mod tests {
         assert_eq!(plan.goals_met_count, 0);
         assert!(plan.outcomes[0].is_winner);
         assert!(!plan.outcomes[0].goal_met);
+    }
+
+    #[test]
+    fn test_rollover_plan_excludes_retroactive_points_from_day_win() {
+        let athletes = vec![athlete(1, "Seb", 5), athlete(2, "Felix", 10)];
+        // Felix backfilled to 650 total points (goal met!), but only 300 were win-eligible.
+        let goal_pts = HashMap::from([(1, 450.0), (2, 650.0)]);
+        let win_pts = HashMap::from([(1, 450.0), (2, 300.0)]);
+        let plan = compute_rollover_plan_with_win_points(&athletes, &goal_pts, &win_pts, 500.0);
+
+        assert_eq!(plan.winner_ids, vec![1]);
+        assert!((plan.max_points - 450.0).abs() < 1e-6);
+        assert_eq!(plan.goals_met_count, 1);
+        assert!(plan.outcomes[0].is_winner && !plan.outcomes[0].goal_met);
+        assert!(!plan.outcomes[1].is_winner && plan.outcomes[1].goal_met);
+    }
+
+    #[test]
+    fn test_reconcile_timeline_restores_multi_day_streak_without_touching_wins() {
+        // Day 1 (Dec 15): Felix missed (350 pts, streak 140 -> 0); Seb won (600 pts, streak 143 -> 144).
+        // Day 2 (Dec 16): Felix hit goal (520 pts, streak 0 -> 1); Seb won (700 pts, streak 144 -> 145).
+        let timeline = vec![
+            (
+                "2026-12-15".to_string(),
+                vec![
+                    SnapshotEntry {
+                        athlete_id: 1,
+                        display_name: "Seb".to_string(),
+                        points: 600.0,
+                        goal_met: true,
+                        winner: true,
+                        streak_before: Some(143),
+                        streak_after: Some(144),
+                    },
+                    SnapshotEntry {
+                        athlete_id: 4,
+                        display_name: "Felix".to_string(),
+                        points: 350.0,
+                        goal_met: false,
+                        winner: false,
+                        streak_before: Some(140),
+                        streak_after: Some(0),
+                    },
+                ],
+            ),
+            (
+                "2026-12-16".to_string(),
+                vec![
+                    SnapshotEntry {
+                        athlete_id: 1,
+                        display_name: "Seb".to_string(),
+                        points: 700.0,
+                        goal_met: true,
+                        winner: true,
+                        streak_before: Some(144),
+                        streak_after: Some(145),
+                    },
+                    SnapshotEntry {
+                        athlete_id: 4,
+                        display_name: "Felix".to_string(),
+                        points: 520.0,
+                        goal_met: true,
+                        winner: false,
+                        streak_before: Some(0),
+                        streak_after: Some(1),
+                    },
+                ],
+            ),
+        ];
+
+        let state = HashMap::from([
+            (1, ("Seb".to_string(), 145, 145)),
+            (4, ("Felix".to_string(), 141, 1)),
+        ]);
+        // Admin retroactively logs sets for Felix on Dec 15 bringing him to 900 pts (even > Seb's 600!)
+        let recomputed = HashMap::from([((4, "2026-12-15".to_string()), 900.0)]);
+
+        let out = reconcile_snapshot_timeline(timeline, None, None, &state, &recomputed, 500.0);
+
+        // Felix's goals +1 (141 -> 142) and streak replayed across Dec 15 (141) and Dec 16 (142)!
+        assert_eq!(out.athlete_updates, vec![(4, 142, 142)]);
+        assert_eq!(out.athlete_deltas.len(), 1);
+        assert_eq!(out.athlete_deltas[0].goals_delta, 1);
+        assert_eq!(out.athlete_deltas[0].new_streak, 142);
+        assert!(!out.athlete_deltas[0].baseline_unknown);
+
+        // Winners are strictly untouched (Seb still winner, Felix still NOT winner)
+        let dec15 = &out.updated_snapshots[0].1;
+        let seb15 = dec15.iter().find(|e| e.athlete_id == 1).unwrap();
+        let felix15 = dec15.iter().find(|e| e.athlete_id == 4).unwrap();
+        assert!(seb15.winner);
+        assert!(!felix15.winner);
+        assert!(felix15.goal_met);
+        assert_eq!(felix15.streak_before, Some(140));
+        assert_eq!(felix15.streak_after, Some(141));
+
+        let dec16 = &out.updated_snapshots[1].1;
+        let felix16 = dec16.iter().find(|e| e.athlete_id == 4).unwrap();
+        assert_eq!(felix16.streak_before, Some(141));
+        assert_eq!(felix16.streak_after, Some(142));
+    }
+
+    #[test]
+    fn test_reconcile_timeline_delete_breaks_streak_and_non_flip_keeps_streak() {
+        let timeline = vec![(
+            "2026-12-16".to_string(),
+            vec![SnapshotEntry {
+                athlete_id: 2,
+                display_name: "Oliver".to_string(),
+                points: 550.0,
+                goal_met: true,
+                winner: false,
+                streak_before: Some(143),
+                streak_after: Some(144),
+            }],
+        )];
+        let state = HashMap::from([(2, ("Oliver".to_string(), 144, 144))]);
+
+        // Deleting a log drops Oliver to 400 pts -> goal_met flips true -> false
+        let out_drop = reconcile_snapshot_timeline(
+            timeline.clone(),
+            None,
+            None,
+            &state,
+            &HashMap::from([((2, "2026-12-16".to_string()), 400.0)]),
+            500.0,
+        );
+        assert_eq!(out_drop.athlete_updates, vec![(2, 143, 0)]);
+
+        // Editing points 550 -> 620 (still >= 500) updates snapshot points but does NOT touch athlete row
+        let out_same = reconcile_snapshot_timeline(
+            timeline,
+            None,
+            None,
+            &state,
+            &HashMap::from([((2, "2026-12-16".to_string()), 620.0)]),
+            500.0,
+        );
+        assert!(out_same.athlete_updates.is_empty());
+        assert_eq!(out_same.updated_snapshots.len(), 1);
+        assert!((out_same.updated_snapshots[0].1[0].points - 620.0).abs() < 1e-6);
     }
 }
