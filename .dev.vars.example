@@ -15,3 +15,9 @@ SESSION_SECRET=dev-only-change-me-32-bytes-minimum-secret-value
 # Production Kanidm onboarding service account (optional locally; dev mode mocks it on localhost)
 # KANIDM_BASE_URL=https://idm.plamper.org  # optional: derived from KANIDM_ISSUER_URL origin if omitted
 # KANIDM_PROVISIONER_TOKEN=replace-with-service-account-api-token
+
+# Web Push VAPID credentials (generate with `python3 scripts/generate-vapid-keys.py`)
+# Set via `wrangler secret put` in production; optional locally for testing browser push.
+# VAPID_PUBLIC_KEY=replace-with-65-byte-uncompressed-p256-public-key-base64url
+# VAPID_PRIVATE_KEY=replace-with-32-byte-p256-private-scalar-base64url
+# VAPID_SUBJECT=mailto:admin@plamper.org
