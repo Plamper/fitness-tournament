@@ -1,17 +1,18 @@
-use crate::cron::is_imported_watermark_json;
+use crate::cron::{is_imported_watermark_json, SnapshotEntry};
 use crate::db::{
     fmt_num, fmt_rounded, format_berlin_date, get_athlete_maxes, list_athletes,
     load_scoring_config, now_utc_iso, opt_str_js, today_berlin, ActivityLogRow, AthleteRow,
 };
 use crate::history::{
-    compute_best_streak, load_all_max_logs, merge_rollover_snapshots,
-    score_logs_with_historical_maxes, CompactHistLog, HistoricalDaySummary, MaxLogEvent,
+    compute_active_streak_adjusted_dates, compute_best_streak, load_all_max_logs,
+    load_last_settled_date, merge_rollover_snapshots, score_logs_with_historical_maxes,
+    CompactHistLog, HistoricalDaySummary, MaxLogEvent,
 };
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Timelike};
 use chrono_tz::Europe::Berlin;
 use fitness_scoring::{
-    compute_effective_reps, exercise_categories, parse_modifiers, AthleteMaxes, MovementCategory,
-    ScoringConfig,
+    compute_effective_reps, compute_live_streak, exercise_categories, parse_modifiers,
+    AthleteMaxes, MovementCategory, ScoringConfig,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -304,6 +305,7 @@ fn build_period_buckets(
     start_date: NaiveDate,
     end_date: NaiveDate,
     day_summaries: Option<&HashMap<String, HistoricalDaySummary>>,
+    adjusted_dates: &HashSet<String>,
 ) -> Vec<PeriodBucketStat> {
     let total_days = ((end_date - start_date).num_days() + 1).max(1) as usize;
     let spans_multiple_years = start_date.year() != end_date.year();
@@ -340,6 +342,7 @@ fn build_period_buckets(
             .enumerate()
             .map(|(i, (ym, _))| (*ym, i))
             .collect();
+        let mut counted_goals: HashSet<String> = HashSet::new();
         if let Some(map) = day_summaries {
             for (d_str, s) in map {
                 if let Ok(nd) = NaiveDate::parse_from_str(d_str, "%Y-%m-%d") {
@@ -348,8 +351,21 @@ fn build_period_buckets(
                             buckets[idx].1.points += s.points;
                             if s.goal_met {
                                 buckets[idx].1.goal_days += 1;
+                                counted_goals.insert(d_str.clone());
                             }
                         }
+                    }
+                }
+            }
+        }
+        for d_str in adjusted_dates {
+            if counted_goals.contains(d_str) {
+                continue;
+            }
+            if let Ok(nd) = NaiveDate::parse_from_str(d_str, "%Y-%m-%d") {
+                if nd >= start_date && nd <= end_date {
+                    if let Some(&idx) = idx_by_ym.get(&(nd.year(), nd.month())) {
+                        buckets[idx].1.goal_days += 1;
                     }
                 }
             }
@@ -368,6 +384,7 @@ fn build_period_buckets(
                 }
             })
             .collect();
+        let mut counted_goals: HashSet<String> = HashSet::new();
         if let Some(map) = day_summaries {
             for (d_str, s) in map {
                 if let Ok(nd) = NaiveDate::parse_from_str(d_str, "%Y-%m-%d") {
@@ -377,8 +394,21 @@ fn build_period_buckets(
                         buckets[idx].points += s.points;
                         if s.goal_met {
                             buckets[idx].goal_days += 1;
+                            counted_goals.insert(d_str.clone());
                         }
                     }
+                }
+            }
+        }
+        for d_str in adjusted_dates {
+            if counted_goals.contains(d_str) {
+                continue;
+            }
+            if let Ok(nd) = NaiveDate::parse_from_str(d_str, "%Y-%m-%d") {
+                if nd >= start_date && nd <= end_date {
+                    let offset = (nd - start_date).num_days().max(0) as usize;
+                    let idx = (offset / 7).min(buckets.len() - 1);
+                    buckets[idx].goal_days += 1;
                 }
             }
         }
@@ -706,10 +736,12 @@ pub fn compute_wrapped_data(
     period_start: &str,
     period_end: &str,
     today_str: &str,
+    last_settled_date: NaiveDate,
 ) -> (GroupWrappedPayload, Vec<AthleteWrappedPayload>) {
     let start_date = NaiveDate::parse_from_str(period_start, "%Y-%m-%d")
         .unwrap_or_else(|_| NaiveDate::from_ymd_opt(2026, 1, 1).unwrap());
     let end_date = NaiveDate::parse_from_str(period_end, "%Y-%m-%d").unwrap_or(start_date);
+    let today_date = NaiveDate::parse_from_str(today_str, "%Y-%m-%d").unwrap_or(end_date);
     let period_days = ((end_date - start_date).num_days() + 1).max(1) as usize;
     let daily_goal = scoring.settings.daily_goal_points;
 
@@ -760,6 +792,36 @@ pub fn compute_wrapped_data(
         &snapshot_pairs,
         daily_goal,
     );
+
+    // Collect historical streak-adjusted dates recorded via `streak_after` in settled rollovers
+    // inside `[period_start, period_end]` so even previously broken streaks stay bridged accurately.
+    let mut rollover_adjusted_by_aid: HashMap<i64, HashSet<String>> = HashMap::new();
+    for r in &period_rollovers {
+        if is_imported_watermark_json(&r.scores_snapshot_json) {
+            continue;
+        }
+        let Ok(r_date) = NaiveDate::parse_from_str(&r.tournament_date, "%Y-%m-%d") else {
+            continue;
+        };
+        let Ok(entries) = serde_json::from_str::<Vec<SnapshotEntry>>(&r.scores_snapshot_json)
+        else {
+            continue;
+        };
+        for e in entries {
+            let streak = e.streak_after.unwrap_or(0);
+            if streak <= 0 {
+                continue;
+            }
+            let dmap = summaries_by_aid.get(&e.athlete_id);
+            let adj = compute_active_streak_adjusted_dates(streak, r_date, dmap);
+            let target = rollover_adjusted_by_aid.entry(e.athlete_id).or_default();
+            for d in adj {
+                if d.as_str() >= period_start && d.as_str() <= period_end {
+                    target.insert(d);
+                }
+            }
+        }
+    }
 
     // Daily wins in period: authoritative rollovers + inferred pre-import past wins (non-retroactive)
     let mut recorded_dates: HashSet<String> = HashSet::new();
@@ -885,11 +947,58 @@ pub fn compute_wrapped_data(
             }
         }
 
+        // Bridge active streak-adjusted dates (forgiven/manual pre-import or admin-edited gaps)
+        // matching `routes/profiles.rs`, strictly clamped to `[period_start, period_end]`.
+        let mut period_adjusted = rollover_adjusted_by_aid.remove(&aid).unwrap_or_default();
+        for d in
+            compute_active_streak_adjusted_dates(athlete.current_streak, last_settled_date, dmap)
+        {
+            if d.as_str() >= period_start && d.as_str() <= period_end {
+                period_adjusted.insert(d);
+            }
+        }
+
+        let today_pts = dmap
+            .and_then(|m| m.get(today_str))
+            .map(|s| s.points)
+            .unwrap_or(0.0);
+        let (today_goal_met, live_streak) =
+            compute_live_streak(&scoring.settings, athlete.current_streak, today_pts);
+        let period_floor_streak = if athlete.current_streak > 0 {
+            let active_start = last_settled_date - Duration::days(athlete.current_streak - 1);
+            let active_end = if today_goal_met && today_date > last_settled_date {
+                today_date
+            } else {
+                last_settled_date
+            };
+            let ov_start = active_start.max(start_date);
+            let ov_end = active_end.min(end_date);
+            if ov_end >= ov_start {
+                ((ov_end - ov_start).num_days() + 1).min(live_streak)
+            } else {
+                0
+            }
+        } else if today_goal_met && today_date >= start_date && today_date <= end_date {
+            1
+        } else {
+            0
+        };
+
+        // Count streak-adjusted days inside the period toward goals_met so goals_met >= best_streak
+        for adj_d in &period_adjusted {
+            let already_met = dmap
+                .and_then(|m| m.get(adj_d))
+                .map(|s| s.goal_met)
+                .unwrap_or(false);
+            if !already_met {
+                goals_met += 1;
+            }
+        }
+
         let wins = win_dates_by_aid.get(&aid).map(HashSet::len).unwrap_or(0);
-        let empty_adj = HashSet::new();
-        let best_streak = compute_best_streak(dmap, &empty_adj, 0);
-        let goal_hit_rate_pct = (goals_met as f64 / period_days as f64) * 100.0;
-        let period_buckets = build_period_buckets(start_date, end_date, dmap);
+        let best_streak = compute_best_streak(dmap, &period_adjusted, period_floor_streak);
+        let goal_hit_rate_pct = ((goals_met as f64 / period_days as f64) * 100.0).min(100.0);
+        let period_buckets = build_period_buckets(start_date, end_date, dmap, &period_adjusted);
 
         let favorite_weekday = weekday_pts
             .into_iter()
@@ -1405,7 +1514,12 @@ async fn compute_from_db(
 ) -> Result<(GroupWrappedPayload, Vec<AthleteWrappedPayload>)> {
     let scoring = load_scoring_config(db).await?;
     let athletes = list_athletes(db, false).await?;
-    let current_maxes = get_athlete_maxes(db, &athletes, &scoring).await?;
+    let active_athletes: Vec<AthleteRow> = athletes
+        .iter()
+        .filter(|a| a.is_active == 1)
+        .cloned()
+        .collect();
+    let current_maxes = get_athlete_maxes(db, &active_athletes, &scoring).await?;
     let all_max_logs = load_all_max_logs(db).await?;
 
     let logs = db
@@ -1454,6 +1568,9 @@ async fn compute_from_db(
         .results::<WrappedHallOfFameRow>()?;
 
     let today_str = today_berlin();
+    let today_date = NaiveDate::parse_from_str(&today_str, "%Y-%m-%d")
+        .unwrap_or_else(|_| NaiveDate::from_ymd_opt(2026, 12, 17).unwrap());
+    let last_settled_date = load_last_settled_date(db, today_date, &today_str).await?;
     Ok(compute_wrapped_data(
         &athletes,
         &logs,
@@ -1465,6 +1582,7 @@ async fn compute_from_db(
         period_start,
         period_end,
         &today_str,
+        last_settled_date,
     ))
 }
 
@@ -2083,6 +2201,7 @@ mod tests {
             "2026-06-01",
             "2026-06-10",
             "2026-06-20",
+            NaiveDate::from_ymd_opt(2026, 6, 19).unwrap(),
         );
 
         assert_eq!(group.period_days, 10);
@@ -2131,5 +2250,148 @@ mod tests {
             .superlatives
             .iter()
             .any(|s| s.title == "Crown Collector" && s.winner_names == "Felix"));
+    }
+
+    #[test]
+    fn test_wrapped_streak_bridges_adjusted_gaps_clamps_to_period_and_reads_rollover_streaks() {
+        let scoring = ScoringConfig::default();
+        let mut seb = mk_athlete(1, "Seb");
+        seb.current_streak = 10; // Settled 10-day active streak ending 2026-12-16 (Dec 7..Dec 16)
+        let mut oliver = mk_athlete(2, "Oliver");
+        oliver.current_streak = 0; // Later broke his streak, but had streak_after=6 on Dec 10!
+        let athletes = vec![seb, oliver];
+
+        // Seb only has raw logs on Dec 7, 8, 10, 16 (Dec 9, 11..15 were forgiven/adjusted gaps)
+        let logs = vec![
+            mk_log(
+                1,
+                "2026-12-07",
+                "2026-12-07T18:00:00Z",
+                1,
+                "quest",
+                "Q",
+                500.0,
+                "Standard",
+                0.0,
+                500.0,
+                0,
+            ),
+            mk_log(
+                2,
+                "2026-12-08",
+                "2026-12-08T18:00:00Z",
+                1,
+                "quest",
+                "Q",
+                500.0,
+                "Standard",
+                0.0,
+                500.0,
+                0,
+            ),
+            mk_log(
+                3,
+                "2026-12-10",
+                "2026-12-10T18:00:00Z",
+                1,
+                "quest",
+                "Q",
+                500.0,
+                "Standard",
+                0.0,
+                500.0,
+                0,
+            ),
+            mk_log(
+                4,
+                "2026-12-16",
+                "2026-12-16T18:00:00Z",
+                1,
+                "quest",
+                "Q",
+                500.0,
+                "Standard",
+                0.0,
+                500.0,
+                0,
+            ),
+            // Today (Dec 17): Seb hits 500+ pts -> live_streak = 11!
+            mk_log(
+                5,
+                "2026-12-17",
+                "2026-12-17T18:00:00Z",
+                1,
+                "quest",
+                "Q",
+                600.0,
+                "Standard",
+                0.0,
+                600.0,
+                0,
+            ),
+            // Oliver only logged Dec 5 and Dec 10, with a rollover on Dec 10 recording streak_after=6
+            mk_log(
+                6,
+                "2026-12-05",
+                "2026-12-05T18:00:00Z",
+                2,
+                "quest",
+                "Q",
+                500.0,
+                "Standard",
+                0.0,
+                500.0,
+                0,
+            ),
+        ];
+
+        let rollovers = vec![WrappedRolloverRow {
+            tournament_date: "2026-12-10".to_string(),
+            winner_athlete_ids: "[2]".to_string(),
+            winner_points: 550.0,
+            scores_snapshot_json: r#"[{"athlete_id":2,"display_name":"Oliver","points":550.0,"goal_met":true,"winner":true,"streak_before":5,"streak_after":6}]"#.to_string(),
+        }];
+
+        let last_settled = NaiveDate::from_ymd_opt(2026, 12, 16).unwrap();
+
+        // 1. Full period (Dec 1 .. Dec 17): Seb gets 11d (10 settled + today), Oliver gets 6d via rollover streak_after
+        let (_, full) = compute_wrapped_data(
+            &athletes,
+            &logs,
+            &[],
+            &[],
+            &rollovers,
+            &[],
+            &scoring,
+            "2026-12-01",
+            "2026-12-17",
+            "2026-12-17",
+            last_settled,
+        );
+        let seb_full = full.iter().find(|p| p.athlete_id == 1).unwrap();
+        assert_eq!(seb_full.best_streak, 11);
+        assert_eq!(seb_full.goals_met, 11);
+
+        let oliver_full = full.iter().find(|p| p.athlete_id == 2).unwrap();
+        assert_eq!(oliver_full.best_streak, 6);
+        assert_eq!(oliver_full.goals_met, 6);
+
+        // 2. Short 5-day period (Dec 13 .. Dec 17): Seb's 11-day streak clamps strictly to 5 days!
+        let (_, short) = compute_wrapped_data(
+            &athletes,
+            &logs,
+            &[],
+            &[],
+            &rollovers,
+            &[],
+            &scoring,
+            "2026-12-13",
+            "2026-12-17",
+            "2026-12-17",
+            last_settled,
+        );
+        let seb_short = short.iter().find(|p| p.athlete_id == 1).unwrap();
+        assert_eq!(seb_short.best_streak, 5);
+        assert_eq!(seb_short.goals_met, 5);
     }
 }
