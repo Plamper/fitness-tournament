@@ -123,6 +123,55 @@
   </div>
 </figure>
 
+<figure class="table-card">
+  <figcaption class="table-header">
+    <span>Athlete Streaks &amp; Daily Goals</span>
+    <span>Wins are read-only</span>
+  </figcaption>
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr>
+          <th>Athlete</th>
+          <th class="num">Wins</th>
+          <th class="num">Goals Met</th>
+          <th class="num">Daily Streak</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for a in athletes %}
+        <tr>
+          <td>
+            <form id="ath-stats-{{ a.id }}" method="post" action="/admin/athletes/{{ a.id }}/stats" style="display: contents;">
+              <a href="/profiles/{{ a.id }}"><strong>{{ a.display_name }}</strong></a>
+              {% if a.is_active == 0 %}<span class="badge">inactive</span>{% endif %}
+            </form>
+          </td>
+          <td class="num mono" style="color: var(--fg-muted);">{{ a.wins }}</td>
+          <td class="num">
+            <input form="ath-stats-{{ a.id }}" type="number" name="daily_goals_met" min="0" step="1" required
+                   aria-label="Daily goals met for {{ a.display_name }}"
+                   value="{{ a.daily_goals_met }}" style="width: 92px; text-align: right;">
+          </td>
+          <td class="num">
+            <input form="ath-stats-{{ a.id }}" type="number" name="current_streak" min="0" step="1" required
+                   aria-label="Daily streak for {{ a.display_name }}"
+                   value="{{ a.current_streak }}" style="width: 92px; text-align: right;">
+          </td>
+          <td class="num">
+            <button form="ath-stats-{{ a.id }}" type="submit" class="btn btn-sm">Save</button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p style="font-size: 0.82rem; color: var(--fg-muted); padding: 0.65rem 1rem; margin: 0; border-top: 1px solid var(--border-subtle);">
+    Adjusting streaks here updates the athlete&rsquo;s settled streak (and bridges any unlogged gap days as <em>Streak adjusted</em> on their profile heatmap). Daily wins are never granted or altered by retroactive edits.
+  </p>
+</figure>
+
 <div class="grid-2">
   <div class="card" style="margin: 0;">
     <div class="card-title">Add Quest</div>

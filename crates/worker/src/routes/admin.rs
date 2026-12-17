@@ -1,5 +1,7 @@
 use crate::auth::{env_str, is_local_dev, AuthUser};
-use crate::cron::{run_daily_win_for_date, run_streak_rollover_for_date};
+use crate::cron::{
+    run_daily_win_for_date, run_streak_rollover_for_date, sync_latest_rollover_streak_after,
+};
 use crate::db::{
     fmt_rounded, is_valid_ymd, list_athletes, load_scoring_config, now_utc_iso, opt_str_js,
     today_berlin, yesterday_berlin, AthleteRow, QuestRow,
@@ -652,6 +654,87 @@ pub async fn post_update_athlete(
     render_admin(&ctx, db, &updated_user, Some(msg), "ok").await
 }
 
+pub async fn post_update_athlete_stats(
+    mut req: Request,
+    env: &Env,
+    db: &D1Database,
+    user: &AuthUser,
+    id_str: &str,
+) -> Result<Response> {
+    if let Err(resp) = require_organizer(user) {
+        return Ok(resp);
+    }
+    let ctx = AdminRenderCtx::from_req(&req, env);
+    let athlete_id: i64 = id_str
+        .parse()
+        .map_err(|_| worker::Error::RustError("Invalid athlete id".into()))?;
+    let body = req.text().await?;
+    let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
+        .into_owned()
+        .collect();
+
+    let existing_athletes = list_athletes(db, false).await?;
+    let Some(existing) = existing_athletes.iter().find(|a| a.id == athlete_id) else {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some(format!("Athlete #{athlete_id} was not found.")),
+            "error",
+        )
+        .await;
+    };
+
+    let daily_goals_met = form
+        .get("daily_goals_met")
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .filter(|v| *v >= 0);
+    let current_streak = form
+        .get("current_streak")
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .filter(|v| *v >= 0);
+
+    let (Some(new_goals), Some(new_streak)) = (daily_goals_met, current_streak) else {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some("Daily goals met and daily streak must be non-negative integers.".into()),
+            "error",
+        )
+        .await;
+    };
+
+    db.prepare("UPDATE athletes SET daily_goals_met = ?1, current_streak = ?2 WHERE id = ?3")
+        .bind(&[
+            JsValue::from_f64(new_goals as f64),
+            JsValue::from_f64(new_streak as f64),
+            JsValue::from_f64(athlete_id as f64),
+        ])?
+        .run()
+        .await?;
+
+    sync_latest_rollover_streak_after(db, athlete_id, new_streak).await?;
+
+    let mut updated_user = user.clone();
+    if let Some(ref mut ath) = updated_user.athlete {
+        if ath.id == athlete_id {
+            ath.daily_goals_met = new_goals;
+            ath.current_streak = new_streak;
+        }
+    }
+
+    let msg = format!(
+        "Updated {} — Daily Streak {} → {}, Goals Met {} → {} (wins unchanged).",
+        existing.display_name,
+        existing.current_streak,
+        new_streak,
+        existing.daily_goals_met,
+        new_goals
+    );
+    render_admin(&ctx, db, &updated_user, Some(msg), "ok").await
+}
+
 pub async fn post_add_quest(
     mut req: Request,
     env: &Env,
@@ -999,11 +1082,15 @@ pub async fn get_export_json(db: &D1Database, user: &AuthUser) -> Result<Respons
         modifiers: String,
         added_load_pct: f64,
         effective_reps: f64,
+        #[serde(default)]
+        is_retroactive: i64,
+        updated_at: Option<String>,
+        updated_by_sub: Option<String>,
         deleted_at: Option<String>,
     }
     let logs = db
         .prepare(
-            "SELECT id, logged_at, tournament_date, athlete_id, entry_type, item_name, reps, modifiers, added_load_pct, effective_reps, deleted_at FROM activity_logs ORDER BY id ASC",
+            "SELECT id, logged_at, tournament_date, athlete_id, entry_type, item_name, reps, modifiers, added_load_pct, effective_reps, is_retroactive, updated_at, updated_by_sub, deleted_at FROM activity_logs ORDER BY id ASC",
         )
         .all()
         .await?

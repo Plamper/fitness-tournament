@@ -1037,7 +1037,6 @@ pub async fn reconcile_settled_day_streaks(
 /// Sync `streak_after` on the latest real settled rollover snapshot for `athlete_id` after an
 /// organizer manually edits `athletes.current_streak` in `/admin`, so subsequent automatic
 /// reconciliations chain cleanly from the authoritative streak value.
-#[allow(dead_code)]
 pub async fn sync_latest_rollover_streak_after(
     db: &D1Database,
     athlete_id: i64,

@@ -287,6 +287,12 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
                 .trim_end_matches("/update");
             routes::admin::post_update_athlete(req, &env, &db, &user, id_str).await
         }
+        (Method::Post, p) if p.starts_with("/admin/athletes/") && p.ends_with("/stats") => {
+            let id_str = p
+                .trim_start_matches("/admin/athletes/")
+                .trim_end_matches("/stats");
+            routes::admin::post_update_athlete_stats(req, &env, &db, &user, id_str).await
+        }
         (Method::Post, "/admin/quests") => {
             routes::admin::post_add_quest(req, &env, &db, &user).await
         }
