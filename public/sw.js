@@ -2,7 +2,7 @@
  * Caches ONLY public static shell assets and serves /offline.html on navigation failure.
  * Never caches authenticated HTML pages, HTMX partials, POST/DELETE requests, or /auth/* routes.
  */
-const CACHE_NAME = "ft-static-v1";
+const CACHE_NAME = "ft-static-v2";
 const PRECACHE_URLS = [
   "/offline.html",
   "/assets/css/style.css",
@@ -75,4 +75,74 @@ self.addEventListener("fetch", (event) => {
       )
     );
   }
+});
+
+/* Web Push notification delivery (21:30 daily win & streak reminders) */
+self.addEventListener("push", (event) => {
+  let data = {
+    title: "Fitness Tournament",
+    body: "Check today's standings and daily goal.",
+    url: "/",
+    tag: "ft-general",
+  };
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === "object") {
+        data = Object.assign(data, parsed);
+      }
+    } catch (_err) {
+      try {
+        data.body = event.data.text();
+      } catch (_err2) {
+        /* fall back to default body */
+      }
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(data.title, {
+      body: data.body,
+      icon: "/assets/icons/icon-192.png",
+      badge: "/assets/icons/icon-192.png",
+      tag: data.tag,
+      renotify: true,
+      data: { url: data.url || "/" },
+    })
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetPath =
+    (event.notification.data && event.notification.data.url) || "/";
+  const targetUrl = new URL(targetPath, self.location.origin).href;
+
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((windowClients) => {
+        for (const client of windowClients) {
+          try {
+            if (new URL(client.url).origin === self.location.origin) {
+              if (typeof client.navigate === "function") {
+                return client.navigate(targetUrl).then((navigated) => {
+                  const target = navigated || client;
+                  return typeof target.focus === "function" ? target.focus() : undefined;
+                });
+              }
+              if (typeof client.focus === "function") {
+                return client.focus();
+              }
+            }
+          } catch (_err) {
+            /* ignore malformed client URL */
+          }
+        }
+        if (self.clients.openWindow) {
+          return self.clients.openWindow(targetUrl);
+        }
+        return undefined;
+      })
+  );
 });

@@ -20,7 +20,7 @@
   <script src="/assets/js/htmx.min.js" defer></script>
   <script src="/assets/js/ui.js" defer></script>
 </head>
-<body>
+<body data-auth-linked="{% if nav.is_authenticated && nav.athlete_id.is_some() %}1{% else %}0{% endif %}">
   <svg class="icon-sprite" aria-hidden="true" focusable="false">
     <symbol id="icon-flame" viewBox="0 0 24 24" fill="currentColor" stroke="none">
       <path fill-rule="evenodd" clip-rule="evenodd" d="M12.8 1.4C10.5 3.8 15.8 6.4 14.9 11.4c1.3-.9 2.4-2.1 2.9-3.6 2.5 2.7 3.4 7.3 1.3 11-1.5 2.6-4.2 3.6-7.1 3.6-4.6 0-8-2.8-8.4-7.2-.4-4 1.2-7.5 2.8-9.9.2 2.4 1.2 4.1 2.2 5.1-.5-4.1 1.5-7.3 4.2-9ZM12.3 12.2c-1.1 1.8 2.3 3.2 2 5.4-.2 1.6-1.3 2.4-2.5 2.4-1.5 0-2.5-1.1-2.3-2.9.2-1.9 1.4-3.3 2.8-4.9Z"/>
@@ -52,6 +52,9 @@
     </symbol>
     <symbol id="icon-ios-share" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M12 3v12"/><path d="m8 7 4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>
+    </symbol>
+    <symbol id="icon-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
     </symbol>
   </svg>
   {% if nav.is_authenticated %}
@@ -118,6 +121,10 @@
             <svg class="icon" aria-hidden="true"><use href="#icon-download"/></svg>
             <span>Install App</span>
           </button>
+          <button type="button" class="nav-more-item nav-more-push" role="menuitem" data-push-toggle hidden>
+            <svg class="icon" aria-hidden="true"><use href="#icon-bell"/></svg>
+            <span data-push-menu-label>Enable Notifications</span>
+          </button>
           <div class="nav-more-divider"></div>
           <form method="post" action="/auth/logout" class="nav-more-logout">
             <button type="submit" class="nav-more-item nav-more-danger" role="menuitem">Sign out</button>
@@ -143,6 +150,22 @@
           <span>Install</span>
         </button>
         <button type="button" class="pwa-install-dismiss" data-pwa-dismiss aria-label="Dismiss install banner">&times;</button>
+      </div>
+    </aside>
+    <aside id="push-optin-banner" class="push-optin-banner" aria-label="Enable notifications" hidden>
+      <div class="pwa-install-info">
+        <span class="push-banner-icon" aria-hidden="true"><svg class="icon"><use href="#icon-bell"/></svg></span>
+        <div class="pwa-install-copy">
+          <strong>Enable 21:30 Notifications</strong>
+          <span>Get daily win alerts and streak reminders before midnight</span>
+        </div>
+      </div>
+      <div class="pwa-install-actions">
+        <button type="button" class="btn btn-sm pwa-install-cta" data-push-enable>
+          <svg class="icon" aria-hidden="true"><use href="#icon-bell"/></svg>
+          <span>Enable</span>
+        </button>
+        <button type="button" class="pwa-install-dismiss" data-push-dismiss aria-label="Dismiss notification banner">&times;</button>
       </div>
     </aside>
     <main>

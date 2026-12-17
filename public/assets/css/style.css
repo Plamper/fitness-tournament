@@ -2270,8 +2270,9 @@ label {
   }
 }
 
-/* ── PWA Install Banner & iOS Helper Dialog ───────────── */
-.pwa-install-banner {
+/* ── PWA Install & Push Opt-in Banners + iOS Helper Dialog ─ */
+.pwa-install-banner,
+.push-optin-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2284,8 +2285,41 @@ label {
   border-radius: 8px;
 }
 
-.pwa-install-banner[hidden] {
+.push-optin-banner {
+  border-left-color: var(--ok);
+}
+
+.pwa-install-banner[hidden],
+.push-optin-banner[hidden] {
   display: none;
+}
+
+.push-banner-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  flex: 0 0 auto;
+  background: var(--bg-hover);
+  border: 1px solid var(--border-subtle);
+  color: var(--ok);
+}
+
+.push-banner-icon .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.nav-more-push {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.nav-more-push.is-active {
+  color: var(--ok);
 }
 
 .pwa-install-info {
@@ -2431,12 +2465,14 @@ label {
 }
 
 @media (max-width: 480px) {
-  .pwa-install-banner {
+  .pwa-install-banner,
+  .push-optin-banner {
     padding: 0.55rem 0.65rem;
     gap: 0.5rem;
   }
 
-  .pwa-install-icon {
+  .pwa-install-icon,
+  .push-banner-icon {
     width: 32px;
     height: 32px;
   }

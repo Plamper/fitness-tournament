@@ -13,6 +13,14 @@
   var hangRunning = false;
   var deferredInstallPrompt = null;
   var PWA_DISMISS_KEY = "ft_pwa_dismissed";
+  var PUSH_DISMISS_KEY = "ft_push_dismissed";
+  var pushState = {
+    configured: false,
+    publicKey: null,
+    subscribed: false,
+    iosNeedsInstall: false,
+    busy: false,
+  };
 
   function isPwaStandalone() {
     return (
@@ -42,6 +50,237 @@
       window.localStorage.setItem(PWA_DISMISS_KEY, "1");
     } catch (_err) {
       /* ignore storage errors in private mode */
+    }
+  }
+
+  function isPushBannerDismissed() {
+    try {
+      return window.localStorage.getItem(PUSH_DISMISS_KEY) === "1";
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function setPushBannerDismissed() {
+    try {
+      window.localStorage.setItem(PUSH_DISMISS_KEY, "1");
+    } catch (_err) {
+      /* ignore storage errors in private mode */
+    }
+  }
+
+  function urlBase64ToUint8Array(base64String) {
+    var padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+    var base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+    var rawData = window.atob(base64);
+    var out = new Uint8Array(rawData.length);
+    for (var i = 0; i < rawData.length; i++) {
+      out[i] = rawData.charCodeAt(i);
+    }
+    return out;
+  }
+
+  function refreshPushUI() {
+    var menuBtns = document.querySelectorAll("[data-push-toggle]");
+    var banner = document.getElementById("push-optin-banner");
+    var canShowMenu =
+      pushState.configured &&
+      (pushState.iosNeedsInstall ||
+        ("serviceWorker" in navigator &&
+          "PushManager" in window &&
+          "Notification" in window));
+
+    for (var i = 0; i < menuBtns.length; i++) {
+      var btn = menuBtns[i];
+      btn.hidden = !canShowMenu;
+      btn.disabled = pushState.busy;
+      var lbl = btn.querySelector("[data-push-menu-label]");
+      if (lbl) {
+        if (pushState.iosNeedsInstall) {
+          lbl.textContent = "Notifications (Install PWA)";
+        } else if (pushState.busy) {
+          lbl.textContent = "Updating Notifications…";
+        } else if (pushState.subscribed) {
+          lbl.textContent = "Notifications: On";
+        } else if (
+          "Notification" in window &&
+          Notification.permission === "denied"
+        ) {
+          lbl.textContent = "Notifications Blocked";
+        } else {
+          lbl.textContent = "Enable Notifications";
+        }
+      }
+      btn.classList.toggle("is-active", pushState.subscribed);
+    }
+
+    if (banner) {
+      var denied =
+        "Notification" in window && Notification.permission === "denied";
+      var showBanner =
+        canShowMenu &&
+        !pushState.iosNeedsInstall &&
+        !pushState.subscribed &&
+        !denied &&
+        !isPushBannerDismissed();
+      banner.hidden = !showBanner;
+    }
+  }
+
+  function initPushNotifications() {
+    if (
+      !document.body ||
+      document.body.getAttribute("data-auth-linked") !== "1"
+    ) {
+      return;
+    }
+    fetch("/push/config", { credentials: "same-origin" })
+      .then(function (resp) {
+        if (!resp.ok) return null;
+        return resp.json();
+      })
+      .then(function (cfg) {
+        if (!cfg || !cfg.configured || !cfg.public_key) {
+          return;
+        }
+        pushState.configured = true;
+        pushState.publicKey = cfg.public_key;
+
+        if (isIosDevice() && !isPwaStandalone()) {
+          pushState.iosNeedsInstall = true;
+          refreshPushUI();
+          return;
+        }
+
+        if (
+          !("serviceWorker" in navigator) ||
+          !("PushManager" in window) ||
+          !("Notification" in window)
+        ) {
+          return;
+        }
+
+        return navigator.serviceWorker.ready.then(function (reg) {
+          return reg.pushManager.getSubscription().then(function (sub) {
+            pushState.subscribed = Boolean(sub);
+            refreshPushUI();
+          });
+        });
+      })
+      .catch(function () {
+        /* ignore push init errors when offline or unsupported */
+      });
+  }
+
+  function subscribeToPush() {
+    if (!pushState.configured || !pushState.publicKey || pushState.busy) return;
+    if (pushState.iosNeedsInstall) {
+      openIosInstallDialog();
+      return;
+    }
+    if (!("Notification" in window) || !("serviceWorker" in navigator)) return;
+    if (Notification.permission === "denied") {
+      window.alert(
+        "Notifications are blocked for this site in your browser settings. Re-enable them in site settings to receive 21:30 daily win and streak alerts."
+      );
+      return;
+    }
+
+    pushState.busy = true;
+    refreshPushUI();
+
+    Notification.requestPermission()
+      .then(function (perm) {
+        if (perm !== "granted") {
+          return null;
+        }
+        return navigator.serviceWorker.ready.then(function (reg) {
+          return reg.pushManager.getSubscription().then(function (existing) {
+            if (existing) return existing;
+            return reg.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: urlBase64ToUint8Array(pushState.publicKey),
+            });
+          });
+        });
+      })
+      .then(function (sub) {
+        if (!sub) return;
+        var json = sub.toJSON();
+        return fetch("/push/subscribe", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            endpoint: json.endpoint,
+            keys: json.keys,
+          }),
+        }).then(function (resp) {
+          if (resp.ok) {
+            pushState.subscribed = true;
+          } else {
+            return sub.unsubscribe().catch(function () {});
+          }
+        });
+      })
+      .catch(function () {
+        /* ignore subscription errors (e.g. user cancelled) */
+      })
+      .then(function () {
+        pushState.busy = false;
+        refreshPushUI();
+      });
+  }
+
+  function unsubscribeFromPush() {
+    if (pushState.busy || !("serviceWorker" in navigator)) return;
+    pushState.busy = true;
+    refreshPushUI();
+
+    navigator.serviceWorker.ready
+      .then(function (reg) {
+        return reg.pushManager.getSubscription();
+      })
+      .then(function (sub) {
+        if (!sub) {
+          pushState.subscribed = false;
+          return;
+        }
+        var endpoint = sub.endpoint;
+        return sub
+          .unsubscribe()
+          .catch(function () {})
+          .then(function () {
+            return fetch("/push/unsubscribe", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ endpoint: endpoint }),
+            });
+          })
+          .then(function () {
+            pushState.subscribed = false;
+            setPushBannerDismissed();
+          });
+      })
+      .catch(function () {
+        /* ignore unsubscribe errors */
+      })
+      .then(function () {
+        pushState.busy = false;
+        refreshPushUI();
+      });
+  }
+
+  function togglePushNotifications() {
+    var openMenus = document.querySelectorAll("details.nav-more[open]");
+    for (var i = 0; i < openMenus.length; i++) {
+      openMenus[i].removeAttribute("open");
+    }
+    if (pushState.subscribed) {
+      unsubscribeFromPush();
+    } else {
+      subscribeToPush();
     }
   }
 
@@ -131,6 +370,7 @@
   }
 
   refreshPwaInstallUI();
+  initPushNotifications();
 
   function clampInt(val, input) {
     var minAttr = input.getAttribute("min");
@@ -449,6 +689,22 @@
     if (pwaDismissBtn) {
       setPwaBannerDismissed();
       refreshPwaInstallUI();
+      return;
+    }
+    var pushEnableBtn = e.target.closest("[data-push-enable]");
+    if (pushEnableBtn) {
+      subscribeToPush();
+      return;
+    }
+    var pushToggleBtn = e.target.closest("[data-push-toggle]");
+    if (pushToggleBtn) {
+      togglePushNotifications();
+      return;
+    }
+    var pushDismissBtn = e.target.closest("[data-push-dismiss]");
+    if (pushDismissBtn) {
+      setPushBannerDismissed();
+      refreshPushUI();
       return;
     }
     var pwaCloseBtn = e.target.closest("[data-pwa-dialog-close]");
