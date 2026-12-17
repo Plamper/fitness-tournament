@@ -509,6 +509,18 @@ pub fn build_winner_copy(
     }
 }
 
+pub fn build_wrapped_launch_copy(title: &str, slug: &str, is_test: bool) -> NotificationCopy {
+    let prefix = if is_test { "[Test] " } else { "" };
+    NotificationCopy {
+        title: format!("{prefix}{title} is ready!"),
+        body: "Tap to unwrap your tournament highlights, top exercises, streaks & squad awards."
+            .to_string(),
+        url: format!("/wrapped/{slug}"),
+        tag: format!("ft-wrapped-{slug}"),
+        urgency: "normal",
+    }
+}
+
 // ---------------------------------------------------------------------------
 // D1 Subscription Helpers
 // ---------------------------------------------------------------------------
@@ -1112,5 +1124,13 @@ mod tests {
         );
         assert!(tie_win.body.contains("Oliver"));
         assert!(tie_win.body.contains("640"));
+
+        let live_wrapped = build_wrapped_launch_copy("2026 Wrapped", "2026-wrapped", false);
+        assert_eq!(live_wrapped.title, "2026 Wrapped is ready!");
+        assert_eq!(live_wrapped.url, "/wrapped/2026-wrapped");
+
+        let test_wrapped = build_wrapped_launch_copy("2026 Wrapped", "test-2026-wrapped", true);
+        assert!(test_wrapped.title.starts_with("[Test] "));
+        assert_eq!(test_wrapped.url, "/wrapped/test-2026-wrapped");
     }
 }

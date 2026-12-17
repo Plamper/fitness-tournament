@@ -3,19 +3,25 @@ use crate::cron::{
     run_daily_win_for_date, run_streak_rollover_for_date, sync_latest_rollover_streak_after,
 };
 use crate::db::{
-    fmt_rounded, is_valid_ymd, list_athletes, load_scoring_config, now_utc_iso, opt_str_js,
-    today_berlin, yesterday_berlin, AthleteRow, QuestRow,
+    fmt_rounded, format_berlin_datetime, is_valid_ymd, list_athletes, load_scoring_config,
+    now_utc_iso, opt_str_js, today_berlin, yesterday_berlin, AthleteRow, QuestRow,
 };
 use crate::kanidm_admin::{
     derive_kanidm_username, is_provisioner_configured, is_valid_username, provision_player,
     validate_email,
 };
 use crate::push::{
-    build_streak_reminder_copy, build_winner_copy, enqueue_push_jobs,
-    list_subscriptions_for_athlete, load_vapid_config, PushJob,
+    build_streak_reminder_copy, build_winner_copy, build_wrapped_launch_copy, enqueue_push_jobs,
+    list_subscriptions_for_athlete, list_subscriptions_for_athletes, load_vapid_config, PushJob,
 };
 use crate::routes::{render_error, render_html, NavContext};
+use crate::wrapped::{
+    create_wrapped_edition, delete_wrapped_edition, format_period_label, list_wrapped_editions,
+    load_earliest_log_date, load_edition_by_id, regenerate_wrapped_edition,
+    set_wrapped_edition_status,
+};
 use askama::Template;
+use chrono::{Datelike, Duration, NaiveDate};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use wasm_bindgen::JsValue;
@@ -45,6 +51,17 @@ pub struct PushSubscriberView {
     pub athlete_id: i64,
     pub display_name: String,
     pub device_count: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct WrappedEditionAdminView {
+    pub id: i64,
+    pub slug: String,
+    pub title: String,
+    pub period_label: String,
+    pub status: String,
+    pub generated_at_short: String,
+    pub athlete_count: i64,
 }
 
 #[derive(Clone)]
@@ -100,6 +117,15 @@ struct AdminTemplate {
     push_subscribers: Vec<PushSubscriberView>,
     push_total_devices: usize,
     default_push_athlete_id: i64,
+    wrapped_editions: Vec<WrappedEditionAdminView>,
+    wrapped_live_title: Option<String>,
+    wrapped_test_title: Option<String>,
+    wrapped_default_title: String,
+    wrapped_default_start: String,
+    wrapped_default_end: String,
+    wrapped_preset_30d: String,
+    wrapped_preset_90d: String,
+    wrapped_preset_all: String,
     is_dev_mode: bool,
     site_origin: String,
     flash_msg: Option<String>,
@@ -211,6 +237,45 @@ async fn render_admin(
         .or_else(|| push_subscribers.first().map(|s| s.athlete_id))
         .unwrap_or(0);
 
+    let today_str = today_berlin();
+    let today_nd = NaiveDate::parse_from_str(&today_str, "%Y-%m-%d")
+        .unwrap_or_else(|_| NaiveDate::from_ymd_opt(2026, 12, 17).unwrap());
+    let wrapped_default_title = format!("{} Wrapped", today_nd.year());
+    let wrapped_default_start = format!("{}-01-01", today_nd.year());
+    let wrapped_preset_30d = (today_nd - Duration::days(29))
+        .format("%Y-%m-%d")
+        .to_string();
+    let wrapped_preset_90d = (today_nd - Duration::days(89))
+        .format("%Y-%m-%d")
+        .to_string();
+    let wrapped_preset_all = load_earliest_log_date(db)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| wrapped_default_start.clone());
+
+    let raw_wrapped = list_wrapped_editions(db).await.unwrap_or_default();
+    let wrapped_live_title = raw_wrapped
+        .iter()
+        .find(|e| e.status == "live")
+        .map(|e| e.title.clone());
+    let wrapped_test_title = raw_wrapped
+        .iter()
+        .find(|e| e.status == "test")
+        .map(|e| e.title.clone());
+    let wrapped_editions: Vec<WrappedEditionAdminView> = raw_wrapped
+        .into_iter()
+        .map(|e| WrappedEditionAdminView {
+            id: e.id,
+            slug: e.slug,
+            title: e.title,
+            period_label: format_period_label(&e.period_start, &e.period_end),
+            status: e.status,
+            generated_at_short: format_berlin_datetime(&e.generated_at),
+            athlete_count: e.athlete_count,
+        })
+        .collect();
+
     let nav = NavContext::load_for_user(db, user, "admin", None).await?;
     let tpl = AdminTemplate {
         nav,
@@ -219,12 +284,21 @@ async fn render_admin(
         quests,
         rollovers,
         default_rollover_date: yesterday_berlin(),
-        default_win_date: today_berlin(),
+        default_win_date: today_str.clone(),
         kanidm_onboard_ready: ctx.kanidm_onboard_ready,
         push_vapid_ready: ctx.push_vapid_ready,
         push_subscribers,
         push_total_devices,
         default_push_athlete_id,
+        wrapped_editions,
+        wrapped_live_title,
+        wrapped_test_title,
+        wrapped_default_title,
+        wrapped_default_start,
+        wrapped_default_end: today_str,
+        wrapped_preset_30d,
+        wrapped_preset_90d,
+        wrapped_preset_all,
         is_dev_mode: ctx.is_dev_mode,
         site_origin: ctx.site_origin.clone(),
         flash_msg,
@@ -1052,6 +1126,390 @@ pub async fn post_admin_test_push(
             .await
         }
     }
+}
+
+async fn enqueue_wrapped_live_push(
+    env: &Env,
+    db: &D1Database,
+    title: &str,
+    slug: &str,
+) -> std::result::Result<usize, String> {
+    if load_vapid_config(env).is_none() {
+        return Ok(0);
+    }
+    let active_athletes = list_athletes(db, true)
+        .await
+        .map_err(|e| format!("Failed to load athletes: {e}"))?;
+    let ids: Vec<i64> = active_athletes.iter().map(|a| a.id).collect();
+    let subs = list_subscriptions_for_athletes(db, &ids)
+        .await
+        .map_err(|e| format!("Failed to load subscriptions: {e}"))?;
+    if subs.is_empty() {
+        return Ok(0);
+    }
+    let copy = build_wrapped_launch_copy(title, slug, false);
+    let jobs: Vec<PushJob> = subs
+        .into_iter()
+        .map(|sub| PushJob {
+            subscription_id: sub.id,
+            athlete_id: sub.athlete_id,
+            endpoint: sub.endpoint,
+            p256dh: sub.p256dh,
+            auth: sub.auth,
+            title: copy.title.clone(),
+            body: copy.body.clone(),
+            url: copy.url.clone(),
+            tag: copy.tag.clone(),
+            ttl_secs: 24 * 3600,
+            urgency: copy.urgency.to_string(),
+        })
+        .collect();
+    enqueue_push_jobs(env, jobs)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn post_admin_create_wrapped(
+    mut req: Request,
+    env: &Env,
+    db: &D1Database,
+    user: &AuthUser,
+) -> Result<Response> {
+    if let Err(resp) = require_organizer(user) {
+        return Ok(resp);
+    }
+    let ctx = AdminRenderCtx::from_req(&req, env);
+    let body = req.text().await?;
+    let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
+        .into_owned()
+        .collect();
+
+    let title = form
+        .get("title")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Tournament Wrapped");
+    let subtitle = form
+        .get("subtitle")
+        .map(|s| s.trim())
+        .unwrap_or("Your tournament review in points, streaks & PRs");
+    let period_start = form.get("period_start").map(|s| s.trim()).unwrap_or("");
+    let period_end = form.get("period_end").map(|s| s.trim()).unwrap_or("");
+    let mode = form.get("mode").map(String::as_str).unwrap_or("test");
+    let status = if mode == "live" { "live" } else { "test" };
+    let send_push = status == "live" && form.get("send_push").map(|v| v == "1").unwrap_or(false);
+
+    if !is_valid_ymd(period_start) || !is_valid_ymd(period_end) {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some("Invalid start or end date (expected YYYY-MM-DD).".into()),
+            "error",
+        )
+        .await;
+    }
+    if period_start > period_end {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some("Period start date must be on or before period end date.".into()),
+            "error",
+        )
+        .await;
+    }
+
+    let (_id, slug, athlete_count) = create_wrapped_edition(
+        db,
+        title,
+        subtitle,
+        period_start,
+        period_end,
+        status,
+        Some(user.sub.as_str()),
+    )
+    .await?;
+
+    let mut msg = if status == "live" {
+        format!(
+            "Published \"{title}\" LIVE ({period_start} – {period_end}, {athlete_count} athlete snapshots). Homepage banner is now active for all players (/wrapped/{slug})."
+        )
+    } else {
+        format!(
+            "Triggered TEST PREVIEW \"{title}\" ({period_start} – {period_end}, {athlete_count} athlete snapshots). Organizer-only test banner is now active on / (/wrapped/{slug})."
+        )
+    };
+
+    if send_push {
+        match enqueue_wrapped_live_push(env, db, title, &slug).await {
+            Ok(n) if n > 0 => msg.push_str(&format!(" Queued {n} launch push notification(s).")),
+            Ok(_) => msg.push_str(" No subscribed devices to notify."),
+            Err(err) => msg.push_str(&format!(" Push notification error: {err}.")),
+        }
+    }
+
+    render_admin(&ctx, db, user, Some(msg), "ok").await
+}
+
+pub async fn post_admin_regenerate_wrapped(
+    req: &Request,
+    env: &Env,
+    db: &D1Database,
+    user: &AuthUser,
+    id_str: &str,
+) -> Result<Response> {
+    if let Err(resp) = require_organizer(user) {
+        return Ok(resp);
+    }
+    let ctx = AdminRenderCtx::from_req(req, env);
+    let Ok(edition_id) = id_str.parse::<i64>() else {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some("Invalid wrapped edition ID.".into()),
+            "error",
+        )
+        .await;
+    };
+
+    match regenerate_wrapped_edition(db, edition_id).await? {
+        Some(count) => {
+            render_admin(
+                &ctx,
+                db,
+                user,
+                Some(format!(
+                    "Regenerated wrapped snapshots for edition #{edition_id} ({count} athletes)."
+                )),
+                "ok",
+            )
+            .await
+        }
+        None => {
+            render_admin(
+                &ctx,
+                db,
+                user,
+                Some("Wrapped edition not found.".into()),
+                "error",
+            )
+            .await
+        }
+    }
+}
+
+pub async fn post_admin_wrapped_status(
+    mut req: Request,
+    env: &Env,
+    db: &D1Database,
+    user: &AuthUser,
+    id_str: &str,
+) -> Result<Response> {
+    if let Err(resp) = require_organizer(user) {
+        return Ok(resp);
+    }
+    let ctx = AdminRenderCtx::from_req(&req, env);
+    let Ok(edition_id) = id_str.parse::<i64>() else {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some("Invalid wrapped edition ID.".into()),
+            "error",
+        )
+        .await;
+    };
+
+    let body = req.text().await?;
+    let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
+        .into_owned()
+        .collect();
+    let new_status = form.get("status").map(String::as_str).unwrap_or("");
+    let send_push =
+        new_status == "live" && form.get("send_push").map(|v| v == "1").unwrap_or(false);
+
+    let Some(updated) = set_wrapped_edition_status(db, edition_id, new_status).await? else {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some("Wrapped edition not found or invalid status.".into()),
+            "error",
+        )
+        .await;
+    };
+
+    let mut msg = match updated.status.as_str() {
+        "live" => format!(
+            "Published \"{}\" LIVE — homepage banner is now visible to all players.",
+            updated.title
+        ),
+        "test" => format!(
+            "Moved \"{}\" to TEST PREVIEW — organizer-only banner active on /.",
+            updated.title
+        ),
+        _ => format!(
+            "Archived \"{}\" — homepage banner hidden (still accessible via /wrapped/{}).",
+            updated.title, updated.slug
+        ),
+    };
+
+    if send_push {
+        match enqueue_wrapped_live_push(env, db, &updated.title, &updated.slug).await {
+            Ok(n) if n > 0 => msg.push_str(&format!(" Queued {n} launch push notification(s).")),
+            Ok(_) => msg.push_str(" No subscribed devices to notify."),
+            Err(err) => msg.push_str(&format!(" Push notification error: {err}.")),
+        }
+    }
+
+    render_admin(&ctx, db, user, Some(msg), "ok").await
+}
+
+pub async fn post_admin_wrapped_test_push(
+    req: &Request,
+    env: &Env,
+    db: &D1Database,
+    user: &AuthUser,
+    id_str: &str,
+) -> Result<Response> {
+    if let Err(resp) = require_organizer(user) {
+        return Ok(resp);
+    }
+    let ctx = AdminRenderCtx::from_req(req, env);
+    if load_vapid_config(env).is_none() {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some("VAPID secrets are not configured.".into()),
+            "error",
+        )
+        .await;
+    }
+    let Ok(edition_id) = id_str.parse::<i64>() else {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some("Invalid wrapped edition ID.".into()),
+            "error",
+        )
+        .await;
+    };
+    let Some(ed) = load_edition_by_id(db, edition_id).await? else {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some("Wrapped edition not found.".into()),
+            "error",
+        )
+        .await;
+    };
+    let Some(my_athlete) = user.athlete.as_ref() else {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some(
+                "Link your organizer account to an athlete profile to receive a test push.".into(),
+            ),
+            "error",
+        )
+        .await;
+    };
+    let subs = list_subscriptions_for_athlete(db, my_athlete.id).await?;
+    if subs.is_empty() {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some(format!(
+                "{} has no active browser push subscriptions yet.",
+                my_athlete.display_name
+            )),
+            "error",
+        )
+        .await;
+    }
+
+    let copy = build_wrapped_launch_copy(&ed.title, &ed.slug, true);
+    let jobs: Vec<PushJob> = subs
+        .into_iter()
+        .map(|sub| PushJob {
+            subscription_id: sub.id,
+            athlete_id: sub.athlete_id,
+            endpoint: sub.endpoint,
+            p256dh: sub.p256dh,
+            auth: sub.auth,
+            title: copy.title.clone(),
+            body: copy.body.clone(),
+            url: copy.url.clone(),
+            tag: format!("ft-test-wrapped-{}", ed.id),
+            ttl_secs: 300,
+            urgency: copy.urgency.to_string(),
+        })
+        .collect();
+
+    match enqueue_push_jobs(env, jobs).await {
+        Ok(n) => {
+            render_admin(
+                &ctx,
+                db,
+                user,
+                Some(format!(
+                    "Queued {n} test Wrapped push notification(s) to {} for \"{}\".",
+                    my_athlete.display_name, ed.title
+                )),
+                "ok",
+            )
+            .await
+        }
+        Err(err) => {
+            render_admin(
+                &ctx,
+                db,
+                user,
+                Some(format!("Failed to enqueue test Wrapped push: {err}")),
+                "error",
+            )
+            .await
+        }
+    }
+}
+
+pub async fn post_admin_delete_wrapped(
+    req: &Request,
+    env: &Env,
+    db: &D1Database,
+    user: &AuthUser,
+    id_str: &str,
+) -> Result<Response> {
+    if let Err(resp) = require_organizer(user) {
+        return Ok(resp);
+    }
+    let ctx = AdminRenderCtx::from_req(req, env);
+    let Ok(edition_id) = id_str.parse::<i64>() else {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some("Invalid wrapped edition ID.".into()),
+            "error",
+        )
+        .await;
+    };
+    delete_wrapped_edition(db, edition_id).await?;
+    render_admin(
+        &ctx,
+        db,
+        user,
+        Some(format!("Deleted wrapped edition #{edition_id}.")),
+        "ok",
+    )
+    .await
 }
 
 pub async fn get_export_json(db: &D1Database, user: &AuthUser) -> Result<Response> {

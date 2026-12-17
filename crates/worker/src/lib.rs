@@ -310,6 +310,33 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
         (Method::Post, "/admin/push/test") => {
             routes::admin::post_admin_test_push(req, &env, &db, &user).await
         }
+        (Method::Post, "/admin/wrapped") => {
+            routes::admin::post_admin_create_wrapped(req, &env, &db, &user).await
+        }
+        (Method::Post, p) if p.starts_with("/admin/wrapped/") && p.ends_with("/regenerate") => {
+            let id_str = p
+                .trim_start_matches("/admin/wrapped/")
+                .trim_end_matches("/regenerate");
+            routes::admin::post_admin_regenerate_wrapped(&req, &env, &db, &user, id_str).await
+        }
+        (Method::Post, p) if p.starts_with("/admin/wrapped/") && p.ends_with("/status") => {
+            let id_str = p
+                .trim_start_matches("/admin/wrapped/")
+                .trim_end_matches("/status");
+            routes::admin::post_admin_wrapped_status(req, &env, &db, &user, id_str).await
+        }
+        (Method::Post, p) if p.starts_with("/admin/wrapped/") && p.ends_with("/test-push") => {
+            let id_str = p
+                .trim_start_matches("/admin/wrapped/")
+                .trim_end_matches("/test-push");
+            routes::admin::post_admin_wrapped_test_push(&req, &env, &db, &user, id_str).await
+        }
+        (Method::Post, p) if p.starts_with("/admin/wrapped/") && p.ends_with("/delete") => {
+            let id_str = p
+                .trim_start_matches("/admin/wrapped/")
+                .trim_end_matches("/delete");
+            routes::admin::post_admin_delete_wrapped(&req, &env, &db, &user, id_str).await
+        }
         (Method::Get, "/admin/export.json") => routes::admin::get_export_json(&db, &user).await,
 
         _ => render_error(

@@ -71,6 +71,165 @@
   </details>
 </div>
 
+<div class="card">
+  <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.75rem;">
+    <div class="card-title" style="margin-bottom: 0;">Wrapped Review (Trigger &amp; Test Preview)</div>
+    <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;">
+      {% match wrapped_live_title %}
+        {% when Some with (t) %}<span class="badge badge-ok">live: {{ t }}</span>{% when None %}{% endmatch %}
+      {% match wrapped_test_title %}
+        {% when Some with (t) %}<span class="badge badge-accent">test preview: {{ t }}</span>{% when None %}{% endmatch %}
+      {% if wrapped_live_title.is_none() && wrapped_test_title.is_none() %}
+        <span class="badge">no active banner</span>
+      {% endif %}
+    </div>
+  </div>
+  <p style="font-size: 0.86rem; color: var(--fg-muted); margin-bottom: 0.85rem;">
+    Generate a Spotify Wrapped–style period recap with frozen per-athlete snapshots. Use <strong>Trigger Test Preview</strong> to verify the homepage banner and preview every athlete&rsquo;s slides privately (organizers only) before clicking <strong>Publish Live</strong>.
+  </p>
+
+  <div style="display: flex; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 0.8rem;">
+    <button type="button" class="btn btn-sm btn-ghost"
+            data-wrapped-preset-start="{{ wrapped_default_start }}"
+            data-wrapped-preset-end="{{ wrapped_default_end }}"
+            data-wrapped-preset-title="{{ wrapped_default_title }}">This Year (YTD)</button>
+    <button type="button" class="btn btn-sm btn-ghost"
+            data-wrapped-preset-start="{{ wrapped_preset_30d }}"
+            data-wrapped-preset-end="{{ wrapped_default_end }}"
+            data-wrapped-preset-title="30-Day Wrapped">Last 30 Days</button>
+    <button type="button" class="btn btn-sm btn-ghost"
+            data-wrapped-preset-start="{{ wrapped_preset_90d }}"
+            data-wrapped-preset-end="{{ wrapped_default_end }}"
+            data-wrapped-preset-title="90-Day Wrapped">Last 90 Days</button>
+    <button type="button" class="btn btn-sm btn-ghost"
+            data-wrapped-preset-start="{{ wrapped_preset_all }}"
+            data-wrapped-preset-end="{{ wrapped_default_end }}"
+            data-wrapped-preset-title="All-Time Wrapped">All Time</button>
+  </div>
+
+  <form method="post" action="/admin/wrapped" style="display: flex; flex-direction: column; gap: 0.75rem;">
+    <div class="form-grid">
+      <div class="field">
+        <label for="wr_title">Title</label>
+        <input id="wr_title" name="title" type="text" required value="{{ wrapped_default_title }}" placeholder="e.g. 2026 Wrapped">
+      </div>
+      <div class="field">
+        <label for="wr_subtitle">Banner Subtitle</label>
+        <input id="wr_subtitle" name="subtitle" type="text" value="Your tournament review in points, streaks &amp; PRs">
+      </div>
+      <div class="field">
+        <label for="wr_start">Period Start</label>
+        <input id="wr_start" name="period_start" type="date" required value="{{ wrapped_default_start }}">
+      </div>
+      <div class="field">
+        <label for="wr_end">Period End</label>
+        <input id="wr_end" name="period_end" type="date" required value="{{ wrapped_default_end }}">
+      </div>
+    </div>
+    {% if push_vapid_ready %}
+    <label class="mod-pill" style="width: fit-content;">
+      <input type="checkbox" name="send_push" value="1">
+      <span>Also send PWA push notification to subscribed athletes (Publish Live only)</span>
+    </label>
+    {% endif %}
+    <div style="display: flex; gap: 0.55rem; flex-wrap: wrap;">
+      <button type="submit" name="mode" value="test" class="btn btn-ghost">Trigger Test Preview (Organizers Only)</button>
+      <button type="submit" name="mode" value="live" class="btn">Publish Live Now</button>
+    </div>
+  </form>
+
+  {% if !wrapped_editions.is_empty() %}
+  <div class="table-scroll" style="margin-top: 1rem; border-top: 1px solid var(--border-subtle); padding-top: 0.85rem;">
+    <table>
+      <thead>
+        <tr>
+          <th>Edition</th>
+          <th>Status</th>
+          <th>Generated</th>
+          <th>Preview As</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for e in wrapped_editions %}
+        <tr>
+          <td>
+            <strong>{{ e.title }}</strong><br>
+            <span class="mono" style="font-size: 0.74rem; color: var(--fg-muted);">{{ e.period_label }} · /wrapped/{{ e.slug }}</span>
+          </td>
+          <td>
+            {% if e.status == "live" %}
+              <span class="badge badge-ok">live</span>
+            {% else if e.status == "test" %}
+              <span class="badge badge-accent">test</span>
+            {% else %}
+              <span class="badge">archived</span>
+            {% endif %}
+          </td>
+          <td class="mono" style="font-size: 0.76rem; color: var(--fg-muted);">
+            {{ e.generated_at_short }}<br>
+            <span>{{ e.athlete_count }} athletes</span>
+          </td>
+          <td>
+            <form method="get" action="/wrapped/{{ e.slug }}" style="display: inline-flex; gap: 0.35rem; align-items: center;">
+              <select name="as" aria-label="Preview {{ e.title }} as athlete" style="min-width: 110px;">
+                {% for a in athletes %}
+                <option value="{{ a.id }}">{{ a.display_name }}</option>
+                {% endfor %}
+              </select>
+              <button type="submit" class="btn btn-sm btn-ghost">Open →</button>
+            </form>
+          </td>
+          <td>
+            <div style="display: flex; gap: 0.35rem; flex-wrap: wrap;">
+              <form method="post" action="/admin/wrapped/{{ e.id }}/regenerate" style="display: inline;">
+                <button type="submit" class="btn btn-sm btn-ghost" title="Recompute stats from latest logs">Regenerate</button>
+              </form>
+              {% if e.status == "test" %}
+              <form method="post" action="/admin/wrapped/{{ e.id }}/status" style="display: inline;">
+                <input type="hidden" name="status" value="live">
+                <button type="submit" class="btn btn-sm">Publish Live</button>
+              </form>
+              {% if push_vapid_ready %}
+              <form method="post" action="/admin/wrapped/{{ e.id }}/test-push" style="display: inline;">
+                <button type="submit" class="btn btn-sm btn-ghost">Test Push</button>
+              </form>
+              {% endif %}
+              <form method="post" action="/admin/wrapped/{{ e.id }}/delete" style="display: inline;">
+                <button type="submit" class="btn btn-sm btn-danger">Delete</button>
+              </form>
+              {% else if e.status == "live" %}
+              <form method="post" action="/admin/wrapped/{{ e.id }}/status" style="display: inline;">
+                <input type="hidden" name="status" value="archived">
+                <button type="submit" class="btn btn-sm btn-ghost">Archive</button>
+              </form>
+              <form method="post" action="/admin/wrapped/{{ e.id }}/status" style="display: inline;">
+                <input type="hidden" name="status" value="test">
+                <button type="submit" class="btn btn-sm btn-ghost">Move to Test</button>
+              </form>
+              {% else %}
+              <form method="post" action="/admin/wrapped/{{ e.id }}/status" style="display: inline;">
+                <input type="hidden" name="status" value="live">
+                <button type="submit" class="btn btn-sm btn-ghost">Re-Publish</button>
+              </form>
+              <form method="post" action="/admin/wrapped/{{ e.id }}/status" style="display: inline;">
+                <input type="hidden" name="status" value="test">
+                <button type="submit" class="btn btn-sm btn-ghost">Test</button>
+              </form>
+              <form method="post" action="/admin/wrapped/{{ e.id }}/delete" style="display: inline;">
+                <button type="submit" class="btn btn-sm btn-danger">Delete</button>
+              </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+
 <figure class="table-card">
   <figcaption class="table-header">
     <span>Athletes &amp; Kanidm Linking</span>
