@@ -39,6 +39,8 @@ pub struct HistoricalScoreBundle {
     /// Win-eligible points (`is_retroactive == 0`) per `tournament_date -> athlete_id`
     /// for inferring pre-import daily winners without ever rewarding retroactive edits.
     pub win_eligible_by_date: HashMap<String, HashMap<i64, f64>>,
+    /// Date-accurate points for each input log, indexed identically to the input `logs` slice.
+    pub points_per_log: Vec<f64>,
 }
 
 fn score_single_log(
@@ -70,13 +72,13 @@ pub fn score_logs_with_historical_maxes(
     scoring: &ScoringConfig,
     today_ymd: &str,
 ) -> HistoricalScoreBundle {
-    // 1. Group logs by tournament_date in ascending order
-    let mut logs_by_date: BTreeMap<&str, Vec<&CompactHistLog>> = BTreeMap::new();
-    for log in logs {
+    // 1. Group logs by tournament_date in ascending order, keeping original index
+    let mut logs_by_date: BTreeMap<&str, Vec<(usize, &CompactHistLog)>> = BTreeMap::new();
+    for (idx, log) in logs.iter().enumerate() {
         logs_by_date
             .entry(log.tournament_date.as_str())
             .or_default()
-            .push(log);
+            .push((idx, log));
     }
 
     // 2. Build chronological max_logs events by Berlin date and find earliest logged max per pair
@@ -116,6 +118,7 @@ pub fn score_logs_with_historical_maxes(
     let mut event_iter = events_by_date.into_iter().peekable();
     let mut points_by_athlete_date: HashMap<(i64, String), f64> = HashMap::new();
     let mut win_eligible_by_date: HashMap<String, HashMap<i64, f64>> = HashMap::new();
+    let mut points_per_log: Vec<f64> = vec![0.0; logs.len()];
 
     for (date, day_logs) in logs_by_date {
         let (bp_ref, sc_ref) = if date >= today_ymd {
@@ -151,9 +154,10 @@ pub fn score_logs_with_historical_maxes(
             (&hist_bp, &hist_sc)
         };
 
-        for log in day_logs {
+        for (idx, log) in day_logs {
             let pts = score_single_log(log, bp_ref, sc_ref);
             if pts > 0.0 {
+                points_per_log[idx] = pts;
                 *points_by_athlete_date
                     .entry((log.athlete_id, log.tournament_date.clone()))
                     .or_insert(0.0) += pts;
@@ -171,6 +175,7 @@ pub fn score_logs_with_historical_maxes(
     HistoricalScoreBundle {
         points_by_athlete_date,
         win_eligible_by_date,
+        points_per_log,
     }
 }
 

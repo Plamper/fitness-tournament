@@ -6,6 +6,7 @@ mod history;
 mod kanidm_admin;
 mod push;
 mod routes;
+mod wrapped;
 
 use crate::auth::{
     handle_dev_login, handle_logout, handle_oidc_callback, handle_oidc_login, is_local_dev,

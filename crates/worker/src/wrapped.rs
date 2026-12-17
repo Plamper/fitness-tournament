@@ -1,0 +1,2142 @@
+use crate::cron::is_imported_watermark_json;
+use crate::db::{
+    fmt_num, fmt_rounded, format_berlin_date, get_athlete_maxes, list_athletes,
+    load_scoring_config, now_utc_iso, opt_str_js, today_berlin, ActivityLogRow, AthleteRow,
+};
+use crate::history::{
+    compute_best_streak, load_all_max_logs, merge_rollover_snapshots,
+    score_logs_with_historical_maxes, CompactHistLog, HistoricalDaySummary, MaxLogEvent,
+};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, Timelike};
+use chrono_tz::Europe::Berlin;
+use fitness_scoring::{
+    compute_effective_reps, exercise_categories, parse_modifiers, AthleteMaxes, MovementCategory,
+    ScoringConfig,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use wasm_bindgen::JsValue;
+use worker::{D1Database, D1PreparedStatement, Result};
+
+#[derive(Debug, Clone, Deserialize)]
+#[allow(dead_code)]
+pub struct WrappedEditionRow {
+    pub id: i64,
+    pub slug: String,
+    pub title: String,
+    pub subtitle: String,
+    pub period_start: String,
+    pub period_end: String,
+    pub status: String,
+    pub group_payload_json: String,
+    pub generated_at: String,
+    pub published_at: Option<String>,
+    pub created_by_sub: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[allow(dead_code)]
+pub struct WrappedEditionSummary {
+    pub id: i64,
+    pub slug: String,
+    pub title: String,
+    pub subtitle: String,
+    pub period_start: String,
+    pub period_end: String,
+    pub status: String,
+    pub generated_at: String,
+    pub published_at: Option<String>,
+    #[serde(default)]
+    pub athlete_count: i64,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct WrappedBannerView {
+    pub edition_id: i64,
+    pub slug: String,
+    pub title: String,
+    pub subtitle: String,
+    pub period_label: String,
+    pub is_test: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PeriodBucketStat {
+    pub label: String,
+    pub points: f64,
+    pub goal_days: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TopExerciseStat {
+    pub name: String,
+    pub sets: usize,
+    pub total_reps: f64,
+    pub is_hang: bool,
+    pub points: f64,
+    pub pct_of_top: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CategoryStat {
+    pub name: String,
+    pub key: String,
+    pub points: f64,
+    pub pct: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MaxImprovementStat {
+    pub exercise: String,
+    pub start_max: f64,
+    pub end_max: f64,
+    pub delta: f64,
+    pub pct_gain: f64,
+    pub spark_points: Vec<(String, f64)>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PeakDayItem {
+    pub label: String,
+    pub summary: String,
+    pub points: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PeakDayStat {
+    pub date: String,
+    pub points: f64,
+    pub multiple_of_goal: f64,
+    pub top_items: Vec<PeakDayItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArchetypeInfo {
+    pub title: String,
+    pub badge: String,
+    pub tagline: String,
+    pub accent: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HallOfFameHighlight {
+    pub title: String,
+    pub category: String,
+    pub achieved_date: String,
+    pub result_text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PodiumEntry {
+    pub rank: usize,
+    pub athlete_id: i64,
+    pub display_name: String,
+    pub total_points: f64,
+    pub wins: usize,
+    pub goals_met: usize,
+    pub best_streak: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SuperlativeAward {
+    pub title: String,
+    pub icon: String,
+    pub winner_names: String,
+    pub metric_value: String,
+    pub subtitle: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GroupWrappedPayload {
+    pub period_start: String,
+    pub period_end: String,
+    pub period_days: usize,
+    pub daily_goal: f64,
+    pub total_points: f64,
+    pub total_sets: usize,
+    pub total_reps: f64,
+    pub total_hang_secs: f64,
+    pub total_goals_met: usize,
+    pub total_quests_claimed: usize,
+    pub active_athletes_count: usize,
+    pub podium: Vec<PodiumEntry>,
+    pub superlatives: Vec<SuperlativeAward>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AthleteWrappedPayload {
+    pub athlete_id: i64,
+    pub display_name: String,
+    pub total_points: f64,
+    pub group_points_share_pct: f64,
+    pub rank_by_points: usize,
+    pub total_sets: usize,
+    pub total_reps: f64,
+    pub total_hang_secs: f64,
+    pub active_days: usize,
+    pub goals_met: usize,
+    pub goal_hit_rate_pct: f64,
+    pub wins: usize,
+    pub best_streak: i64,
+    pub period_buckets: Vec<PeriodBucketStat>,
+    pub top_exercises: Vec<TopExerciseStat>,
+    pub categories: Vec<CategoryStat>,
+    pub weighted_sets: usize,
+    pub max_load_pct_bw: f64,
+    pub favorite_modifier: Option<String>,
+    pub favorite_modifier_sets: usize,
+    pub high_rep_bonuses: usize,
+    pub pr_count: usize,
+    pub top_improvement: Option<MaxImprovementStat>,
+    pub peak_day: Option<PeakDayStat>,
+    pub hourly_counts: Vec<usize>,
+    pub peak_hour: Option<u32>,
+    pub peak_hour_label: String,
+    pub favorite_weekday: Option<String>,
+    pub quests_claimed: usize,
+    pub quest_points: f64,
+    pub favorite_quest: Option<String>,
+    pub burpee_days: usize,
+    pub burpee_points: f64,
+    pub hof_highlights: Vec<HallOfFameHighlight>,
+    pub archetype: ArchetypeInfo,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WrappedRolloverRow {
+    pub tournament_date: String,
+    pub winner_athlete_ids: String,
+    pub winner_points: f64,
+    pub scores_snapshot_json: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WrappedHallOfFameRow {
+    pub athlete_id: i64,
+    pub category: String,
+    pub title: String,
+    pub achieved_date: String,
+    pub result_text: String,
+}
+
+#[allow(dead_code)]
+pub fn slugify_title(title: &str) -> String {
+    let mut out = String::with_capacity(title.len());
+    let mut prev_dash = false;
+    for ch in title.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    let trimmed = out.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "wrapped".to_string()
+    } else {
+        trimmed.chars().take(48).collect()
+    }
+}
+
+#[allow(dead_code)]
+pub fn format_period_label(start: &str, end: &str) -> String {
+    match (
+        NaiveDate::parse_from_str(start, "%Y-%m-%d"),
+        NaiveDate::parse_from_str(end, "%Y-%m-%d"),
+    ) {
+        (Ok(s), Ok(e)) => {
+            if s.year() == e.year() {
+                format!("{} – {}", s.format("%b %-d"), e.format("%b %-d, %Y"))
+            } else {
+                format!("{} – {}", s.format("%b %-d, %Y"), e.format("%b %-d, %Y"))
+            }
+        }
+        _ => format!("{start} – {end}"),
+    }
+}
+
+#[allow(dead_code)]
+pub fn format_duration_secs(secs: f64) -> String {
+    let total = secs.round().max(0.0) as u64;
+    if total < 60 {
+        format!("{total}s")
+    } else if total < 3600 {
+        let m = total / 60;
+        let s = total % 60;
+        if s == 0 {
+            format!("{m}m")
+        } else {
+            format!("{m}m {s}s")
+        }
+    } else {
+        let h = total / 3600;
+        let m = (total % 3600) / 60;
+        if m == 0 {
+            format!("{h}h")
+        } else {
+            format!("{h}h {m}m")
+        }
+    }
+}
+
+fn berlin_hour(iso_utc: &str) -> Option<u32> {
+    DateTime::parse_from_rfc3339(iso_utc)
+        .ok()
+        .map(|dt| dt.with_timezone(&Berlin).hour())
+}
+
+fn weekday_name(d: NaiveDate) -> &'static str {
+    match d.weekday() {
+        chrono::Weekday::Mon => "Monday",
+        chrono::Weekday::Tue => "Tuesday",
+        chrono::Weekday::Wed => "Wednesday",
+        chrono::Weekday::Thu => "Thursday",
+        chrono::Weekday::Fri => "Friday",
+        chrono::Weekday::Sat => "Saturday",
+        chrono::Weekday::Sun => "Sunday",
+    }
+}
+
+fn is_hang_exercise(name: &str) -> bool {
+    name.eq_ignore_ascii_case("Hang (sec)") || name.to_ascii_lowercase().contains("hang (sec)")
+}
+
+fn build_period_buckets(
+    start_date: NaiveDate,
+    end_date: NaiveDate,
+    day_summaries: Option<&HashMap<String, HistoricalDaySummary>>,
+) -> Vec<PeriodBucketStat> {
+    let total_days = ((end_date - start_date).num_days() + 1).max(1) as usize;
+    let spans_multiple_years = start_date.year() != end_date.year();
+
+    if total_days > 62 {
+        // Monthly buckets from start month to end month
+        let mut buckets: Vec<((i32, u32), PeriodBucketStat)> = Vec::new();
+        let mut cur_y = start_date.year();
+        let mut cur_m = start_date.month();
+        while (cur_y, cur_m) <= (end_date.year(), end_date.month()) {
+            let first = NaiveDate::from_ymd_opt(cur_y, cur_m, 1).unwrap_or(start_date);
+            let label = if spans_multiple_years {
+                first.format("%b '%y").to_string()
+            } else {
+                first.format("%b").to_string()
+            };
+            buckets.push((
+                (cur_y, cur_m),
+                PeriodBucketStat {
+                    label,
+                    points: 0.0,
+                    goal_days: 0,
+                },
+            ));
+            if cur_m == 12 {
+                cur_y += 1;
+                cur_m = 1;
+            } else {
+                cur_m += 1;
+            }
+        }
+        let idx_by_ym: HashMap<(i32, u32), usize> = buckets
+            .iter()
+            .enumerate()
+            .map(|(i, (ym, _))| (*ym, i))
+            .collect();
+        if let Some(map) = day_summaries {
+            for (d_str, s) in map {
+                if let Ok(nd) = NaiveDate::parse_from_str(d_str, "%Y-%m-%d") {
+                    if nd >= start_date && nd <= end_date {
+                        if let Some(&idx) = idx_by_ym.get(&(nd.year(), nd.month())) {
+                            buckets[idx].1.points += s.points;
+                            if s.goal_met {
+                                buckets[idx].1.goal_days += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        buckets.into_iter().map(|(_, b)| b).collect()
+    } else {
+        // Weekly buckets (7-day chunks starting at start_date)
+        let num_weeks = total_days.div_ceil(7).max(1);
+        let mut buckets: Vec<PeriodBucketStat> = (0..num_weeks)
+            .map(|w| {
+                let w_start = start_date + Duration::days((w * 7) as i64);
+                PeriodBucketStat {
+                    label: w_start.format("%-d %b").to_string(),
+                    points: 0.0,
+                    goal_days: 0,
+                }
+            })
+            .collect();
+        if let Some(map) = day_summaries {
+            for (d_str, s) in map {
+                if let Ok(nd) = NaiveDate::parse_from_str(d_str, "%Y-%m-%d") {
+                    if nd >= start_date && nd <= end_date {
+                        let offset = (nd - start_date).num_days().max(0) as usize;
+                        let idx = (offset / 7).min(buckets.len() - 1);
+                        buckets[idx].points += s.points;
+                        if s.goal_met {
+                            buckets[idx].goal_days += 1;
+                        }
+                    }
+                }
+            }
+        }
+        buckets
+    }
+}
+
+fn compute_athlete_max_progress(
+    athlete_id: i64,
+    core_names: &[String],
+    all_max_logs: &[MaxLogEvent],
+    current_maxes: &[AthleteMaxes],
+    period_start: &str,
+    period_end: &str,
+    today_str: &str,
+) -> (usize, Option<MaxImprovementStat>) {
+    let cur_map = current_maxes
+        .iter()
+        .find(|m| m.athlete_id == athlete_id)
+        .map(|m| &m.maxes);
+
+    let mut events_by_ex: HashMap<&str, Vec<(String, f64)>> = HashMap::new();
+    for ev in all_max_logs {
+        if ev.athlete_id == athlete_id && ev.max_reps > 0.0 && ev.max_reps.is_finite() {
+            let d = format_berlin_date(&ev.logged_at);
+            events_by_ex
+                .entry(ev.exercise.as_str())
+                .or_default()
+                .push((d, ev.max_reps));
+        }
+    }
+
+    let mut pr_count = 0usize;
+    let mut best_imp: Option<MaxImprovementStat> = None;
+
+    for ex in core_names {
+        let evs = events_by_ex.get(ex.as_str()).cloned().unwrap_or_default();
+
+        // Count PRs beaten during [period_start, period_end]
+        let mut running_best = 0.0_f64;
+        let mut baseline: Option<f64> = None;
+        let mut end_val: Option<f64> = None;
+        let mut spark_points: Vec<(String, f64)> = Vec::new();
+
+        for (d, val) in &evs {
+            if d.as_str() < period_start {
+                if *val > running_best {
+                    running_best = *val;
+                }
+                baseline = Some(*val);
+            } else if d.as_str() <= period_end {
+                if running_best > 0.0 && *val > running_best + 1e-6 {
+                    pr_count += 1;
+                }
+                if *val > running_best {
+                    running_best = *val;
+                }
+                if baseline.is_none() {
+                    baseline = Some(*val);
+                }
+                end_val = Some(*val);
+                spark_points.push((d.clone(), *val));
+            }
+        }
+
+        // If period extends to today or beyond and athlete_maxes has a current max, reflect it
+        if period_end >= today_str {
+            if let Some(cur) = cur_map.and_then(|m| m.get(ex)).copied().flatten() {
+                if cur > 0.0 {
+                    if end_val.is_none() {
+                        end_val = Some(cur);
+                    }
+                    if baseline.is_none() {
+                        baseline = Some(cur);
+                    }
+                }
+            }
+        }
+
+        if let (Some(start_m), Some(end_m)) = (baseline, end_val) {
+            let delta = end_m - start_m;
+            if start_m > 0.0 && delta > 1e-6 {
+                let pct_gain = (delta / start_m) * 100.0;
+                // Ensure sparkline starts at baseline if baseline came before period_start
+                let mut pts = Vec::new();
+                if spark_points
+                    .first()
+                    .map(|(_, v)| (*v - start_m).abs() > 1e-6)
+                    .unwrap_or(true)
+                {
+                    pts.push((period_start.to_string(), start_m));
+                }
+                pts.extend(spark_points);
+                if pts.len() < 2 {
+                    pts.push((period_end.to_string(), end_m));
+                }
+                let candidate = MaxImprovementStat {
+                    exercise: ex.clone(),
+                    start_max: start_m,
+                    end_max: end_m,
+                    delta,
+                    pct_gain,
+                    spark_points: pts,
+                };
+                let replace = match &best_imp {
+                    None => true,
+                    Some(prev) => {
+                        candidate.pct_gain > prev.pct_gain + 1e-6
+                            || ((candidate.pct_gain - prev.pct_gain).abs() <= 1e-6
+                                && candidate.delta > prev.delta)
+                    }
+                };
+                if replace {
+                    best_imp = Some(candidate);
+                }
+            }
+        }
+    }
+
+    (pr_count, best_imp)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pick_archetype(
+    active_days: usize,
+    total_points: f64,
+    total_sets: usize,
+    best_streak: i64,
+    goal_hit_rate_pct: f64,
+    hourly_counts: &[usize],
+    weighted_sets: usize,
+    max_load_pct_bw: f64,
+    high_rep_bonuses: usize,
+    favorite_modifier: Option<&str>,
+    favorite_modifier_sets: usize,
+    quests_claimed: usize,
+    quest_points: f64,
+    top_improvement: Option<&MaxImprovementStat>,
+    categories: &[CategoryStat],
+) -> ArchetypeInfo {
+    if active_days == 0 || total_points <= 0.0 {
+        return ArchetypeInfo {
+            title: "The Fresh Challenger".to_string(),
+            badge: "READY TO LAUNCH".to_string(),
+            tagline: "Every legendary streak starts with set number one. Your chapter is up next."
+                .to_string(),
+            accent: "violet".to_string(),
+        };
+    }
+
+    let total_timed: usize = hourly_counts.iter().sum();
+    let late_count: usize = if hourly_counts.len() == 24 {
+        hourly_counts[20..24].iter().sum::<usize>() + hourly_counts[0..2].iter().sum::<usize>()
+    } else {
+        0
+    };
+    let dawn_count: usize = if hourly_counts.len() == 24 {
+        hourly_counts[5..10].iter().sum()
+    } else {
+        0
+    };
+
+    if best_streak >= 14 || goal_hit_rate_pct >= 75.0 {
+        return ArchetypeInfo {
+            title: "The Iron Metronome".to_string(),
+            badge: "UNBREAKABLE RHYTHM".to_string(),
+            tagline: "Rain or shine, you showed up and stacked daily goals like clockwork."
+                .to_string(),
+            accent: "green".to_string(),
+        };
+    }
+
+    if total_timed >= 8 && (late_count as f64 / total_timed as f64) >= 0.42 {
+        return ArchetypeInfo {
+            title: "The 21:29 Closer".to_string(),
+            badge: "PRIME-TIME GRINDER".to_string(),
+            tagline: "When the sun goes down and the cutoff ticks closer, your engine turns on."
+                .to_string(),
+            accent: "violet".to_string(),
+        };
+    }
+
+    if total_timed >= 8 && (dawn_count as f64 / total_timed as f64) >= 0.35 {
+        return ArchetypeInfo {
+            title: "The Dawn Lifter".to_string(),
+            badge: "EARLY BIRD".to_string(),
+            tagline: "Half the squad is still asleep while you're already banking morning points."
+                .to_string(),
+            accent: "gold".to_string(),
+        };
+    }
+
+    if weighted_sets >= 12 || max_load_pct_bw >= 20.0 {
+        return ArchetypeInfo {
+            title: "The Weighted Juggernaut".to_string(),
+            badge: "EXTRA GRAVITY".to_string(),
+            tagline: "Bodyweight wasn't enough—you strapped on extra steel and kept moving."
+                .to_string(),
+            accent: "red".to_string(),
+        };
+    }
+
+    if total_sets >= 12 && high_rep_bonuses >= 5 && (high_rep_bonuses * 4 >= total_sets) {
+        return ArchetypeInfo {
+            title: "The High-Rep Machine".to_string(),
+            badge: "FATIGUE BONUS HUNTER".to_string(),
+            tagline:
+                "You live past the burn threshold—turning long sets into massive point surges."
+                    .to_string(),
+            accent: "gold".to_string(),
+        };
+    }
+
+    if total_sets >= 12
+        && favorite_modifier.is_some()
+        && favorite_modifier_sets >= 5
+        && (favorite_modifier_sets * 4 >= total_sets)
+    {
+        let mod_name = favorite_modifier.unwrap_or("Advanced");
+        return ArchetypeInfo {
+            title: "The Gravity Defier".to_string(),
+            badge: format!("{} SPECIALIST", mod_name.to_ascii_uppercase()),
+            tagline: format!(
+                "You made {mod_name} sets your signature weapon—earning multipliers the hard way."
+            ),
+            accent: "blue".to_string(),
+        };
+    }
+
+    if quests_claimed >= 4 && total_points > 0.0 && (quest_points / total_points) >= 0.28 {
+        return ArchetypeInfo {
+            title: "The Quest Hunter".to_string(),
+            badge: "BONUS TACTICIAN".to_string(),
+            tagline:
+                "You never left daily quest points on the table—playing the full tournament board."
+                    .to_string(),
+            accent: "gold".to_string(),
+        };
+    }
+
+    if let Some(imp) = top_improvement {
+        if imp.pct_gain >= 25.0 {
+            return ArchetypeInfo {
+                title: "The Rising Force".to_string(),
+                badge: "PR BREAKER".to_string(),
+                tagline: format!(
+                    "You shattered your {} max by +{}%—pure measurable progress.",
+                    imp.exercise,
+                    fmt_rounded(imp.pct_gain)
+                ),
+                accent: "green".to_string(),
+            };
+        }
+    }
+
+    let balanced = categories.len() == 4 && categories.iter().all(|c| c.pct >= 12.0);
+    if balanced {
+        return ArchetypeInfo {
+            title: "The All-Rounder".to_string(),
+            badge: "FULL-BODY ATHLETE".to_string(),
+            tagline: "Push, pull, legs, and core—you built a balanced engine with zero weak links."
+                .to_string(),
+            accent: "blue".to_string(),
+        };
+    }
+
+    let top_cat = categories
+        .iter()
+        .max_by(|a, b| a.points.total_cmp(&b.points))
+        .filter(|c| c.points > 0.0);
+    match top_cat.map(|c| c.key.as_str()) {
+        Some("push") => ArchetypeInfo {
+            title: "The Push Powerhouse".to_string(),
+            badge: "UPPER-BODY ENGINE".to_string(),
+            tagline:
+                "Pressing, dipping, and pushing the floor away—your pushing volume led the way."
+                    .to_string(),
+            accent: "gold".to_string(),
+        },
+        Some("pull") => ArchetypeInfo {
+            title: "The Bar Dominator".to_string(),
+            badge: "PULL SPECIALIST".to_string(),
+            tagline:
+                "Pull-ups, chin-ups, and dead hangs—the pull-up bar is basically your second home."
+                    .to_string(),
+            accent: "blue".to_string(),
+        },
+        Some("legs") => ArchetypeInfo {
+            title: "The Leg Engine".to_string(),
+            badge: "NEVER SKIPPED LEG DAY".to_string(),
+            tagline:
+                "While others chased upper-body reps, you built foundations from the ground up."
+                    .to_string(),
+            accent: "green".to_string(),
+        },
+        Some("core") => ArchetypeInfo {
+            title: "The Core Architect".to_string(),
+            badge: "MIDLINE STEEL".to_string(),
+            tagline: "Knee raises, leg raises, and iron control—built solidly from the center out."
+                .to_string(),
+            accent: "violet".to_string(),
+        },
+        _ => ArchetypeInfo {
+            title: "The Tournament Grinder".to_string(),
+            badge: "CONSISTENT CONTENDER".to_string(),
+            tagline: "Set after set, day after day—you kept the tournament scoreboard moving."
+                .to_string(),
+            accent: "gold".to_string(),
+        },
+    }
+}
+
+/// Pure, deterministic Wrapped aggregation engine.
+/// Reuses `history::score_logs_with_historical_maxes`, `merge_rollover_snapshots`,
+/// `compute_best_streak`, and `fitness_scoring` without duplicating any scoring math.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_wrapped_data(
+    athletes: &[AthleteRow],
+    logs: &[ActivityLogRow],
+    current_maxes: &[AthleteMaxes],
+    all_max_logs: &[MaxLogEvent],
+    rollovers: &[WrappedRolloverRow],
+    hof_entries: &[WrappedHallOfFameRow],
+    scoring: &ScoringConfig,
+    period_start: &str,
+    period_end: &str,
+    today_str: &str,
+) -> (GroupWrappedPayload, Vec<AthleteWrappedPayload>) {
+    let start_date = NaiveDate::parse_from_str(period_start, "%Y-%m-%d")
+        .unwrap_or_else(|_| NaiveDate::from_ymd_opt(2026, 1, 1).unwrap());
+    let end_date = NaiveDate::parse_from_str(period_end, "%Y-%m-%d").unwrap_or(start_date);
+    let period_days = ((end_date - start_date).num_days() + 1).max(1) as usize;
+    let daily_goal = scoring.settings.daily_goal_points;
+
+    // Filter logs strictly to [period_start, period_end]
+    let period_logs: Vec<&ActivityLogRow> = logs
+        .iter()
+        .filter(|l| {
+            l.tournament_date.as_str() >= period_start && l.tournament_date.as_str() <= period_end
+        })
+        .collect();
+
+    let compact_logs: Vec<CompactHistLog> = period_logs
+        .iter()
+        .map(|l| CompactHistLog {
+            tournament_date: l.tournament_date.clone(),
+            athlete_id: l.athlete_id,
+            entry_type: l.entry_type.clone(),
+            item_name: l.item_name.clone(),
+            reps: l.reps,
+            effective_reps: l.effective_reps,
+            is_retroactive: l.is_retroactive,
+        })
+        .collect();
+
+    let hist_bundle = score_logs_with_historical_maxes(
+        &compact_logs,
+        current_maxes,
+        all_max_logs,
+        scoring,
+        today_str,
+    );
+
+    // Authoritative rollover snapshots within [period_start, period_end]
+    let period_rollovers: Vec<&WrappedRolloverRow> = rollovers
+        .iter()
+        .filter(|r| {
+            r.tournament_date.as_str() >= period_start && r.tournament_date.as_str() <= period_end
+        })
+        .collect();
+
+    let snapshot_pairs: Vec<(String, String)> = period_rollovers
+        .iter()
+        .map(|r| (r.tournament_date.clone(), r.scores_snapshot_json.clone()))
+        .collect();
+
+    let summaries_by_aid = merge_rollover_snapshots(
+        &hist_bundle.points_by_athlete_date,
+        &snapshot_pairs,
+        daily_goal,
+    );
+
+    // Daily wins in period: authoritative rollovers + inferred pre-import past wins (non-retroactive)
+    let mut recorded_dates: HashSet<String> = HashSet::new();
+    let mut win_dates_by_aid: HashMap<i64, HashSet<String>> = HashMap::new();
+    for r in &period_rollovers {
+        let ids: Vec<i64> = serde_json::from_str(&r.winner_athlete_ids).unwrap_or_default();
+        if ids.is_empty()
+            && r.winner_points <= 0.0
+            && is_imported_watermark_json(&r.scores_snapshot_json)
+        {
+            continue;
+        }
+        recorded_dates.insert(r.tournament_date.clone());
+        for id in ids {
+            win_dates_by_aid
+                .entry(id)
+                .or_default()
+                .insert(r.tournament_date.clone());
+        }
+    }
+    for (date, scores) in &hist_bundle.win_eligible_by_date {
+        if date.as_str() >= today_str || recorded_dates.contains(date) {
+            continue;
+        }
+        let max_pts = scores.values().copied().fold(0.0_f64, f64::max);
+        if max_pts <= 0.0 {
+            continue;
+        }
+        for (&aid, &pts) in scores {
+            if (pts - max_pts).abs() < 1e-6 {
+                win_dates_by_aid
+                    .entry(aid)
+                    .or_default()
+                    .insert(date.clone());
+            }
+        }
+    }
+
+    // Group logs by athlete_id with their historically-scored points
+    let mut logs_by_aid: HashMap<i64, Vec<(&ActivityLogRow, f64)>> = HashMap::new();
+    for (idx, log) in period_logs.iter().enumerate() {
+        let pts = hist_bundle.points_per_log.get(idx).copied().unwrap_or(0.0);
+        logs_by_aid
+            .entry(log.athlete_id)
+            .or_default()
+            .push((*log, pts));
+    }
+
+    let mut hof_by_aid: HashMap<i64, Vec<HallOfFameHighlight>> = HashMap::new();
+    for h in hof_entries {
+        if h.achieved_date.as_str() >= period_start && h.achieved_date.as_str() <= period_end {
+            hof_by_aid
+                .entry(h.athlete_id)
+                .or_default()
+                .push(HallOfFameHighlight {
+                    title: h.title.clone(),
+                    category: h.category.clone(),
+                    achieved_date: h.achieved_date.clone(),
+                    result_text: h.result_text.clone(),
+                });
+        }
+    }
+
+    let core_names: Vec<String> = scoring
+        .core_exercises()
+        .into_iter()
+        .map(|e| e.name.clone())
+        .collect();
+
+    // Include all active athletes plus any inactive athletes who logged during the period
+    let target_athletes: Vec<&AthleteRow> = athletes
+        .iter()
+        .filter(|a| {
+            a.is_active == 1
+                || logs_by_aid.contains_key(&a.id)
+                || summaries_by_aid
+                    .get(&a.id)
+                    .map(|m| m.values().any(|s| s.points > 0.0))
+                    .unwrap_or(false)
+        })
+        .collect();
+
+    let mut payloads: Vec<AthleteWrappedPayload> = Vec::with_capacity(target_athletes.len());
+    let mut night_owl_counts: HashMap<i64, usize> = HashMap::new();
+
+    for athlete in &target_athletes {
+        let aid = athlete.id;
+        let dmap = summaries_by_aid.get(&aid);
+        let my_logs = logs_by_aid.get(&aid).map(Vec::as_slice).unwrap_or(&[]);
+
+        // Daily totals from authoritative summaries
+        let mut total_points = 0.0_f64;
+        let mut active_days = 0usize;
+        let mut goals_met = 0usize;
+        let mut peak_date: Option<(String, f64)> = None;
+        let mut weekday_pts: HashMap<&'static str, f64> = HashMap::new();
+
+        if let Some(map) = dmap {
+            for (d_str, summary) in map {
+                if d_str.as_str() < period_start || d_str.as_str() > period_end {
+                    continue;
+                }
+                if summary.points > 0.0 {
+                    total_points += summary.points;
+                    active_days += 1;
+                    if let Ok(nd) = NaiveDate::parse_from_str(d_str, "%Y-%m-%d") {
+                        *weekday_pts.entry(weekday_name(nd)).or_insert(0.0) += summary.points;
+                    }
+                    let is_better = match &peak_date {
+                        None => true,
+                        Some((prev_d, prev_p)) => {
+                            summary.points > *prev_p + 1e-6
+                                || ((summary.points - *prev_p).abs() <= 1e-6 && d_str < prev_d)
+                        }
+                    };
+                    if is_better {
+                        peak_date = Some((d_str.clone(), summary.points));
+                    }
+                }
+                if summary.goal_met {
+                    goals_met += 1;
+                }
+            }
+        }
+
+        let wins = win_dates_by_aid.get(&aid).map(HashSet::len).unwrap_or(0);
+        let empty_adj = HashSet::new();
+        let best_streak = compute_best_streak(dmap, &empty_adj, 0);
+        let goal_hit_rate_pct = (goals_met as f64 / period_days as f64) * 100.0;
+        let period_buckets = build_period_buckets(start_date, end_date, dmap);
+
+        let favorite_weekday = weekday_pts
+            .into_iter()
+            .max_by(|a, b| a.1.total_cmp(&b.1).then_with(|| b.0.cmp(a.0)))
+            .map(|(w, _)| w.to_string());
+
+        // Per-log breakdowns
+        let mut total_sets = 0usize;
+        let mut total_reps = 0.0_f64;
+        let mut total_hang_secs = 0.0_f64;
+        let mut weighted_sets = 0usize;
+        let mut max_load_pct_bw = 0.0_f64;
+        let mut high_rep_bonuses = 0usize;
+        let mut ex_stats: HashMap<String, (usize, f64, f64)> = HashMap::new(); // (sets, reps, pts)
+        let mut mod_counts: HashMap<String, usize> = HashMap::new();
+        let mut cat_pts: [f64; 4] = [0.0; 4]; // Push, Pull, Legs, Core
+        let mut hourly_counts = vec![0usize; 24];
+        let mut quests_claimed = 0usize;
+        let mut quest_points = 0.0_f64;
+        let mut quest_counts: HashMap<String, usize> = HashMap::new();
+        let mut burpee_days = 0usize;
+        let mut burpee_points = 0.0_f64;
+
+        for (log, pts) in my_logs {
+            // Exclude retroactive 23:55 timestamps from clock histogram
+            if log.is_retroactive == 0 {
+                if let Some(h) = berlin_hour(&log.logged_at) {
+                    hourly_counts[h as usize] += 1;
+                }
+            }
+
+            match log.entry_type.as_str() {
+                "exercise" => {
+                    total_sets += 1;
+                    if is_hang_exercise(&log.item_name) {
+                        total_hang_secs += log.reps.max(0.0);
+                    } else {
+                        total_reps += log.reps.max(0.0);
+                    }
+
+                    let entry = ex_stats
+                        .entry(log.item_name.clone())
+                        .or_insert((0, 0.0, 0.0));
+                    entry.0 += 1;
+                    entry.1 += log.reps.max(0.0);
+                    entry.2 += *pts;
+
+                    let mods = parse_modifiers(&log.modifiers);
+                    for m in &mods {
+                        if !m.eq_ignore_ascii_case("Standard") {
+                            *mod_counts.entry(m.clone()).or_insert(0) += 1;
+                        }
+                    }
+
+                    if log.added_load_pct > 1e-6 {
+                        weighted_sets += 1;
+                        let pct = log.added_load_pct * 100.0;
+                        if pct > max_load_pct_bw {
+                            max_load_pct_bw = pct;
+                        }
+                    }
+
+                    // Detect high-rep fatigue bonus via scoring crate (without duplicating math)
+                    let (no_bonus_eff, _, _, _, _, _) = compute_effective_reps(
+                        scoring,
+                        &log.item_name,
+                        log.reps,
+                        &mods,
+                        log.added_load_pct,
+                        None,
+                    );
+                    if no_bonus_eff > 0.0 && log.effective_reps > no_bonus_eff + 1e-2 {
+                        high_rep_bonuses += 1;
+                    }
+
+                    let cats = exercise_categories(scoring, &log.item_name);
+                    if !cats.is_empty() && *pts > 0.0 {
+                        let share = *pts / (cats.len() as f64);
+                        for c in cats {
+                            let idx = match c {
+                                MovementCategory::Push => 0,
+                                MovementCategory::Pull => 1,
+                                MovementCategory::Legs => 2,
+                                MovementCategory::Core => 3,
+                            };
+                            cat_pts[idx] += share;
+                        }
+                    }
+                }
+                "quest" => {
+                    quests_claimed += 1;
+                    quest_points += *pts;
+                    *quest_counts.entry(log.item_name.clone()).or_insert(0) += 1;
+                }
+                "challenge" => {
+                    burpee_days += 1;
+                    burpee_points += *pts;
+                }
+                _ => {}
+            }
+        }
+
+        // Night owl metric: 21:00..03:59 Berlin non-retroactive logs
+        let my_night_count: usize =
+            hourly_counts[21..24].iter().sum::<usize>() + hourly_counts[0..4].iter().sum::<usize>();
+        if my_night_count > 0 {
+            night_owl_counts.insert(aid, my_night_count);
+        }
+
+        let mut ex_vec: Vec<(String, usize, f64, f64)> = ex_stats
+            .into_iter()
+            .map(|(name, (sets, reps, pts))| (name, sets, reps, pts))
+            .collect();
+        ex_vec.sort_by(|a, b| {
+            b.3.total_cmp(&a.3)
+                .then_with(|| b.1.cmp(&a.1))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        let top_ex_pts = ex_vec.first().map(|e| e.3).unwrap_or(0.0).max(1.0);
+        let top_exercises: Vec<TopExerciseStat> = ex_vec
+            .into_iter()
+            .take(5)
+            .map(|(name, sets, reps, pts)| TopExerciseStat {
+                is_hang: is_hang_exercise(&name),
+                name,
+                sets,
+                total_reps: reps,
+                points: pts,
+                pct_of_top: ((pts / top_ex_pts) * 100.0).clamp(0.0, 100.0),
+            })
+            .collect();
+
+        let total_cat_pts: f64 = cat_pts.iter().sum();
+        let categories = [
+            ("Push", "push", cat_pts[0]),
+            ("Pull", "pull", cat_pts[1]),
+            ("Legs", "legs", cat_pts[2]),
+            ("Core", "core", cat_pts[3]),
+        ]
+        .into_iter()
+        .map(|(name, key, pts)| CategoryStat {
+            name: name.to_string(),
+            key: key.to_string(),
+            points: pts,
+            pct: if total_cat_pts > 0.0 {
+                (pts / total_cat_pts) * 100.0
+            } else {
+                0.0
+            },
+        })
+        .collect::<Vec<_>>();
+
+        let (favorite_modifier, favorite_modifier_sets) = mod_counts
+            .into_iter()
+            .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
+            .map(|(k, v)| (Some(k), v))
+            .unwrap_or((None, 0));
+
+        let favorite_quest = quest_counts
+            .into_iter()
+            .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
+            .map(|(k, _)| k);
+
+        let peak_hour = hourly_counts
+            .iter()
+            .enumerate()
+            .filter(|(_, &c)| c > 0)
+            .max_by(|a, b| a.1.cmp(b.1).then_with(|| a.0.cmp(&b.0)))
+            .map(|(h, _)| h as u32);
+        let peak_hour_label = match peak_hour {
+            Some(h) => format!("{h:02}:00–{:02}:00", (h + 1) % 24),
+            None => "—".to_string(),
+        };
+
+        // Peak day item breakdown
+        let peak_day = peak_date.map(|(date, pts)| {
+            let mut item_agg: BTreeMap<(String, String), (usize, f64, f64)> = BTreeMap::new();
+            for (log, log_pts) in my_logs {
+                if log.tournament_date == date {
+                    let e = item_agg
+                        .entry((log.entry_type.clone(), log.item_name.clone()))
+                        .or_insert((0, 0.0, 0.0));
+                    e.0 += 1;
+                    e.1 += log.reps.max(0.0);
+                    e.2 += *log_pts;
+                }
+            }
+            let mut items: Vec<PeakDayItem> = item_agg
+                .into_iter()
+                .map(|((etype, name), (count, reps, item_pts))| {
+                    let summary = match etype.as_str() {
+                        "quest" => format!("Quest · {} pts", fmt_rounded(item_pts)),
+                        "challenge" => format!("Challenge · {} pts", fmt_rounded(item_pts)),
+                        _ => {
+                            if is_hang_exercise(&name) {
+                                format!("{count} sets · {}s", fmt_rounded(reps))
+                            } else {
+                                format!("{count} sets · {} reps", fmt_rounded(reps))
+                            }
+                        }
+                    };
+                    PeakDayItem {
+                        label: name,
+                        summary,
+                        points: item_pts,
+                    }
+                })
+                .collect();
+            items.sort_by(|a, b| b.points.total_cmp(&a.points));
+            items.truncate(4);
+            PeakDayStat {
+                date,
+                points: pts,
+                multiple_of_goal: if daily_goal > 0.0 {
+                    pts / daily_goal
+                } else {
+                    0.0
+                },
+                top_items: items,
+            }
+        });
+
+        let (pr_count, top_improvement) = compute_athlete_max_progress(
+            aid,
+            &core_names,
+            all_max_logs,
+            current_maxes,
+            period_start,
+            period_end,
+            today_str,
+        );
+
+        let archetype = pick_archetype(
+            active_days,
+            total_points,
+            total_sets,
+            best_streak,
+            goal_hit_rate_pct,
+            &hourly_counts,
+            weighted_sets,
+            max_load_pct_bw,
+            high_rep_bonuses,
+            favorite_modifier.as_deref(),
+            favorite_modifier_sets,
+            quests_claimed,
+            quest_points,
+            top_improvement.as_ref(),
+            &categories,
+        );
+
+        payloads.push(AthleteWrappedPayload {
+            athlete_id: aid,
+            display_name: athlete.display_name.clone(),
+            total_points,
+            group_points_share_pct: 0.0, // filled below once group total is known
+            rank_by_points: 0,           // filled below
+            total_sets,
+            total_reps,
+            total_hang_secs,
+            active_days,
+            goals_met,
+            goal_hit_rate_pct,
+            wins,
+            best_streak,
+            period_buckets,
+            top_exercises,
+            categories,
+            weighted_sets,
+            max_load_pct_bw,
+            favorite_modifier,
+            favorite_modifier_sets,
+            high_rep_bonuses,
+            pr_count,
+            top_improvement,
+            peak_day,
+            hourly_counts,
+            peak_hour,
+            peak_hour_label,
+            favorite_weekday,
+            quests_claimed,
+            quest_points,
+            favorite_quest,
+            burpee_days,
+            burpee_points,
+            hof_highlights: hof_by_aid.remove(&aid).unwrap_or_default(),
+            archetype,
+        });
+    }
+
+    // Sort for ranking & podium
+    let mut rank_order: Vec<usize> = (0..payloads.len()).collect();
+    rank_order.sort_by(|&i, &j| {
+        let a = &payloads[i];
+        let b = &payloads[j];
+        b.total_points
+            .total_cmp(&a.total_points)
+            .then_with(|| b.wins.cmp(&a.wins))
+            .then_with(|| b.goals_met.cmp(&a.goals_met))
+            .then_with(|| a.athlete_id.cmp(&b.athlete_id))
+    });
+
+    let group_total_points: f64 = payloads.iter().map(|p| p.total_points).sum();
+    let group_total_sets: usize = payloads.iter().map(|p| p.total_sets).sum();
+    let group_total_reps: f64 = payloads.iter().map(|p| p.total_reps).sum();
+    let group_total_hang_secs: f64 = payloads.iter().map(|p| p.total_hang_secs).sum();
+    let group_total_goals_met: usize = payloads.iter().map(|p| p.goals_met).sum();
+    let group_total_quests: usize = payloads.iter().map(|p| p.quests_claimed).sum();
+    let active_athletes_count = payloads.iter().filter(|p| p.active_days > 0).count();
+
+    let mut podium = Vec::with_capacity(rank_order.len());
+    for (pos, &idx) in rank_order.iter().enumerate() {
+        let rank = pos + 1;
+        payloads[idx].rank_by_points = rank;
+        payloads[idx].group_points_share_pct = if group_total_points > 0.0 {
+            (payloads[idx].total_points / group_total_points) * 100.0
+        } else {
+            0.0
+        };
+        let p = &payloads[idx];
+        podium.push(PodiumEntry {
+            rank,
+            athlete_id: p.athlete_id,
+            display_name: p.display_name.clone(),
+            total_points: p.total_points,
+            wins: p.wins,
+            goals_met: p.goals_met,
+            best_streak: p.best_streak,
+        });
+    }
+
+    // Build Group Superlatives
+    let mut superlatives: Vec<SuperlativeAward> = Vec::new();
+
+    // 1. Points Champion
+    if let Some(max_pts) = payloads
+        .iter()
+        .map(|p| p.total_points)
+        .filter(|v| *v > 0.0)
+        .reduce(f64::max)
+    {
+        let winners: Vec<&str> = payloads
+            .iter()
+            .filter(|p| (p.total_points - max_pts).abs() < 1e-6)
+            .map(|p| p.display_name.as_str())
+            .collect();
+        superlatives.push(SuperlativeAward {
+            title: "Points Champion".to_string(),
+            icon: "trophy".to_string(),
+            winner_names: winners.join(" & "),
+            metric_value: format!("{} pts", fmt_rounded(max_pts)),
+            subtitle: "Highest total score across the period".to_string(),
+        });
+    }
+
+    // 2. Daily Win Leader
+    if let Some(max_wins) = payloads.iter().map(|p| p.wins).filter(|&w| w > 0).max() {
+        let winners: Vec<&str> = payloads
+            .iter()
+            .filter(|p| p.wins == max_wins)
+            .map(|p| p.display_name.as_str())
+            .collect();
+        superlatives.push(SuperlativeAward {
+            title: "Crown Collector".to_string(),
+            icon: "crown".to_string(),
+            winner_names: winners.join(" & "),
+            metric_value: format!("{max_wins} win{}", if max_wins == 1 { "" } else { "s" }),
+            subtitle: "Most official 21:30 daily victories".to_string(),
+        });
+    }
+
+    // 3. Streak Legend
+    if let Some(max_streak) = payloads
+        .iter()
+        .map(|p| p.best_streak)
+        .filter(|&s| s > 0)
+        .max()
+    {
+        let winners: Vec<&str> = payloads
+            .iter()
+            .filter(|p| p.best_streak == max_streak)
+            .map(|p| p.display_name.as_str())
+            .collect();
+        superlatives.push(SuperlativeAward {
+            title: "Streak Legend".to_string(),
+            icon: "flame".to_string(),
+            winner_names: winners.join(" & "),
+            metric_value: format!("{max_streak} days"),
+            subtitle: "Longest consecutive daily-goal streak".to_string(),
+        });
+    }
+
+    // 4. Biggest Strength Glow-Up
+    if let Some(best_gain) = payloads
+        .iter()
+        .filter_map(|p| p.top_improvement.as_ref().map(|imp| imp.pct_gain))
+        .reduce(f64::max)
+    {
+        let winners: Vec<(&str, &MaxImprovementStat)> = payloads
+            .iter()
+            .filter_map(|p| {
+                p.top_improvement
+                    .as_ref()
+                    .filter(|imp| (imp.pct_gain - best_gain).abs() < 1e-6)
+                    .map(|imp| (p.display_name.as_str(), imp))
+            })
+            .collect();
+        if let Some((_, first_imp)) = winners.first() {
+            let names = winners
+                .iter()
+                .map(|(n, _)| *n)
+                .collect::<Vec<_>>()
+                .join(" & ");
+            superlatives.push(SuperlativeAward {
+                title: "Strength Glow-Up".to_string(),
+                icon: "spark".to_string(),
+                winner_names: names,
+                metric_value: format!("+{}%", fmt_rounded(best_gain)),
+                subtitle: format!(
+                    "{}: {} → {}",
+                    first_imp.exercise,
+                    fmt_num(first_imp.start_max),
+                    fmt_num(first_imp.end_max)
+                ),
+            });
+        }
+    }
+
+    // 5. Weighted Warrior
+    if let Some(max_w) = payloads
+        .iter()
+        .map(|p| p.weighted_sets)
+        .filter(|&c| c > 0)
+        .max()
+    {
+        let winners: Vec<&str> = payloads
+            .iter()
+            .filter(|p| p.weighted_sets == max_w)
+            .map(|p| p.display_name.as_str())
+            .collect();
+        superlatives.push(SuperlativeAward {
+            title: "Weighted Warrior".to_string(),
+            icon: "weight".to_string(),
+            winner_names: winners.join(" & "),
+            metric_value: format!("{max_w} sets"),
+            subtitle: "Most weighted sets logged".to_string(),
+        });
+    }
+
+    // 6. Quest Master
+    if let Some(max_q) = payloads
+        .iter()
+        .map(|p| p.quests_claimed)
+        .filter(|&c| c > 0)
+        .max()
+    {
+        let winners: Vec<&str> = payloads
+            .iter()
+            .filter(|p| p.quests_claimed == max_q)
+            .map(|p| p.display_name.as_str())
+            .collect();
+        superlatives.push(SuperlativeAward {
+            title: "Quest Master".to_string(),
+            icon: "check".to_string(),
+            winner_names: winners.join(" & "),
+            metric_value: format!("{max_q} quests"),
+            subtitle: "Most daily quests completed".to_string(),
+        });
+    }
+
+    // 7. Night Owl
+    if let Some(&max_night) = night_owl_counts.values().max() {
+        if max_night >= 3 {
+            let winners: Vec<&str> = payloads
+                .iter()
+                .filter(|p| night_owl_counts.get(&p.athlete_id).copied().unwrap_or(0) == max_night)
+                .map(|p| p.display_name.as_str())
+                .collect();
+            superlatives.push(SuperlativeAward {
+                title: "Night Owl".to_string(),
+                icon: "moon".to_string(),
+                winner_names: winners.join(" & "),
+                metric_value: format!("{max_night} logs"),
+                subtitle: "Most activity logged after 21:00 Berlin".to_string(),
+            });
+        }
+    }
+
+    let group_payload = GroupWrappedPayload {
+        period_start: period_start.to_string(),
+        period_end: period_end.to_string(),
+        period_days,
+        daily_goal,
+        total_points: group_total_points,
+        total_sets: group_total_sets,
+        total_reps: group_total_reps,
+        total_hang_secs: group_total_hang_secs,
+        total_goals_met: group_total_goals_met,
+        total_quests_claimed: group_total_quests,
+        active_athletes_count,
+        podium,
+        superlatives,
+    };
+
+    (group_payload, payloads)
+}
+
+// ── D1 Persistence Helpers ────────────────────────────────────────────────────
+
+async fn compute_from_db(
+    db: &D1Database,
+    period_start: &str,
+    period_end: &str,
+) -> Result<(GroupWrappedPayload, Vec<AthleteWrappedPayload>)> {
+    let scoring = load_scoring_config(db).await?;
+    let athletes = list_athletes(db, false).await?;
+    let current_maxes = get_athlete_maxes(db, &athletes, &scoring).await?;
+    let all_max_logs = load_all_max_logs(db).await?;
+
+    let logs = db
+        .prepare(
+            "SELECT id, logged_at, tournament_date, athlete_id, entry_type, item_name, reps, \
+             modifiers, added_load_pct, effective_reps, created_by_sub, is_retroactive \
+             FROM activity_logs \
+             WHERE tournament_date >= ?1 AND tournament_date <= ?2 AND deleted_at IS NULL \
+             ORDER BY tournament_date ASC, logged_at ASC, id ASC",
+        )
+        .bind(&[
+            JsValue::from_str(period_start),
+            JsValue::from_str(period_end),
+        ])?
+        .all()
+        .await?
+        .results::<ActivityLogRow>()?;
+
+    let rollovers = db
+        .prepare(
+            "SELECT tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json \
+             FROM daily_rollovers \
+             WHERE tournament_date >= ?1 AND tournament_date <= ?2",
+        )
+        .bind(&[
+            JsValue::from_str(period_start),
+            JsValue::from_str(period_end),
+        ])?
+        .all()
+        .await?
+        .results::<WrappedRolloverRow>()?;
+
+    let hof_entries = db
+        .prepare(
+            "SELECT athlete_id, category, title, achieved_date, result_text \
+             FROM hall_of_fame_entries \
+             WHERE achieved_date >= ?1 AND achieved_date <= ?2 \
+             ORDER BY achieved_date ASC, id ASC",
+        )
+        .bind(&[
+            JsValue::from_str(period_start),
+            JsValue::from_str(period_end),
+        ])?
+        .all()
+        .await?
+        .results::<WrappedHallOfFameRow>()?;
+
+    let today_str = today_berlin();
+    Ok(compute_wrapped_data(
+        &athletes,
+        &logs,
+        &current_maxes,
+        &all_max_logs,
+        &rollovers,
+        &hof_entries,
+        &scoring,
+        period_start,
+        period_end,
+        &today_str,
+    ))
+}
+
+async fn ensure_unique_slug(db: &D1Database, base_slug: &str) -> Result<String> {
+    #[derive(Deserialize)]
+    struct SlugRow {
+        slug: String,
+    }
+    let existing: HashSet<String> = db
+        .prepare("SELECT slug FROM wrapped_editions")
+        .all()
+        .await?
+        .results::<SlugRow>()?
+        .into_iter()
+        .map(|r| r.slug)
+        .collect();
+
+    if !existing.contains(base_slug) {
+        return Ok(base_slug.to_string());
+    }
+    for n in 2..=999 {
+        let candidate = format!("{base_slug}-{n}");
+        if !existing.contains(&candidate) {
+            return Ok(candidate);
+        }
+    }
+    Ok(format!(
+        "{base_slug}-{}",
+        now_utc_iso().replace([':', '-'], "")
+    ))
+}
+
+#[allow(dead_code)]
+#[allow(clippy::too_many_arguments)]
+pub async fn create_wrapped_edition(
+    db: &D1Database,
+    title: &str,
+    subtitle: &str,
+    period_start: &str,
+    period_end: &str,
+    status: &str,
+    created_by_sub: Option<&str>,
+) -> Result<(i64, String, usize)> {
+    let status = match status {
+        "live" => "live",
+        "archived" => "archived",
+        _ => "test",
+    };
+    let (group_payload, athlete_payloads) = compute_from_db(db, period_start, period_end).await?;
+    let group_json = serde_json::to_string(&group_payload)
+        .map_err(|e| worker::Error::RustError(format!("Failed to serialize group wrapped: {e}")))?;
+
+    let base_slug = if status == "test" {
+        format!("test-{}", slugify_title(title))
+    } else {
+        slugify_title(title)
+    };
+    let slug = ensure_unique_slug(db, &base_slug).await?;
+    let now_iso = now_utc_iso();
+    let published_at = if status == "live" {
+        Some(now_iso.as_str())
+    } else {
+        None
+    };
+
+    // If publishing live, auto-archive any previously live edition so only 1 live banner shows.
+    if status == "live" {
+        db.prepare("UPDATE wrapped_editions SET status = 'archived' WHERE status = 'live'")
+            .run()
+            .await?;
+    }
+
+    db.prepare(
+        "INSERT INTO wrapped_editions \
+         (slug, title, subtitle, period_start, period_end, status, group_payload_json, generated_at, published_at, created_by_sub) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+    )
+    .bind(&[
+        JsValue::from_str(&slug),
+        JsValue::from_str(title),
+        JsValue::from_str(subtitle),
+        JsValue::from_str(period_start),
+        JsValue::from_str(period_end),
+        JsValue::from_str(status),
+        JsValue::from_str(&group_json),
+        JsValue::from_str(&now_iso),
+        opt_str_js(published_at),
+        opt_str_js(created_by_sub),
+    ])?
+    .run()
+    .await?;
+
+    #[derive(Deserialize)]
+    struct IdRow {
+        id: i64,
+    }
+    let edition_id = db
+        .prepare("SELECT id FROM wrapped_editions WHERE slug = ?1 LIMIT 1")
+        .bind(&[JsValue::from_str(&slug)])?
+        .all()
+        .await?
+        .results::<IdRow>()?
+        .into_iter()
+        .next()
+        .map(|r| r.id)
+        .ok_or_else(|| worker::Error::RustError("Inserted wrapped edition not found".into()))?;
+
+    let count = athlete_payloads.len();
+    write_athlete_snapshots(db, edition_id, &athlete_payloads).await?;
+    Ok((edition_id, slug, count))
+}
+
+async fn write_athlete_snapshots(
+    db: &D1Database,
+    edition_id: i64,
+    payloads: &[AthleteWrappedPayload],
+) -> Result<()> {
+    let mut stmts: Vec<D1PreparedStatement> = Vec::with_capacity(payloads.len() + 1);
+    stmts.push(
+        db.prepare("DELETE FROM wrapped_snapshots WHERE edition_id = ?1")
+            .bind(&[JsValue::from_f64(edition_id as f64)])?,
+    );
+    for p in payloads {
+        let json = serde_json::to_string(p)
+            .map_err(|e| worker::Error::RustError(format!("Snapshot serialize error: {e}")))?;
+        stmts.push(
+            db.prepare(
+                "INSERT INTO wrapped_snapshots (edition_id, athlete_id, payload_json) \
+                 VALUES (?1, ?2, ?3)",
+            )
+            .bind(&[
+                JsValue::from_f64(edition_id as f64),
+                JsValue::from_f64(p.athlete_id as f64),
+                JsValue::from_str(&json),
+            ])?,
+        );
+    }
+    db.batch(stmts).await?;
+    Ok(())
+}
+
+#[allow(dead_code)]
+pub async fn regenerate_wrapped_edition(db: &D1Database, edition_id: i64) -> Result<Option<usize>> {
+    let Some(ed) = load_edition_by_id(db, edition_id).await? else {
+        return Ok(None);
+    };
+    let (group_payload, athlete_payloads) =
+        compute_from_db(db, &ed.period_start, &ed.period_end).await?;
+    let group_json = serde_json::to_string(&group_payload)
+        .map_err(|e| worker::Error::RustError(format!("Failed to serialize group wrapped: {e}")))?;
+    let now_iso = now_utc_iso();
+
+    db.prepare(
+        "UPDATE wrapped_editions SET group_payload_json = ?1, generated_at = ?2 WHERE id = ?3",
+    )
+    .bind(&[
+        JsValue::from_str(&group_json),
+        JsValue::from_str(&now_iso),
+        JsValue::from_f64(edition_id as f64),
+    ])?
+    .run()
+    .await?;
+
+    let count = athlete_payloads.len();
+    write_athlete_snapshots(db, edition_id, &athlete_payloads).await?;
+    Ok(Some(count))
+}
+
+#[allow(dead_code)]
+pub async fn set_wrapped_edition_status(
+    db: &D1Database,
+    edition_id: i64,
+    new_status: &str,
+) -> Result<Option<WrappedEditionRow>> {
+    let status = match new_status {
+        "live" => "live",
+        "archived" => "archived",
+        "test" => "test",
+        _ => return Ok(None),
+    };
+    let Some(ed) = load_edition_by_id(db, edition_id).await? else {
+        return Ok(None);
+    };
+
+    if status == "live" {
+        db.prepare(
+            "UPDATE wrapped_editions SET status = 'archived' WHERE status = 'live' AND id != ?1",
+        )
+        .bind(&[JsValue::from_f64(edition_id as f64)])?
+        .run()
+        .await?;
+        let now_iso = now_utc_iso();
+        let pub_at = ed.published_at.as_deref().unwrap_or(&now_iso);
+        db.prepare("UPDATE wrapped_editions SET status = 'live', published_at = ?1 WHERE id = ?2")
+            .bind(&[
+                JsValue::from_str(pub_at),
+                JsValue::from_f64(edition_id as f64),
+            ])?
+            .run()
+            .await?;
+    } else {
+        db.prepare("UPDATE wrapped_editions SET status = ?1 WHERE id = ?2")
+            .bind(&[
+                JsValue::from_str(status),
+                JsValue::from_f64(edition_id as f64),
+            ])?
+            .run()
+            .await?;
+    }
+
+    load_edition_by_id(db, edition_id).await
+}
+
+#[allow(dead_code)]
+pub async fn delete_wrapped_edition(db: &D1Database, edition_id: i64) -> Result<()> {
+    db.prepare("DELETE FROM wrapped_editions WHERE id = ?1")
+        .bind(&[JsValue::from_f64(edition_id as f64)])?
+        .run()
+        .await?;
+    Ok(())
+}
+
+#[allow(dead_code)]
+pub async fn load_edition_by_id(
+    db: &D1Database,
+    edition_id: i64,
+) -> Result<Option<WrappedEditionRow>> {
+    let rows = db
+        .prepare(
+            "SELECT id, slug, title, subtitle, period_start, period_end, status, \
+             group_payload_json, generated_at, published_at, created_by_sub \
+             FROM wrapped_editions WHERE id = ?1 LIMIT 1",
+        )
+        .bind(&[JsValue::from_f64(edition_id as f64)])?
+        .all()
+        .await?
+        .results::<WrappedEditionRow>()?;
+    Ok(rows.into_iter().next())
+}
+
+#[allow(dead_code)]
+pub async fn load_edition_by_slug(
+    db: &D1Database,
+    slug: &str,
+) -> Result<Option<WrappedEditionRow>> {
+    let rows = db
+        .prepare(
+            "SELECT id, slug, title, subtitle, period_start, period_end, status, \
+             group_payload_json, generated_at, published_at, created_by_sub \
+             FROM wrapped_editions WHERE slug = ?1 LIMIT 1",
+        )
+        .bind(&[JsValue::from_str(slug)])?
+        .all()
+        .await?
+        .results::<WrappedEditionRow>()?;
+    Ok(rows.into_iter().next())
+}
+
+#[allow(dead_code)]
+pub async fn load_athlete_snapshot(
+    db: &D1Database,
+    edition_id: i64,
+    athlete_id: i64,
+) -> Result<Option<AthleteWrappedPayload>> {
+    #[derive(Deserialize)]
+    struct PayloadRow {
+        payload_json: String,
+    }
+    let row = db
+        .prepare(
+            "SELECT payload_json FROM wrapped_snapshots \
+             WHERE edition_id = ?1 AND athlete_id = ?2 LIMIT 1",
+        )
+        .bind(&[
+            JsValue::from_f64(edition_id as f64),
+            JsValue::from_f64(athlete_id as f64),
+        ])?
+        .all()
+        .await?
+        .results::<PayloadRow>()?
+        .into_iter()
+        .next();
+
+    Ok(row.and_then(|r| serde_json::from_str::<AthleteWrappedPayload>(&r.payload_json).ok()))
+}
+
+#[allow(dead_code)]
+pub async fn list_wrapped_editions(db: &D1Database) -> Result<Vec<WrappedEditionSummary>> {
+    let res = db
+        .prepare(
+            "SELECT e.id, e.slug, e.title, e.subtitle, e.period_start, e.period_end, e.status, \
+             e.generated_at, e.published_at, COUNT(s.athlete_id) AS athlete_count \
+             FROM wrapped_editions e \
+             LEFT JOIN wrapped_snapshots s ON s.edition_id = e.id \
+             GROUP BY e.id \
+             ORDER BY CASE e.status WHEN 'live' THEN 0 WHEN 'test' THEN 1 ELSE 2 END, e.id DESC",
+        )
+        .all()
+        .await;
+    match res {
+        Ok(r) => r.results::<WrappedEditionSummary>(),
+        Err(_) => Ok(vec![]),
+    }
+}
+
+#[allow(dead_code)]
+pub async fn load_homepage_banners(
+    db: &D1Database,
+    is_organizer: bool,
+) -> Result<Vec<WrappedBannerView>> {
+    #[derive(Deserialize)]
+    struct BannerRow {
+        id: i64,
+        slug: String,
+        title: String,
+        subtitle: String,
+        period_start: String,
+        period_end: String,
+        status: String,
+    }
+    let sql = if is_organizer {
+        "SELECT id, slug, title, subtitle, period_start, period_end, status \
+         FROM wrapped_editions WHERE status IN ('test', 'live') \
+         ORDER BY CASE status WHEN 'test' THEN 0 ELSE 1 END, id DESC LIMIT 2"
+    } else {
+        "SELECT id, slug, title, subtitle, period_start, period_end, status \
+         FROM wrapped_editions WHERE status = 'live' ORDER BY id DESC LIMIT 1"
+    };
+    let rows = match db.prepare(sql).all().await {
+        Ok(r) => r.results::<BannerRow>().unwrap_or_default(),
+        Err(_) => return Ok(vec![]),
+    };
+
+    // At most one 'test' banner (newest) and one 'live' banner (newest)
+    let mut seen_test = false;
+    let mut seen_live = false;
+    let mut out = Vec::new();
+    for r in rows {
+        let is_test = r.status == "test";
+        if is_test {
+            if seen_test {
+                continue;
+            }
+            seen_test = true;
+        } else {
+            if seen_live {
+                continue;
+            }
+            seen_live = true;
+        }
+        out.push(WrappedBannerView {
+            edition_id: r.id,
+            slug: r.slug,
+            title: r.title,
+            subtitle: r.subtitle,
+            period_label: format_period_label(&r.period_start, &r.period_end),
+            is_test,
+        });
+    }
+    Ok(out)
+}
+
+#[allow(dead_code)]
+pub async fn load_nav_wrapped_link(
+    db: &D1Database,
+    is_organizer: bool,
+) -> Result<Option<(String, String)>> {
+    #[derive(Deserialize)]
+    struct LinkRow {
+        slug: String,
+        title: String,
+        status: String,
+    }
+    let sql = if is_organizer {
+        "SELECT slug, title, status FROM wrapped_editions \
+         ORDER BY CASE status WHEN 'live' THEN 0 WHEN 'test' THEN 1 ELSE 2 END, id DESC LIMIT 1"
+    } else {
+        "SELECT slug, title, status FROM wrapped_editions \
+         WHERE status IN ('live', 'archived') \
+         ORDER BY CASE status WHEN 'live' THEN 0 ELSE 1 END, id DESC LIMIT 1"
+    };
+    let row = match db.prepare(sql).all().await {
+        Ok(r) => r
+            .results::<LinkRow>()
+            .ok()
+            .and_then(|v| v.into_iter().next()),
+        Err(_) => None,
+    };
+    Ok(row.map(|r| {
+        let url = format!("/wrapped/{}", r.slug);
+        let label = if r.status == "test" {
+            format!("{} (Test)", r.title)
+        } else {
+            r.title
+        };
+        (url, label)
+    }))
+}
+
+#[allow(dead_code)]
+pub async fn load_earliest_log_date(db: &D1Database) -> Result<Option<String>> {
+    #[derive(Deserialize)]
+    struct MinDateRow {
+        d: Option<String>,
+    }
+    let row = db
+        .prepare("SELECT MIN(tournament_date) AS d FROM activity_logs WHERE deleted_at IS NULL")
+        .all()
+        .await?
+        .results::<MinDateRow>()?
+        .into_iter()
+        .next();
+    Ok(row.and_then(|r| r.d))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_athlete(id: i64, name: &str) -> AthleteRow {
+        AthleteRow {
+            id,
+            display_name: name.to_string(),
+            kanidm_sub: None,
+            kanidm_username: None,
+            is_active: 1,
+            wins: 0,
+            daily_goals_met: 0,
+            current_streak: 0,
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn mk_log(
+        id: i64,
+        date: &str,
+        logged_at: &str,
+        athlete_id: i64,
+        entry_type: &str,
+        item_name: &str,
+        reps: f64,
+        modifiers: &str,
+        added_load_pct: f64,
+        effective_reps: f64,
+        is_retroactive: i64,
+    ) -> ActivityLogRow {
+        ActivityLogRow {
+            id,
+            logged_at: logged_at.to_string(),
+            tournament_date: date.to_string(),
+            athlete_id,
+            entry_type: entry_type.to_string(),
+            item_name: item_name.to_string(),
+            reps,
+            modifiers: modifiers.to_string(),
+            added_load_pct,
+            effective_reps,
+            created_by_sub: None,
+            is_retroactive,
+        }
+    }
+
+    #[test]
+    fn test_slugify_and_format_helpers() {
+        assert_eq!(slugify_title("2026 Wrapped!"), "2026-wrapped");
+        assert_eq!(slugify_title("  Q4 / Winter Recap  "), "q4-winter-recap");
+        assert_eq!(slugify_title("!!!"), "wrapped");
+        assert_eq!(
+            format_period_label("2026-01-01", "2026-12-17"),
+            "Jan 1 – Dec 17, 2026"
+        );
+        assert_eq!(
+            format_period_label("2025-11-01", "2026-01-15"),
+            "Nov 1, 2025 – Jan 15, 2026"
+        );
+        assert_eq!(format_duration_secs(45.0), "45s");
+        assert_eq!(format_duration_secs(125.0), "2m 5s");
+        assert_eq!(format_duration_secs(3660.0), "1h 1m");
+    }
+
+    #[test]
+    fn test_compute_wrapped_data_full_pipeline_and_edge_cases() {
+        let scoring = ScoringConfig::default();
+        let athletes = vec![
+            mk_athlete(1, "Seb"),
+            mk_athlete(2, "Felix"),
+            mk_athlete(3, "Newbie"),
+        ];
+        let current_maxes = vec![
+            AthleteMaxes {
+                athlete_id: 1,
+                display_name: "Seb".to_string(),
+                maxes: HashMap::from([
+                    ("Push-ups".to_string(), Some(60.0)),
+                    ("Pull-ups".to_string(), Some(20.0)),
+                    ("Dips".to_string(), Some(30.0)),
+                ]),
+            },
+            AthleteMaxes {
+                athlete_id: 2,
+                display_name: "Felix".to_string(),
+                maxes: HashMap::from([
+                    ("Push-ups".to_string(), Some(60.0)),
+                    ("Pull-ups".to_string(), Some(18.0)),
+                    ("Dips".to_string(), Some(30.0)),
+                ]),
+            },
+            AthleteMaxes {
+                athlete_id: 3,
+                display_name: "Newbie".to_string(),
+                maxes: HashMap::new(),
+            },
+        ];
+
+        // Felix improves Pull-ups from 12 -> 18 (+50% PR!) during the period
+        let max_logs = vec![
+            MaxLogEvent {
+                athlete_id: 2,
+                exercise: "Pull-ups".to_string(),
+                max_reps: 12.0,
+                logged_at: "2026-01-01T10:00:00Z".to_string(),
+            },
+            MaxLogEvent {
+                athlete_id: 2,
+                exercise: "Pull-ups".to_string(),
+                max_reps: 18.0,
+                logged_at: "2026-06-05T10:00:00Z".to_string(),
+            },
+        ];
+
+        let logs = vec![
+            // Day 1: Felix does Dips (weighted +20% BW, high-rep bonus eff_reps > no_bonus)
+            mk_log(
+                1,
+                "2026-06-01",
+                "2026-06-01T18:30:00Z", // 20:30 Berlin (CEST)
+                2,
+                "exercise",
+                "Dips",
+                20.0,
+                "Rings",
+                0.20,
+                70.0, // > 20 * 2 * (1 + 0.4) = 56 => fatigue bonus detected
+                0,
+            ),
+            // Day 1: Seb adds a retroactive 2000-pt quest — counts for points, NOT wins!
+            mk_log(
+                2,
+                "2026-06-01",
+                "2026-06-01T21:55:00Z",
+                1,
+                "quest",
+                "Backfilled Quest",
+                2000.0,
+                "Standard",
+                0.0,
+                2000.0,
+                1,
+            ),
+            // Day 2: Felix logs Hang (sec) + a Quest + Burpees
+            mk_log(
+                3,
+                "2026-06-02",
+                "2026-06-02T19:15:00Z", // 21:15 Berlin
+                2,
+                "exercise",
+                "Hang (sec)",
+                65.0,
+                "Standard",
+                0.0,
+                65.0,
+                0,
+            ),
+            mk_log(
+                4,
+                "2026-06-02",
+                "2026-06-02T19:20:00Z",
+                2,
+                "quest",
+                "Full Body Athlete",
+                500.0,
+                "Standard",
+                0.0,
+                500.0,
+                0,
+            ),
+            mk_log(
+                5,
+                "2026-06-02",
+                "2026-06-02T19:25:00Z",
+                2,
+                "challenge",
+                "100 Days of Burpees",
+                150.0,
+                "Standard",
+                0.0,
+                150.0,
+                0,
+            ),
+        ];
+
+        let hof = vec![WrappedHallOfFameRow {
+            athlete_id: 2,
+            category: "skill".to_string(),
+            title: "First Muscle-Up".to_string(),
+            achieved_date: "2026-06-02".to_string(),
+            result_text: "Strict bar muscle-up".to_string(),
+        }];
+
+        let (group, per_athlete) = compute_wrapped_data(
+            &athletes,
+            &logs,
+            &current_maxes,
+            &max_logs,
+            &[],
+            &hof,
+            &scoring,
+            "2026-06-01",
+            "2026-06-10",
+            "2026-06-20",
+        );
+
+        assert_eq!(group.period_days, 10);
+        assert_eq!(group.active_athletes_count, 2);
+        assert_eq!(group.total_sets, 2);
+        assert_eq!(group.total_hang_secs, 65.0);
+        assert_eq!(group.total_reps, 20.0); // Hang excluded from reps
+
+        let felix = per_athlete.iter().find(|p| p.athlete_id == 2).unwrap();
+        assert_eq!(felix.wins, 2); // Won both Jun 1 (Seb was retroactive) and Jun 2!
+        assert_eq!(felix.best_streak, 2);
+        assert_eq!(felix.goals_met, 2);
+        assert_eq!(felix.weighted_sets, 1);
+        assert!((felix.max_load_pct_bw - 20.0).abs() < 1e-6);
+        assert_eq!(felix.high_rep_bonuses, 1);
+        assert_eq!(felix.favorite_modifier.as_deref(), Some("Rings"));
+        assert_eq!(felix.quests_claimed, 1);
+        assert_eq!(felix.burpee_days, 1);
+        assert_eq!(felix.hof_highlights.len(), 1);
+        assert_eq!(felix.pr_count, 1);
+        let imp = felix.top_improvement.as_ref().unwrap();
+        assert_eq!(imp.exercise, "Pull-ups");
+        assert!((imp.pct_gain - 50.0).abs() < 1e-6);
+        assert_eq!(felix.hourly_counts[21], 3); // 3 logs at 21:xx Berlin on Jun 2
+        assert_eq!(felix.hourly_counts[20], 1); // 1 log at 20:30 Berlin on Jun 1
+
+        let seb = per_athlete.iter().find(|p| p.athlete_id == 1).unwrap();
+        assert_eq!(seb.wins, 0); // Retroactive quest cannot grant a win!
+        assert!((seb.total_points - 2000.0).abs() < 1e-6);
+        // Retroactive log excluded from hourly clock
+        assert_eq!(seb.hourly_counts.iter().sum::<usize>(), 0);
+
+        // Zero-log athlete renders cleanly without panics or NaNs
+        let newbie = per_athlete.iter().find(|p| p.athlete_id == 3).unwrap();
+        assert_eq!(newbie.active_days, 0);
+        assert_eq!(newbie.total_points, 0.0);
+        assert_eq!(newbie.archetype.title, "The Fresh Challenger");
+        assert!(newbie.top_exercises.is_empty());
+
+        // Superlatives populated
+        assert!(group
+            .superlatives
+            .iter()
+            .any(|s| s.title == "Strength Glow-Up" && s.winner_names == "Felix"));
+        assert!(group
+            .superlatives
+            .iter()
+            .any(|s| s.title == "Crown Collector" && s.winner_names == "Felix"));
+    }
+}
