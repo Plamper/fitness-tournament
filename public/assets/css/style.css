@@ -2389,6 +2389,37 @@ label {
   }
 }
 
+/* ── Inline Admin Log Editor ─────────────────────────────── */
+.log-edit-row {
+  background: rgba(196, 178, 138, 0.06);
+}
+
+.log-edit-row input[type="date"],
+.log-edit-row input[type="text"],
+.log-edit-row input[type="number"],
+.log-edit-row select {
+  padding: 0.24rem 0.42rem;
+  font-size: 0.82rem;
+  min-height: 30px;
+}
+
+.log-edit-mods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.28rem 0.55rem;
+}
+
+.log-edit-mod {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-family: var(--font-ui);
+  font-size: 0.76rem;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
 /* ── PWA Install & Push Opt-in Banners + iOS Helper Dialog ─ */
 .pwa-install-banner,
 .push-optin-banner {

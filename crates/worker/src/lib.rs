@@ -180,6 +180,18 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
 
         (Method::Get, "/logs") => routes::logs::get_logs(req, &db, &user).await,
         (Method::Get, "/partials/logs") => routes::logs::get_logs_partial(req, &db, &user).await,
+        (Method::Get, p) if p.starts_with("/logs/") && p.ends_with("/edit") => {
+            let id_str = p.trim_start_matches("/logs/").trim_end_matches("/edit");
+            routes::logs::get_edit_log_row(req, &db, &user, id_str).await
+        }
+        (Method::Get, p) if p.starts_with("/logs/") && p.ends_with("/row") => {
+            let id_str = p.trim_start_matches("/logs/").trim_end_matches("/row");
+            routes::logs::get_log_row(req, &db, &user, id_str).await
+        }
+        (Method::Post, p) if p.starts_with("/logs/") && p.ends_with("/update") => {
+            let id_str = p.trim_start_matches("/logs/").trim_end_matches("/update");
+            routes::logs::post_update_log(req, &db, &user, id_str).await
+        }
         (Method::Delete, p) if p.starts_with("/logs/") => {
             let id_str = p.trim_start_matches("/logs/");
             routes::logs::delete_log(req, &db, &user, id_str).await

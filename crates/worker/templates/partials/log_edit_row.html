@@ -1,0 +1,64 @@
+<tr id="log-row-{{ row.id }}" class="log-edit-row">
+  <td>
+    <input type="date" name="tournament_date" value="{{ row.tournament_date }}" max="{{ today }}" required aria-label="Tournament date">
+  </td>
+  <td>
+    <select name="athlete_id" aria-label="Athlete">
+      {% for a in athletes %}
+      <option value="{{ a.id }}" {% if a.id == row.athlete_id %}selected{% endif %}>{{ a.display_name }}</option>
+      {% endfor %}
+    </select>
+  </td>
+  <td><span class="badge">{{ row.entry_type }}</span></td>
+  <td>
+    {% if row.entry_type == "exercise" %}
+    <select name="item_name" aria-label="Exercise">
+      {% for ex in exercise_options %}
+      <option value="{{ ex }}" {% if ex.as_str() == row.item_name.as_str() %}selected{% endif %}>{{ ex }}</option>
+      {% endfor %}
+    </select>
+    {% else %}
+    <input type="text" name="item_name" value="{{ row.item_name }}" required aria-label="Item name">
+    {% endif %}
+  </td>
+  <td class="num">
+    <input type="number" name="reps" step="any" min="0.1" value="{{ row.reps_raw }}" required aria-label="Reps or points" style="width: 78px;">
+  </td>
+  <td>
+    {% if row.entry_type == "exercise" %}
+    <div class="log-edit-mods">
+      {% for mod_name in modifier_options %}
+      <label class="log-edit-mod">
+        <input type="checkbox" name="modifiers" value="{{ mod_name }}" {% if row.has_mod(mod_name) %}checked{% endif %}>
+        <span>{{ mod_name }}</span>
+      </label>
+      {% endfor %}
+    </div>
+    {% else %}
+    <span style="color: var(--fg-muted);">—</span>
+    {% endif %}
+  </td>
+  <td class="num">
+    {% if row.entry_type == "exercise" %}
+    <input type="number" name="added_load_pct" step="any" min="0" value="{{ row.load_pct_raw }}" aria-label="Added load percent" style="width: 72px;">
+    {% else %}
+    <span style="color: var(--fg-muted);">—</span>
+    {% endif %}
+  </td>
+  <td class="num" style="color: var(--fg-muted); font-size: 0.78rem;">auto</td>
+  <td class="num" style="white-space: nowrap;">
+    <button type="button" class="btn btn-sm"
+            hx-post="/logs/{{ row.id }}/update?athlete_id={{ filters.athlete_id }}&entry_type={{ filters.entry_type }}&q={{ filters.query }}&from={{ filters.from }}&to={{ filters.to }}&page={{ filters.page }}"
+            hx-include="closest tr"
+            hx-target="#logs-table-wrap"
+            hx-swap="innerHTML">
+      save
+    </button>
+    <button type="button" class="btn btn-sm btn-ghost"
+            hx-get="/logs/{{ row.id }}/row?athlete_id={{ filters.athlete_id }}&entry_type={{ filters.entry_type }}&q={{ filters.query }}&from={{ filters.from }}&to={{ filters.to }}&page={{ filters.page }}"
+            hx-target="#log-row-{{ row.id }}"
+            hx-swap="outerHTML">
+      cancel
+    </button>
+  </td>
+</tr>

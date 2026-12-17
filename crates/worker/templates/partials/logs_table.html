@@ -1,6 +1,6 @@
 {% match flash_msg %}
   {% when Some with (msg) %}
-  <div class="notice notice-ok">{{ msg }}</div>
+  <div class="notice notice-{{ flash_kind }}">{{ msg }}</div>
   {% when None %}{% endmatch %}
 
 <figure class="table-card">
@@ -30,27 +30,7 @@
         </tr>
         {% else %}
           {% for r in rows %}
-          <tr>
-            <td class="mono" style="white-space: nowrap;">{{ r.logged_at_short }}</td>
-            <td>{{ r.athlete_name }}</td>
-            <td><span class="badge">{{ r.entry_type }}</span></td>
-            <td>{{ r.item_name }}</td>
-            <td class="num">{{ r.reps_fmt }}</td>
-            <td style="font-size: 0.82rem; color: var(--fg-muted);">{{ r.modifiers }}</td>
-            <td class="num">{{ r.load_fmt }}</td>
-            <td class="num"><strong>{{ r.eff_reps_fmt }}</strong></td>
-            <td class="num">
-              {% if r.can_delete %}
-              <button type="button" class="btn btn-sm btn-danger"
-                      hx-delete="/logs/{{ r.id }}?athlete_id={{ filters.athlete_id }}&entry_type={{ filters.entry_type }}&q={{ filters.query }}&from={{ filters.from }}&to={{ filters.to }}&page={{ filters.page }}"
-                      hx-confirm="Delete this log entry?"
-                      hx-target="#logs-table-wrap"
-                      hx-swap="innerHTML">
-                undo
-              </button>
-              {% endif %}
-            </td>
-          </tr>
+          {% include "partials/log_row.html" %}
           {% endfor %}
         {% endif %}
       </tbody>

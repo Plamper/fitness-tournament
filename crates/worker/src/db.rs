@@ -261,7 +261,6 @@ pub fn berlin_date_to_retroactive_utc_iso(ymd: &str) -> String {
 
 /// Shift an existing UTC ISO-8601 timestamp onto `new_ymd` in `Europe/Berlin` while preserving
 /// its Berlin local time-of-day (falling back to 23:55:00 if the original timestamp is invalid).
-#[allow(dead_code)]
 pub fn shift_logged_at_to_berlin_date(iso_utc: &str, new_ymd: &str) -> String {
     let Ok(date) = NaiveDate::parse_from_str(new_ymd, "%Y-%m-%d") else {
         return iso_utc.to_string();
