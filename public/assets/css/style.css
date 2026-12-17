@@ -1070,7 +1070,6 @@ details.collapsible > summary {
     min-width: 0;
   }
 
-  .quick-pills,
   .streak-strip {
     flex-wrap: nowrap;
     overflow-x: auto;
@@ -1079,13 +1078,10 @@ details.collapsible > summary {
     padding-bottom: 2px;
   }
 
-  .quick-pills::-webkit-scrollbar,
   .streak-strip::-webkit-scrollbar {
     display: none;
   }
 
-  .quick-label,
-  .quick-pill,
   .streak-chip {
     flex: 0 0 auto;
   }
@@ -1150,47 +1146,6 @@ details.collapsible > summary {
   align-items: center;
   flex-wrap: wrap;
   gap: 0.5rem 1rem;
-}
-
-/* ── Quick Repeat & Preset Pills ──────────────────────── */
-.quick-pills {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem;
-  margin-bottom: 0.85rem;
-}
-
-.quick-label {
-  font-family: var(--font-mono);
-  font-size: 0.74rem;
-  color: var(--fg-muted);
-  margin-right: 0.2rem;
-}
-
-.quick-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.22rem 0.58rem;
-  border-radius: 999px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg);
-  color: var(--fg);
-  font-family: var(--font-mono);
-  font-size: 0.74rem;
-  cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
-}
-
-.quick-pill:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: rgba(196, 178, 138, 0.08);
-}
-
-.quick-pill .qp-pts {
-  color: var(--fg-faint);
 }
 
 /* ── Date Navigation ──────────────────────────────────── */

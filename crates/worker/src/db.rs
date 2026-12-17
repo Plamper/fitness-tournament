@@ -6,7 +6,7 @@ use fitness_scoring::{
     ExerciseConfig, ExerciseKind, ModifierConfig, MovementCategory, ScoringConfig, ScoringSettings,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use wasm_bindgen::JsValue;
 use worker::{D1Database, Result};
 
@@ -100,10 +100,13 @@ pub struct FeedItem {
     pub points_fmt: String,
 }
 
-#[derive(Debug, Clone)]
-pub struct QuickRepeatPill {
-    pub label: String,
-    pub query_string: String,
+#[derive(Debug, Clone, PartialEq)]
+pub struct LastSetPrefill {
+    pub exercise: String,
+    pub sets: i64,
+    pub reps: f64,
+    pub added_load_pct: f64,
+    pub modifiers: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -589,74 +592,56 @@ pub fn build_points_matrix(
     (matrix_athletes, matrix_rows)
 }
 
-pub async fn load_quick_repeat_pills(
+#[derive(Debug, Deserialize)]
+struct RecentSetRow {
+    logged_at: String,
+    item_name: String,
+    reps: f64,
+    modifiers: String,
+    added_load_pct: f64,
+}
+
+fn summarize_last_logged_set(rows: &[RecentSetRow]) -> Option<LastSetPrefill> {
+    let first = rows.first()?;
+    let mut sets = 1_i64;
+    for row in rows.iter().skip(1) {
+        if row.logged_at == first.logged_at
+            && row.item_name == first.item_name
+            && (row.reps - first.reps).abs() < 1e-6
+            && row.modifiers == first.modifiers
+            && (row.added_load_pct - first.added_load_pct).abs() < 1e-6
+        {
+            sets += 1;
+        } else {
+            break;
+        }
+    }
+    Some(LastSetPrefill {
+        exercise: first.item_name.clone(),
+        sets: sets.clamp(1, 20),
+        reps: first.reps.max(0.0),
+        added_load_pct: (first.added_load_pct * 100.0).max(0.0),
+        modifiers: parse_modifiers(&first.modifiers),
+    })
+}
+
+pub async fn load_last_logged_set(
     db: &D1Database,
     athlete_id: i64,
-) -> Result<Vec<QuickRepeatPill>> {
-    #[derive(Deserialize)]
-    struct RecentRow {
-        item_name: String,
-        reps: f64,
-        modifiers: String,
-        added_load_pct: f64,
-    }
+) -> Result<Option<LastSetPrefill>> {
     let rows = db
         .prepare(
-            "SELECT item_name, reps, modifiers, added_load_pct \
+            "SELECT logged_at, item_name, reps, modifiers, added_load_pct \
              FROM activity_logs \
              WHERE athlete_id = ?1 AND entry_type = 'exercise' AND deleted_at IS NULL \
-             ORDER BY logged_at DESC, id DESC LIMIT 40",
+             ORDER BY logged_at DESC, id DESC LIMIT 20",
         )
         .bind(&[JsValue::from_f64(athlete_id as f64)])?
         .all()
         .await?
-        .results::<RecentRow>()?;
+        .results::<RecentSetRow>()?;
 
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut pills = Vec::new();
-    for r in rows {
-        let reps_fmt = fmt_num(r.reps);
-        let load_pct_raw = (r.added_load_pct * 100.0).max(0.0);
-        let load_pct_qs = fmt_num(load_pct_raw);
-        let load_pct_label = fmt_pct_display(load_pct_raw);
-        let mods = parse_modifiers(&r.modifiers);
-        let mods_csv = mods.join(",");
-        let dedup_key = format!(
-            "{}|{}|{}|{}",
-            r.item_name, reps_fmt, mods_csv, load_pct_label
-        );
-        if !seen.insert(dedup_key) {
-            continue;
-        }
-        let mod_short = if mods_csv == "Standard" {
-            String::new()
-        } else {
-            format!("{} ", mods.join(" + "))
-        };
-        let load_short = if load_pct_raw > 1e-6 {
-            format!(" +{load_pct_label}%")
-        } else {
-            String::new()
-        };
-        let label = format!("{reps_fmt} × {mod_short}{}{load_short}", r.item_name);
-
-        let mut qs = url::form_urlencoded::Serializer::new(String::new());
-        qs.append_pair("athlete_id", &athlete_id.to_string())
-            .append_pair("exercise", &r.item_name)
-            .append_pair("sets", "1")
-            .append_pair("reps", &reps_fmt)
-            .append_pair("added_load_pct", &load_pct_qs)
-            .append_pair("modifiers", &mods_csv);
-
-        pills.push(QuickRepeatPill {
-            label,
-            query_string: qs.finish(),
-        });
-        if pills.len() >= 4 {
-            break;
-        }
-    }
-    Ok(pills)
+    Ok(summarize_last_logged_set(&rows))
 }
 
 pub async fn load_nav_daily_status(
@@ -1253,5 +1238,52 @@ mod tests {
         );
         assert!(alex_per_set.is_none());
         assert!(alex_total.is_none());
+    }
+
+    #[test]
+    fn test_summarize_last_logged_set_groups_matching_batch() {
+        assert_eq!(summarize_last_logged_set(&[]), None);
+
+        let rows = vec![
+            RecentSetRow {
+                logged_at: "2026-12-17T20:10:00Z".to_string(),
+                item_name: "Pull-ups".to_string(),
+                reps: 12.0,
+                modifiers: "Explosive, Rings".to_string(),
+                added_load_pct: 0.15,
+            },
+            RecentSetRow {
+                logged_at: "2026-12-17T20:10:00Z".to_string(),
+                item_name: "Pull-ups".to_string(),
+                reps: 12.0,
+                modifiers: "Explosive, Rings".to_string(),
+                added_load_pct: 0.15,
+            },
+            RecentSetRow {
+                logged_at: "2026-12-17T20:10:00Z".to_string(),
+                item_name: "Pull-ups".to_string(),
+                reps: 12.0,
+                modifiers: "Explosive, Rings".to_string(),
+                added_load_pct: 0.15,
+            },
+            // Earlier set should not be counted into the batch
+            RecentSetRow {
+                logged_at: "2026-12-17T19:50:00Z".to_string(),
+                item_name: "Pull-ups".to_string(),
+                reps: 12.0,
+                modifiers: "Explosive, Rings".to_string(),
+                added_load_pct: 0.15,
+            },
+        ];
+
+        let last = summarize_last_logged_set(&rows).expect("should summarize last set");
+        assert_eq!(last.exercise, "Pull-ups");
+        assert_eq!(last.sets, 3);
+        assert!((last.reps - 12.0).abs() < 1e-6);
+        assert!((last.added_load_pct - 15.0).abs() < 1e-6);
+        assert_eq!(
+            last.modifiers,
+            vec!["Explosive".to_string(), "Rings".to_string()]
+        );
     }
 }

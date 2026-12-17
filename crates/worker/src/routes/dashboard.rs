@@ -2,9 +2,9 @@ use crate::auth::AuthUser;
 use crate::db::{
     build_dashboard_data, compute_day_points_by_athlete, compute_preview, fmt_num, fmt_pct_display,
     fmt_rounded, get_athlete_maxes, get_logs_for_date, is_valid_ymd, list_athletes,
-    load_athlete_load_prefs, load_quick_repeat_pills, load_scoring_config, now_utc_iso, opt_f64_js,
+    load_athlete_load_prefs, load_last_logged_set, load_scoring_config, now_utc_iso, opt_f64_js,
     save_athlete_load_prefs, today_berlin, ActivityLogRow, AthleteLoadPrefs, AthleteRow,
-    DashboardData, NavDailyStatus, QuickRepeatPill,
+    DashboardData, LastSetPrefill, NavDailyStatus,
 };
 use crate::routes::{
     render_daily_status_oob, render_error, render_html, render_html_with_oob, NavContext,
@@ -42,7 +42,6 @@ pub struct LogFormView {
     pub core_exercises: Vec<String>,
     pub variation_exercises: Vec<String>,
     pub modifiers: Vec<(String, String)>,
-    pub quick_repeats: Vec<QuickRepeatPill>,
 }
 
 impl LogFormView {
@@ -166,13 +165,6 @@ struct SetPreviewPartial {
 }
 
 #[derive(Template)]
-#[template(path = "partials/quick_pills.html")]
-struct QuickPillsPartial {
-    quick_repeats: Vec<QuickRepeatPill>,
-    oob: bool,
-}
-
-#[derive(Template)]
 #[template(path = "partials/log_cta_oob.html")]
 struct LogCtaOobPartial {
     cta_label: String,
@@ -268,6 +260,63 @@ fn resolve_load_from_form(form: &HashMap<String, String>) -> ResolvedLoad {
     }
 }
 
+fn resolve_log_form_defaults(
+    last_set: Option<LastSetPrefill>,
+    scoring: &ScoringConfig,
+) -> (String, i64, String, f64, f64, Vec<String>) {
+    if let Some(last) = last_set {
+        let is_active_exercise = scoring
+            .exercises
+            .iter()
+            .any(|e| e.is_active && e.name == last.exercise);
+        if is_active_exercise {
+            let sets = last.sets.clamp(1, 20);
+            let reps_val = if last.reps.is_finite() && last.reps > 0.0 {
+                last.reps
+            } else {
+                10.0
+            };
+            let load_pct = if last.added_load_pct.is_finite() && last.added_load_pct > 0.0 {
+                last.added_load_pct
+            } else {
+                0.0
+            };
+            let active_mods: Vec<String> = last
+                .modifiers
+                .into_iter()
+                .filter(|m| {
+                    m != "Standard"
+                        && scoring
+                            .modifiers
+                            .iter()
+                            .any(|sm| sm.is_active && sm.name.eq_ignore_ascii_case(m))
+                })
+                .collect();
+            let mods = if active_mods.is_empty() {
+                vec!["Standard".to_string()]
+            } else {
+                active_mods
+            };
+            return (
+                last.exercise,
+                sets,
+                fmt_num(reps_val),
+                reps_val,
+                load_pct,
+                mods,
+            );
+        }
+    }
+    (
+        scoring.default_exercise_name().to_string(),
+        1,
+        "10".to_string(),
+        10.0,
+        0.0,
+        vec!["Standard".to_string()],
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_log_form_view(
     active_athletes: Vec<AthleteRow>,
@@ -280,7 +329,6 @@ fn build_log_form_view(
     added_load_pct: f64,
     saved_prefs: Option<&AthleteLoadPrefs>,
     selected_modifiers: Vec<String>,
-    quick_repeats: Vec<QuickRepeatPill>,
     scoring: &ScoringConfig,
 ) -> LogFormView {
     let is_hang = selected_exercise == "Hang (sec)";
@@ -366,7 +414,6 @@ fn build_log_form_view(
             .into_iter()
             .map(|m| (m.name.clone(), m.display_label()))
             .collect(),
-        quick_repeats,
     }
 }
 
@@ -526,22 +573,28 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
         .unwrap_or(1);
 
     let athlete_maxes = get_athlete_maxes(db, &data.active_athletes, &scoring).await?;
-    let quick_repeats = load_quick_repeat_pills(db, default_athlete_id).await?;
+    let last_set = load_last_logged_set(db, default_athlete_id).await?;
     let is_own_athlete = my_athlete_id == Some(default_athlete_id);
     let saved_prefs = if is_own_athlete {
         load_athlete_load_prefs(db, default_athlete_id).await?
     } else {
         None
     };
-    let default_exercise = scoring.default_exercise_name().to_string();
-    let default_mods = vec!["Standard".to_string()];
+    let (
+        default_exercise,
+        default_sets,
+        default_reps_str,
+        default_reps_val,
+        default_load_pct,
+        default_mods,
+    ) = resolve_log_form_defaults(last_set, &scoring);
     let preview = build_set_preview(
         db,
         default_athlete_id,
         &default_exercise,
-        1,
-        10.0,
-        0.0,
+        default_sets,
+        default_reps_val,
+        default_load_pct,
         &default_mods,
         &athlete_maxes,
         None,
@@ -555,12 +608,11 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
         user.is_organizer,
         is_own_athlete,
         default_exercise,
-        1,
-        "10".to_string(),
-        0.0,
+        default_sets,
+        default_reps_str,
+        default_load_pct,
         saved_prefs.as_ref(),
         default_mods,
-        quick_repeats,
         &scoring,
     );
 
@@ -617,26 +669,30 @@ pub async fn get_log_form_partial(
         .or_else(|| active_athletes.first().map(|a| a.id))
         .unwrap_or(1);
 
+    let last_set = load_last_logged_set(db, athlete_id).await?;
+    let (default_exercise, default_sets, default_reps, _, default_load_pct, default_mods) =
+        resolve_log_form_defaults(last_set, &scoring);
+
     let selected_exercise = params
         .get("exercise")
         .cloned()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| scoring.default_exercise_name().to_string());
+        .unwrap_or(default_exercise);
     let sets = params
         .get("sets")
         .and_then(|s| s.parse::<i64>().ok())
-        .unwrap_or(1)
+        .unwrap_or(default_sets)
         .clamp(1, 20);
     let reps = params
         .get("reps")
         .cloned()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "10".to_string());
-    let added_load_pct = parse_nonneg_f64(params.get("added_load_pct")).unwrap_or(0.0);
+        .unwrap_or(default_reps);
+    let added_load_pct = parse_nonneg_f64(params.get("added_load_pct")).unwrap_or(default_load_pct);
     let selected_modifiers = params
         .get("modifiers")
         .map(|s| parse_modifiers(s))
-        .unwrap_or_else(|| vec!["Standard".to_string()]);
+        .unwrap_or(default_mods);
 
     let is_own_athlete = user.athlete.as_ref().map(|a| a.id) == Some(athlete_id);
     let saved_prefs = if is_own_athlete {
@@ -646,7 +702,6 @@ pub async fn get_log_form_partial(
     };
 
     let athlete_maxes = get_athlete_maxes(db, &active_athletes, &scoring).await?;
-    let quick_repeats = load_quick_repeat_pills(db, athlete_id).await?;
     let reps_val = reps.parse::<f64>().unwrap_or(0.0).max(0.0);
     let preview = build_set_preview(
         db,
@@ -674,7 +729,6 @@ pub async fn get_log_form_partial(
             added_load_pct,
             saved_prefs.as_ref(),
             selected_modifiers,
-            quick_repeats,
             &scoring,
         ),
         preview,
@@ -1109,18 +1163,8 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
         &scoring,
     )
     .await?;
-    let updated_quick = load_quick_repeat_pills(db, athlete_id).await?;
 
     let mut oob = render_daily_status_oob(my_nav_status)?;
-    oob.push('\n');
-    oob.push_str(
-        &QuickPillsPartial {
-            quick_repeats: updated_quick,
-            oob: true,
-        }
-        .render()
-        .map_err(|e| worker::Error::RustError(format!("Template render error: {e}")))?,
-    );
     oob.push('\n');
     oob.push_str(&render_preview_oob_bundle(&updated_preview, true)?);
 
@@ -1296,18 +1340,8 @@ pub async fn post_undo_sets(
         &scoring,
     )
     .await?;
-    let updated_quick = load_quick_repeat_pills(db, form_athlete_id).await?;
 
     let mut oob = render_daily_status_oob(my_nav_status)?;
-    oob.push('\n');
-    oob.push_str(
-        &QuickPillsPartial {
-            quick_repeats: updated_quick,
-            oob: true,
-        }
-        .render()
-        .map_err(|e| worker::Error::RustError(format!("Template render error: {e}")))?,
-    );
     oob.push('\n');
     oob.push_str(&render_preview_oob_bundle(&updated_preview, true)?);
 
@@ -1413,7 +1447,6 @@ mod tests {
             250.0,
             Some(&prefs),
             vec!["Rings".to_string()],
-            vec![],
             &scoring,
         );
         assert!(form.is_hang);
@@ -1438,7 +1471,6 @@ mod tests {
             250.0,
             Some(&prefs),
             vec!["Standard".to_string()],
-            vec![],
             &scoring,
         );
         assert!(!other_form.is_kg_mode());
@@ -1501,5 +1533,53 @@ mod tests {
             resolve_load_from_form(&f_missing_bw),
             ResolvedLoad::MissingBodyweight
         );
+    }
+
+    #[test]
+    fn test_resolve_log_form_defaults_prefills_last_set() {
+        let scoring = ScoringConfig::default();
+
+        // No history falls back to default exercise, 1 set, 10 reps, 0% load, Standard
+        let (ex, sets, reps_str, reps_val, load_pct, mods) =
+            resolve_log_form_defaults(None, &scoring);
+        assert_eq!(ex, scoring.default_exercise_name());
+        assert_eq!(sets, 1);
+        assert_eq!(reps_str, "10");
+        assert!((reps_val - 10.0).abs() < 1e-6);
+        assert!((load_pct - 0.0).abs() < 1e-6);
+        assert_eq!(mods, vec!["Standard".to_string()]);
+
+        // Active last set prefills exercise, sets, reps, load, and active modifiers
+        let last = LastSetPrefill {
+            exercise: "Dips".to_string(),
+            sets: 3,
+            reps: 15.0,
+            added_load_pct: 20.0,
+            modifiers: vec!["Rings".to_string(), "RemovedMod".to_string()],
+        };
+        let (ex, sets, reps_str, reps_val, load_pct, mods) =
+            resolve_log_form_defaults(Some(last), &scoring);
+        assert_eq!(ex, "Dips");
+        assert_eq!(sets, 3);
+        assert_eq!(reps_str, "15");
+        assert!((reps_val - 15.0).abs() < 1e-6);
+        assert!((load_pct - 20.0).abs() < 1e-6);
+        assert_eq!(mods, vec!["Rings".to_string()]);
+
+        // Inactive or unknown exercise falls back safely to default
+        let stale = LastSetPrefill {
+            exercise: "Nonexistent Exercise".to_string(),
+            sets: 4,
+            reps: 25.0,
+            added_load_pct: 10.0,
+            modifiers: vec!["Explosive".to_string()],
+        };
+        let (ex, sets, reps_str, _, load_pct, mods) =
+            resolve_log_form_defaults(Some(stale), &scoring);
+        assert_eq!(ex, scoring.default_exercise_name());
+        assert_eq!(sets, 1);
+        assert_eq!(reps_str, "10");
+        assert!((load_pct - 0.0).abs() < 1e-6);
+        assert_eq!(mods, vec!["Standard".to_string()]);
     }
 }
