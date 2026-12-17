@@ -231,7 +231,6 @@ pub fn format_berlin_date(iso_utc: &str) -> String {
         .unwrap_or_else(|_| iso_utc.get(..10).unwrap_or(iso_utc).to_string())
 }
 
-#[allow(dead_code)]
 fn berlin_local_to_utc_iso(date: NaiveDate, time: NaiveTime) -> String {
     let naive = date.and_time(time);
     let utc_dt = match Berlin.from_local_datetime(&naive) {
@@ -252,7 +251,6 @@ fn berlin_local_to_utc_iso(date: NaiveDate, time: NaiveTime) -> String {
 
 /// Convert a past tournament date (`YYYY-MM-DD`) into a UTC ISO-8601 timestamp at 23:55:00
 /// `Europe/Berlin` so backdated logs sort cleanly at the end of that day in `/logs`.
-#[allow(dead_code)]
 pub fn berlin_date_to_retroactive_utc_iso(ymd: &str) -> String {
     let Ok(date) = NaiveDate::parse_from_str(ymd, "%Y-%m-%d") else {
         return now_utc_iso();
@@ -575,7 +573,6 @@ pub async fn get_logs_for_date(db: &D1Database, ymd: &str) -> Result<Vec<Activit
 
 /// Returns true if `tournament_date` already has an authoritative (non-placeholder) 21:30 daily
 /// win settlement in `daily_rollovers`.
-#[allow(dead_code)]
 pub async fn is_win_settled_for_date(db: &D1Database, tournament_date: &str) -> Result<bool> {
     #[derive(Deserialize)]
     struct WinRow {

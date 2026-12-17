@@ -1,8 +1,10 @@
 use crate::auth::AuthUser;
+use crate::cron::reconcile_settled_day_streaks;
 use crate::db::{
-    build_dashboard_data, compute_day_points_by_athlete, compute_preview, fmt_num, fmt_pct_display,
-    fmt_rounded, get_athlete_maxes, get_logs_for_date, is_valid_ymd, list_athletes,
-    load_athlete_load_prefs, load_last_logged_set, load_scoring_config, now_utc_iso, opt_f64_js,
+    berlin_date_to_retroactive_utc_iso, build_dashboard_data, compute_day_points_by_athlete,
+    compute_preview, fmt_num, fmt_pct_display, fmt_rounded, get_athlete_maxes, get_logs_for_date,
+    is_valid_ymd, is_win_settled_for_date, list_athletes, load_athlete_load_prefs,
+    load_last_logged_set, load_nav_daily_status, load_scoring_config, now_utc_iso, opt_f64_js,
     save_athlete_load_prefs, today_berlin, ActivityLogRow, AthleteLoadPrefs, AthleteRow,
     DashboardData, LastSetPrefill, NavDailyStatus,
 };
@@ -42,6 +44,8 @@ pub struct LogFormView {
     pub core_exercises: Vec<String>,
     pub variation_exercises: Vec<String>,
     pub modifiers: Vec<(String, String)>,
+    pub today: String,
+    pub target_date: String,
 }
 
 impl LogFormView {
@@ -77,6 +81,8 @@ pub struct SetPreviewView {
     pub bonus_threshold: Option<u32>,
     pub beats_max_prev: Option<String>,
     pub cta_label: String,
+    pub target_date: String,
+    pub is_retroactive_date: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -87,6 +93,7 @@ pub struct RepeatPayload {
     pub reps: String,
     pub added_load_pct: String,
     pub modifiers: String,
+    pub tournament_date: Option<String>,
 }
 
 impl RepeatPayload {
@@ -114,6 +121,7 @@ pub struct UndoPayload {
     pub revert_exercise: Option<String>,
     pub revert_prev_max: Option<String>,
     pub revert_max_log_id: Option<i64>,
+    pub tournament_date: Option<String>,
 }
 
 impl UndoPayload {
@@ -209,6 +217,17 @@ fn resolve_target_athlete(
             None
         }
     })
+}
+
+pub(crate) fn resolve_target_date(user: &AuthUser, requested: Option<&str>, today: &str) -> String {
+    if user.is_organizer {
+        if let Some(d) = requested.map(str::trim).filter(|s| !s.is_empty()) {
+            if is_valid_ymd(d) && d <= today {
+                return d.to_string();
+            }
+        }
+    }
+    today.to_string()
 }
 
 fn parse_nonneg_f64(raw: Option<&String>) -> Option<f64> {
@@ -329,6 +348,8 @@ fn build_log_form_view(
     added_load_pct: f64,
     saved_prefs: Option<&AthleteLoadPrefs>,
     selected_modifiers: Vec<String>,
+    today: String,
+    target_date: String,
     scoring: &ScoringConfig,
 ) -> LogFormView {
     let is_hang = selected_exercise == "Hang (sec)";
@@ -414,6 +435,8 @@ fn build_log_form_view(
             .into_iter()
             .map(|m| (m.name.clone(), m.display_label()))
             .collect(),
+        today,
+        target_date,
     }
 }
 
@@ -435,7 +458,9 @@ async fn build_set_preview(
     load_pct_val: f64,
     modifiers: &[String],
     athlete_maxes: &[AthleteMaxes],
-    logs_today_opt: Option<&[ActivityLogRow]>,
+    logs_for_target_opt: Option<&[ActivityLogRow]>,
+    target_date: &str,
+    today: &str,
     scoring: &ScoringConfig,
 ) -> Result<SetPreviewView> {
     let added_load_pct = load_pct_val.max(0.0) / 100.0;
@@ -451,20 +476,20 @@ async fn build_set_preview(
     );
 
     let owned_logs;
-    let logs_today = match logs_today_opt {
+    let logs_for_day = match logs_for_target_opt {
         Some(l) => l,
         None => {
-            let today = today_berlin();
-            owned_logs = get_logs_for_date(db, &today).await?;
+            owned_logs = get_logs_for_date(db, target_date).await?;
             &owned_logs
         }
     };
-    let day_points = compute_day_points_by_athlete(logs_today, athlete_maxes, scoring);
+    let day_points = compute_day_points_by_athlete(logs_for_day, athlete_maxes, scoring);
     let cur_today = day_points.get(&athlete_id).copied().unwrap_or(0.0);
     let proj_today = cur_today + total.unwrap_or(0.0);
     let daily_goal = scoring.settings.daily_goal_points;
     let already_goal_met = cur_today >= daily_goal;
     let proj_goal_met = proj_today >= daily_goal;
+    let is_retroactive_date = target_date < today;
 
     let reps_to_goal = if !already_goal_met {
         reps_needed_for_points(
@@ -493,7 +518,8 @@ async fn build_set_preview(
         athlete_base_max,
     );
 
-    let beats_max_prev = if scoring.is_core_exercise(exercise) && reps > 0.0 {
+    let beats_max_prev = if !is_retroactive_date && scoring.is_core_exercise(exercise) && reps > 0.0
+    {
         athlete_base_max
             .filter(|pm| reps > *pm + 1e-6)
             .map(fmt_rounded)
@@ -529,6 +555,8 @@ async fn build_set_preview(
         bonus_threshold,
         beats_max_prev,
         cta_label,
+        target_date: target_date.to_string(),
+        is_retroactive_date,
     })
 }
 
@@ -588,6 +616,7 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
         default_load_pct,
         default_mods,
     ) = resolve_log_form_defaults(last_set, &scoring);
+    let today = today_berlin();
     let preview = build_set_preview(
         db,
         default_athlete_id,
@@ -598,6 +627,8 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
         &default_mods,
         &athlete_maxes,
         None,
+        &today,
+        &today,
         &scoring,
     )
     .await?;
@@ -613,6 +644,8 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
         default_load_pct,
         saved_prefs.as_ref(),
         default_mods,
+        today.clone(),
+        today,
         &scoring,
     );
 
@@ -701,6 +734,12 @@ pub async fn get_log_form_partial(
         None
     };
 
+    let today = today_berlin();
+    let target_date = resolve_target_date(
+        user,
+        params.get("tournament_date").map(String::as_str),
+        &today,
+    );
     let athlete_maxes = get_athlete_maxes(db, &active_athletes, &scoring).await?;
     let reps_val = reps.parse::<f64>().unwrap_or(0.0).max(0.0);
     let preview = build_set_preview(
@@ -713,6 +752,8 @@ pub async fn get_log_form_partial(
         &selected_modifiers,
         &athlete_maxes,
         None,
+        &target_date,
+        &today,
         &scoring,
     )
     .await?;
@@ -729,6 +770,8 @@ pub async fn get_log_form_partial(
             added_load_pct,
             saved_prefs.as_ref(),
             selected_modifiers,
+            today,
+            target_date,
             &scoring,
         ),
         preview,
@@ -806,6 +849,12 @@ pub async fn post_preview(mut req: Request, db: &D1Database, user: &AuthUser) ->
         ResolvedLoad::MissingBodyweight => 0.0,
     };
 
+    let today = today_berlin();
+    let target_date = resolve_target_date(
+        user,
+        form.get("tournament_date").map(String::as_str),
+        &today,
+    );
     let athlete_maxes = get_athlete_maxes(db, &athletes_rows, &scoring).await?;
     let preview = build_set_preview(
         db,
@@ -817,6 +866,8 @@ pub async fn post_preview(mut req: Request, db: &D1Database, user: &AuthUser) ->
         &modifiers,
         &athlete_maxes,
         None,
+        &target_date,
+        &today,
         &scoring,
     )
     .await?;
@@ -911,12 +962,28 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
 
     let now_iso = now_utc_iso();
     let today = today_berlin();
+    let target_date = resolve_target_date(
+        user,
+        form.get("tournament_date").map(String::as_str),
+        &today,
+    );
+    let is_past_date = target_date < today;
+    let logged_at_iso = if is_past_date {
+        berlin_date_to_retroactive_utc_iso(&target_date)
+    } else {
+        now_iso.clone()
+    };
+    let is_retroactive: i64 = if is_past_date || is_win_settled_for_date(db, &target_date).await? {
+        1
+    } else {
+        0
+    };
     let mut athlete_maxes = get_athlete_maxes(db, &athletes_rows, &scoring).await?;
 
     // Snapshot athlete's pre-set daily points so we can detect crossing the daily goal
-    let pre_logs = get_logs_for_date(db, &today).await?;
+    let pre_logs = get_logs_for_date(db, &target_date).await?;
     let pre_day_pts = compute_day_points_by_athlete(&pre_logs, &athlete_maxes, &scoring);
-    let cur_today_pts = pre_day_pts.get(&athlete_id).copied().unwrap_or(0.0);
+    let cur_target_pts = pre_day_pts.get(&athlete_id).copied().unwrap_or(0.0);
 
     let athlete_name = athletes_rows
         .iter()
@@ -924,7 +991,7 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
         .map(|a| a.display_name.as_str())
         .unwrap_or("Athlete");
 
-    // Auto-increase core max when logging higher reps than current personal max
+    // Auto-increase core max only when logging for today (not retroactive past-date edits)
     let mut revert_athlete_id: Option<i64> = None;
     let mut revert_exercise: Option<String> = None;
     let mut revert_prev_max: Option<String> = None;
@@ -932,7 +999,7 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
     let mut pr_banner: Option<PrBannerView> = None;
     let mut initial_max_note: Option<String> = None;
 
-    if scoring.is_core_exercise(exercise) {
+    if !is_past_date && scoring.is_core_exercise(exercise) {
         let prev_max = athlete_maxes
             .iter()
             .find(|a| a.athlete_id == athlete_id)
@@ -1057,12 +1124,12 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
     for _ in 0..sets {
         stmts.push(
             db.prepare(
-                "INSERT INTO activity_logs (logged_at, tournament_date, athlete_id, entry_type, item_name, reps, modifiers, added_load_pct, effective_reps, created_by_sub) \
-                 VALUES (?1, ?2, ?3, 'exercise', ?4, ?5, ?6, ?7, ?8, ?9) RETURNING id",
+                "INSERT INTO activity_logs (logged_at, tournament_date, athlete_id, entry_type, item_name, reps, modifiers, added_load_pct, effective_reps, created_by_sub, is_retroactive) \
+                 VALUES (?1, ?2, ?3, 'exercise', ?4, ?5, ?6, ?7, ?8, ?9, ?10) RETURNING id",
             )
             .bind(&[
-                JsValue::from_str(&now_iso),
-                JsValue::from_str(&today),
+                JsValue::from_str(&logged_at_iso),
+                JsValue::from_str(&target_date),
                 JsValue::from_f64(athlete_id as f64),
                 JsValue::from_str(exercise),
                 JsValue::from_f64(reps),
@@ -1070,6 +1137,7 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
                 JsValue::from_f64(added_load_pct),
                 JsValue::from_f64(eff_reps_per_set),
                 JsValue::from_str(&user.sub),
+                JsValue::from_f64(is_retroactive as f64),
             ])?,
         );
     }
@@ -1095,37 +1163,71 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
             revert_exercise,
             revert_prev_max,
             revert_max_log_id,
+            tournament_date: is_past_date.then(|| target_date.clone()),
         })
+    };
+
+    let reconcile_note = if is_past_date {
+        reconcile_settled_day_streaks(db, &[(athlete_id, target_date.clone())])
+            .await?
+            .format_note()
+    } else {
+        None
     };
 
     let pts_note = match (per_set_pts, total_pts) {
         (Some(_), Some(t)) => format!(" (+{} pts)", fmt_rounded(t)),
         _ => " (set your core max in Profiles for points)".to_string(),
     };
+    let date_note = if is_past_date {
+        format!(" on {target_date} (retroactive · no day win)")
+    } else {
+        String::new()
+    };
+    let rec_suffix = reconcile_note
+        .map(|n| format!(" — {n}"))
+        .unwrap_or_default();
     let flash = format!(
-        "Logged {} × {} {} for {}{}{}",
+        "Logged {} × {} {} for {}{}{}{}{}",
         sets,
         fmt_rounded(reps),
         exercise,
         athlete_name,
+        date_note,
         pts_note,
-        initial_max_note.unwrap_or_default()
+        initial_max_note.unwrap_or_default(),
+        rec_suffix
     );
 
-    let data =
-        build_dashboard_data(db, &today, user.athlete.as_ref().map(|a| a.id), &scoring).await?;
-    let post_logs = get_logs_for_date(db, &today).await?;
+    let data = build_dashboard_data(
+        db,
+        &target_date,
+        user.athlete.as_ref().map(|a| a.id),
+        &scoring,
+    )
+    .await?;
+    let post_logs = get_logs_for_date(db, &target_date).await?;
     let post_day_pts = compute_day_points_by_athlete(&post_logs, &athlete_maxes, &scoring);
-    let new_today_pts = post_day_pts.get(&athlete_id).copied().unwrap_or(0.0);
+    let new_target_pts = post_day_pts.get(&athlete_id).copied().unwrap_or(0.0);
     let daily_goal = scoring.settings.daily_goal_points;
     let daily_goal_fmt = fmt_rounded(daily_goal);
-    let goal_celebration = if cur_today_pts < daily_goal && new_today_pts >= daily_goal {
-        Some(format!(
-            "{} crushed the {}-point daily goal ({} pts today) — streak protected!",
-            athlete_name,
-            daily_goal_fmt,
-            fmt_rounded(new_today_pts)
-        ))
+    let goal_celebration = if cur_target_pts < daily_goal && new_target_pts >= daily_goal {
+        if is_past_date {
+            Some(format!(
+                "{} reached the {}-point daily goal on {} ({} pts).",
+                athlete_name,
+                daily_goal_fmt,
+                target_date,
+                fmt_rounded(new_target_pts)
+            ))
+        } else {
+            Some(format!(
+                "{} crushed the {}-point daily goal ({} pts today) — streak protected!",
+                athlete_name,
+                daily_goal_fmt,
+                fmt_rounded(new_target_pts)
+            ))
+        }
     } else {
         None
     };
@@ -1137,18 +1239,23 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
         reps: fmt_num(reps),
         added_load_pct: fmt_num(added_load_pct_val),
         modifiers: modifiers.join(","),
+        tournament_date: is_past_date.then(|| target_date.clone()),
     });
 
-    let my_nav_status = user.athlete.as_ref().map(|me| {
-        let my_pts = post_day_pts.get(&me.id).copied().unwrap_or(0.0);
-        let cur_streak = data
-            .active_athletes
-            .iter()
-            .find(|a| a.id == me.id)
-            .map(|a| a.current_streak)
-            .unwrap_or(me.current_streak);
-        NavDailyStatus::from_values(my_pts, cur_streak, &scoring)
-    });
+    let my_nav_status = if is_past_date {
+        load_nav_daily_status(db, user.athlete.as_ref(), Some(&scoring)).await?
+    } else {
+        user.athlete.as_ref().map(|me| {
+            let my_pts = post_day_pts.get(&me.id).copied().unwrap_or(0.0);
+            let cur_streak = data
+                .active_athletes
+                .iter()
+                .find(|a| a.id == me.id)
+                .map(|a| a.current_streak)
+                .unwrap_or(me.current_streak);
+            NavDailyStatus::from_values(my_pts, cur_streak, &scoring)
+        })
+    };
 
     let updated_preview = build_set_preview(
         db,
@@ -1160,6 +1267,8 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
         &modifiers,
         &athlete_maxes,
         Some(&post_logs),
+        &target_date,
+        &today,
         &scoring,
     )
     .await?;
@@ -1204,19 +1313,25 @@ pub async fn post_undo_sets(
     let my_aid = user.athlete.as_ref().map(|a| a.id);
 
     let mut undone = 0usize;
+    let mut affected_past: Vec<(i64, String)> = Vec::new();
     if !ids.is_empty() {
+        #[derive(Deserialize)]
+        struct UndoneMeta {
+            athlete_id: i64,
+            tournament_date: String,
+        }
         let mut stmts = Vec::new();
         for id in ids {
             if user.is_organizer {
                 stmts.push(
-                    db.prepare("UPDATE activity_logs SET deleted_at = ?1 WHERE id = ?2 AND deleted_at IS NULL")
+                    db.prepare("UPDATE activity_logs SET deleted_at = ?1 WHERE id = ?2 AND deleted_at IS NULL RETURNING athlete_id, tournament_date")
                         .bind(&[JsValue::from_str(&now_iso), JsValue::from_f64(id as f64)])?,
                 );
                 undone += 1;
             } else if let Some(aid) = my_aid {
                 stmts.push(
                     db.prepare(
-                        "UPDATE activity_logs SET deleted_at = ?1 WHERE id = ?2 AND athlete_id = ?3 AND tournament_date = ?4 AND deleted_at IS NULL",
+                        "UPDATE activity_logs SET deleted_at = ?1 WHERE id = ?2 AND athlete_id = ?3 AND tournament_date = ?4 AND deleted_at IS NULL RETURNING athlete_id, tournament_date",
                     )
                     .bind(&[
                         JsValue::from_str(&now_iso),
@@ -1229,9 +1344,26 @@ pub async fn post_undo_sets(
             }
         }
         if !stmts.is_empty() {
-            db.batch(stmts).await?;
+            let batch_res = db.batch(stmts).await?;
+            for res in batch_res {
+                if let Ok(rows) = res.results::<UndoneMeta>() {
+                    for row in rows {
+                        if row.tournament_date < today {
+                            affected_past.push((row.athlete_id, row.tournament_date));
+                        }
+                    }
+                }
+            }
         }
     }
+
+    let reconcile_note = if !affected_past.is_empty() {
+        reconcile_settled_day_streaks(db, &affected_past)
+            .await?
+            .format_note()
+    } else {
+        None
+    };
 
     let scoring = load_scoring_config(db).await?;
     let mut max_reverted = false;
@@ -1278,26 +1410,38 @@ pub async fn post_undo_sets(
         }
     }
 
+    let rec_suffix = reconcile_note
+        .map(|n| format!(" — {n}"))
+        .unwrap_or_default();
     let flash_msg = if max_reverted {
-        format!("Undid {undone} logged set(s) and restored previous max.")
+        format!("Undid {undone} logged set(s) and restored previous max.{rec_suffix}")
     } else {
-        format!("Undid {undone} logged set(s).")
+        format!("Undid {undone} logged set(s).{rec_suffix}")
     };
 
-    let data = build_dashboard_data(db, &today, my_aid, &scoring).await?;
+    let view_date = resolve_target_date(
+        user,
+        form.get("tournament_date").map(String::as_str),
+        &today,
+    );
+    let data = build_dashboard_data(db, &view_date, my_aid, &scoring).await?;
     let athlete_maxes = get_athlete_maxes(db, &data.active_athletes, &scoring).await?;
-    let post_logs = get_logs_for_date(db, &today).await?;
+    let post_logs = get_logs_for_date(db, &view_date).await?;
     let post_day_pts = compute_day_points_by_athlete(&post_logs, &athlete_maxes, &scoring);
-    let my_nav_status = user.athlete.as_ref().map(|me| {
-        let my_pts = post_day_pts.get(&me.id).copied().unwrap_or(0.0);
-        let cur_streak = data
-            .active_athletes
-            .iter()
-            .find(|a| a.id == me.id)
-            .map(|a| a.current_streak)
-            .unwrap_or(me.current_streak);
-        NavDailyStatus::from_values(my_pts, cur_streak, &scoring)
-    });
+    let my_nav_status = if view_date != today {
+        load_nav_daily_status(db, user.athlete.as_ref(), Some(&scoring)).await?
+    } else {
+        user.athlete.as_ref().map(|me| {
+            let my_pts = post_day_pts.get(&me.id).copied().unwrap_or(0.0);
+            let cur_streak = data
+                .active_athletes
+                .iter()
+                .find(|a| a.id == me.id)
+                .map(|a| a.current_streak)
+                .unwrap_or(me.current_streak);
+            NavDailyStatus::from_values(my_pts, cur_streak, &scoring)
+        })
+    };
 
     let form_athlete_id = form
         .get("athlete_id")
@@ -1337,6 +1481,8 @@ pub async fn post_undo_sets(
         &form_mods,
         &athlete_maxes,
         Some(&post_logs),
+        &view_date,
+        &today,
         &scoring,
     )
     .await?;
@@ -1427,6 +1573,25 @@ mod tests {
             resolve_target_athlete(&unlinked_org, None, &athletes),
             Some(1)
         );
+
+        // Date resolution: regular players always locked to today; organizers can pick <= today
+        assert_eq!(
+            resolve_target_date(&player, Some("2026-12-15"), "2026-12-17"),
+            "2026-12-17"
+        );
+        assert_eq!(
+            resolve_target_date(&org, Some("2026-12-15"), "2026-12-17"),
+            "2026-12-15"
+        );
+        // Future dates and invalid dates fall back to today even for organizers
+        assert_eq!(
+            resolve_target_date(&org, Some("2026-12-18"), "2026-12-17"),
+            "2026-12-17"
+        );
+        assert_eq!(
+            resolve_target_date(&org, Some("not-a-date"), "2026-12-17"),
+            "2026-12-17"
+        );
     }
 
     #[test]
@@ -1447,6 +1612,8 @@ mod tests {
             250.0,
             Some(&prefs),
             vec!["Rings".to_string()],
+            "2026-12-17".to_string(),
+            "2026-12-17".to_string(),
             &scoring,
         );
         assert!(form.is_hang);
@@ -1471,6 +1638,8 @@ mod tests {
             250.0,
             Some(&prefs),
             vec!["Standard".to_string()],
+            "2026-12-17".to_string(),
+            "2026-12-15".to_string(),
             &scoring,
         );
         assert!(!other_form.is_kg_mode());
@@ -1484,11 +1653,13 @@ mod tests {
             reps: "15".to_string(),
             added_load_pct: "250".to_string(),
             modifiers: "Rings".to_string(),
+            tournament_date: Some("2026-12-15".to_string()),
         };
         let repeat_json: serde_json::Value = serde_json::from_str(&repeat.hx_vals_json()).unwrap();
         assert_eq!(repeat_json["exercise"], "Dips");
         assert_eq!(repeat_json["sets"], 3);
         assert_eq!(repeat_json["added_load_pct"], "250");
+        assert_eq!(repeat_json["tournament_date"], "2026-12-15");
 
         let undo = UndoPayload {
             ids: "10,11".to_string(),
@@ -1496,6 +1667,7 @@ mod tests {
             revert_exercise: Some("Dips".to_string()),
             revert_prev_max: Some("20".to_string()),
             revert_max_log_id: Some(5),
+            tournament_date: Some("2026-12-15".to_string()),
         };
         let undo_json: serde_json::Value = serde_json::from_str(&undo.hx_vals_json()).unwrap();
         assert_eq!(undo_json["ids"], "10,11");

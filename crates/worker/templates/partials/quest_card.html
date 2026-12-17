@@ -45,6 +45,7 @@
       <div class="quest-actions">
         <form hx-post="/quests/{{ q.id }}/claim" hx-target="#quest-card-{{ q.id }}" hx-swap="outerHTML">
           <input type="hidden" name="athlete_id" value="{{ default_athlete_id }}">
+          <input type="hidden" name="tournament_date" value="{{ target_date }}">
           {% if q.can_claim %}
           <button type="submit" class="btn btn-sm quest-claim-btn">
             {% if q.repeatable && q.already_claimed_by_me %}Claim again (+{{ q.points }}){% else %}Claim +{{ q.points }}{% endif %}
@@ -58,7 +59,7 @@
           {% when Some with (log_id) %}
           <button type="button" class="btn btn-sm btn-danger"
                   hx-post="/quests/{{ q.id }}/undo"
-                  hx-vals='{"log_id": "{{ log_id }}", "athlete_id": "{{ default_athlete_id }}"}'
+                  hx-vals='{"log_id": "{{ log_id }}", "athlete_id": "{{ default_athlete_id }}", "tournament_date": "{{ target_date }}"}'
                   hx-target="#quest-card-{{ q.id }}"
                   hx-swap="outerHTML">
             Undo

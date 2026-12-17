@@ -2025,6 +2025,7 @@ label {
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 0.5rem;
   margin-top: 0.65rem;
   padding-top: 0.55rem;
@@ -2038,9 +2039,10 @@ label {
   white-space: nowrap;
 }
 
-.logger-admin-row select {
+.logger-admin-row select,
+.logger-admin-row input[type="date"] {
   width: auto;
-  min-width: 150px;
+  min-width: 140px;
   padding: 0.28rem 0.5rem;
   font-size: 0.84rem;
   min-height: 32px;
@@ -2207,13 +2209,15 @@ label {
 .quests-athlete-switch {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.35rem;
   font-family: var(--font-ui);
   font-size: 0.82rem;
   color: var(--fg-muted);
 }
 
-.quests-athlete-switch select {
+.quests-athlete-switch select,
+.quests-athlete-switch input[type="date"] {
   width: auto;
   min-height: 34px;
   padding: 0.22rem 0.5rem;
@@ -2376,10 +2380,11 @@ label {
     padding-top: 0.45rem;
   }
 
-  .logger-admin-row select {
+  .logger-admin-row select,
+  .logger-admin-row input[type="date"] {
     min-height: 36px;
     font-size: 0.88rem;
-    flex: 1 1 auto;
+    flex: 1 1 130px;
     max-width: 220px;
   }
 }

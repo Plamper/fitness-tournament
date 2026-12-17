@@ -189,11 +189,15 @@
   <div class="logger-admin-row">
     <label for="athlete_id">Logging as</label>
     <select id="athlete_id" name="athlete_id"
-            hx-get="/partials/log-form" hx-trigger="change" hx-target="#log-set-form-wrap">
+            hx-get="/partials/log-form" hx-trigger="change" hx-target="#log-set-form-wrap" hx-include="#tournament_date">
       {% for a in form.active_athletes %}
       <option value="{{ a.id }}" {% if a.id == form.default_athlete_id %}selected{% endif %}>{{ a.display_name }}</option>
       {% endfor %}
     </select>
+    <label for="tournament_date">Date</label>
+    <input id="tournament_date" name="tournament_date" type="date"
+           value="{{ form.target_date }}" max="{{ form.today }}"
+           hx-post="/partials/preview" hx-trigger="change" hx-target="#set-preview" hx-include="closest form">
   </div>
   {% else %}
   <input type="hidden" name="athlete_id" value="{{ form.default_athlete_id }}">

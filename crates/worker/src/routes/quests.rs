@@ -1,8 +1,11 @@
 use crate::auth::AuthUser;
+use crate::cron::reconcile_settled_day_streaks;
 use crate::db::{
-    date_to_excel_serial, fmt_rounded, get_logs_for_date, list_athletes, load_nav_daily_status,
-    load_scoring_config, now_utc_iso, today_berlin, AthleteRow, QuestRow,
+    berlin_date_to_retroactive_utc_iso, date_to_excel_serial, fmt_rounded, get_logs_for_date,
+    is_win_settled_for_date, list_athletes, load_nav_daily_status, load_scoring_config,
+    now_utc_iso, today_berlin, AthleteRow, QuestRow,
 };
+use crate::routes::dashboard::resolve_target_date;
 use crate::routes::{
     render_daily_status_oob, render_error, render_html, render_html_with_oob, NavContext,
 };
@@ -84,6 +87,8 @@ pub struct ChallengeView {
 struct QuestsTemplate {
     nav: NavContext,
     today: String,
+    target_date: String,
+    is_retroactive_date: bool,
     fixed_quests: Vec<QuestCardView>,
     variable_quests: Vec<QuestCardView>,
     random_done: usize,
@@ -101,6 +106,7 @@ struct QuestsTemplate {
 struct QuestCardPartial {
     q: QuestCardView,
     default_athlete_id: i64,
+    target_date: String,
 }
 
 #[derive(Template)]
@@ -400,6 +406,13 @@ pub async fn get_quests(req: Request, db: &D1Database, user: &AuthUser) -> Resul
             .find(|(k, _)| k == "athlete_id")
             .and_then(|(_, v)| v.parse::<i64>().ok())
     });
+    let requested_date = req.url().ok().and_then(|u| {
+        u.query_pairs()
+            .find(|(k, _)| k == "date")
+            .map(|(_, v)| v.into_owned())
+    });
+    let target_date = resolve_target_date(user, requested_date.as_deref(), &today);
+    let is_retroactive_date = target_date < today;
     let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
     let view_athlete_id = if user.is_organizer {
         requested_id
@@ -409,7 +422,7 @@ pub async fn get_quests(req: Request, db: &D1Database, user: &AuthUser) -> Resul
         my_athlete_id
     };
     let (completions, my_ppl, my_latest_logs) =
-        load_completions_and_ppl(db, &today, &athletes, view_athlete_id, &scoring).await?;
+        load_completions_and_ppl(db, &target_date, &athletes, view_athlete_id, &scoring).await?;
     let view_name = view_athlete_id
         .and_then(|id| athletes.iter().find(|a| a.id == id))
         .map(|a| a.display_name.as_str());
@@ -442,7 +455,7 @@ pub async fn get_quests(req: Request, db: &D1Database, user: &AuthUser) -> Resul
             sort_order: q.sort_order,
         })
         .collect();
-    let serial = date_to_excel_serial(&today).unwrap_or(46372);
+    let serial = date_to_excel_serial(&target_date).unwrap_or(46372);
     let chosen_ids =
         select_daily_variable_quests(&refs, serial, scoring.settings.daily_variable_quests_count);
     let variable_quests: Vec<QuestCardView> = chosen_ids
@@ -495,6 +508,8 @@ pub async fn get_quests(req: Request, db: &D1Database, user: &AuthUser) -> Resul
     let tpl = QuestsTemplate {
         nav,
         today,
+        target_date,
+        is_retroactive_date,
         fixed_quests,
         variable_quests,
         random_done,
@@ -556,6 +571,12 @@ pub async fn post_claim_quest(
     };
 
     let today = today_berlin();
+    let target_date = resolve_target_date(
+        user,
+        form.get("tournament_date").map(String::as_str),
+        &today,
+    );
+    let is_past_date = target_date < today;
     let mut flash_msg: Option<String> = None;
     let mut already_claimed = false;
 
@@ -570,7 +591,7 @@ pub async fn post_claim_quest(
                  WHERE tournament_date = ?1 AND athlete_id = ?2 AND entry_type = 'quest' AND item_name = ?3 AND deleted_at IS NULL",
             )
             .bind(&[
-                JsValue::from_str(&today),
+                JsValue::from_str(&target_date),
                 JsValue::from_f64(athlete_id as f64),
                 JsValue::from_str(&quest.name),
             ])?
@@ -578,7 +599,11 @@ pub async fn post_claim_quest(
             .await?
             .results::<CountRow>()?;
         if existing.first().map(|r| r.cnt).unwrap_or(0) > 0 {
-            flash_msg = Some("Already claimed today.".to_string());
+            flash_msg = Some(if is_past_date {
+                format!("Already claimed on {target_date}.")
+            } else {
+                "Already claimed today.".to_string()
+            });
             already_claimed = true;
         }
     }
@@ -589,33 +614,60 @@ pub async fn post_claim_quest(
         struct IdRow {
             id: i64,
         }
-        let now_iso = now_utc_iso();
+        let logged_at_iso = if is_past_date {
+            berlin_date_to_retroactive_utc_iso(&target_date)
+        } else {
+            now_utc_iso()
+        };
+        let is_retroactive: i64 =
+            if is_past_date || is_win_settled_for_date(db, &target_date).await? {
+                1
+            } else {
+                0
+            };
         let inserted = db
             .prepare(
-                "INSERT INTO activity_logs (logged_at, tournament_date, athlete_id, entry_type, item_name, reps, modifiers, added_load_pct, effective_reps, created_by_sub) \
-                 VALUES (?1, ?2, ?3, 'quest', ?4, ?5, 'Standard', 0, ?5, ?6) RETURNING id",
+                "INSERT INTO activity_logs (logged_at, tournament_date, athlete_id, entry_type, item_name, reps, modifiers, added_load_pct, effective_reps, created_by_sub, is_retroactive) \
+                 VALUES (?1, ?2, ?3, 'quest', ?4, ?5, 'Standard', 0, ?5, ?6, ?7) RETURNING id",
             )
             .bind(&[
-                JsValue::from_str(&now_iso),
-                JsValue::from_str(&today),
+                JsValue::from_str(&logged_at_iso),
+                JsValue::from_str(&target_date),
                 JsValue::from_f64(athlete_id as f64),
                 JsValue::from_str(&quest.name),
                 JsValue::from_f64(quest.points as f64),
                 JsValue::from_str(&user.sub),
+                JsValue::from_f64(is_retroactive as f64),
             ])?
             .all()
             .await?
             .results::<IdRow>()?;
         inserted_id = inserted.first().map(|r| r.id);
 
+        let reconcile_note = if is_past_date {
+            reconcile_settled_day_streaks(db, &[(athlete_id, target_date.clone())])
+                .await?
+                .format_note()
+        } else {
+            None
+        };
+
         let athlete_name = athletes
             .iter()
             .find(|a| a.id == athlete_id)
             .map(|a| a.display_name.as_str())
             .unwrap_or("Athlete");
+        let date_suffix = if is_past_date {
+            format!(" on {target_date} (retroactive · no day win)")
+        } else {
+            String::new()
+        };
+        let rec_suffix = reconcile_note
+            .map(|n| format!(" — {n}"))
+            .unwrap_or_default();
         flash_msg = Some(format!(
-            "Claimed +{} pts for {}",
-            quest.points, athlete_name
+            "Claimed +{} pts for {}{}{}",
+            quest.points, athlete_name, date_suffix, rec_suffix
         ));
     }
 
@@ -638,7 +690,7 @@ pub async fn post_claim_quest(
     }
 
     let (completions, my_ppl, my_latest_logs) =
-        load_completions_and_ppl(db, &today, &athletes, Some(athlete_id), &scoring).await?;
+        load_completions_and_ppl(db, &target_date, &athletes, Some(athlete_id), &scoring).await?;
     let target_name = athletes
         .iter()
         .find(|a| a.id == athlete_id)
@@ -658,12 +710,13 @@ pub async fn post_claim_quest(
     let mut oob = status_oob;
     oob.push('\n');
     oob.push_str(
-        &render_quests_counter_oob(db, &today, &completions, target_name, &scoring).await?,
+        &render_quests_counter_oob(db, &target_date, &completions, target_name, &scoring).await?,
     );
 
     let tpl = QuestCardPartial {
         q: card,
         default_athlete_id: athlete_id,
+        target_date,
     };
     render_html_with_oob(&tpl, &oob, 200)
 }
@@ -708,20 +761,25 @@ pub async fn post_undo_quest(
     }
 
     let today = today_berlin();
+    let target_date = resolve_target_date(
+        user,
+        form.get("tournament_date").map(String::as_str),
+        &today,
+    );
     let now_iso = now_utc_iso();
     let mut flash_msg = Some("Nothing to undo.".to_string());
 
     if let Some(lid) = log_id {
         #[derive(Deserialize)]
-        struct IdRow {
-            #[allow(dead_code)]
-            id: i64,
+        struct UndoneQuestRow {
+            athlete_id: i64,
+            tournament_date: String,
         }
         let updated = if user.is_organizer {
             db.prepare(
                 "UPDATE activity_logs SET deleted_at = ?1 \
                  WHERE id = ?2 AND entry_type = 'quest' AND item_name = ?3 AND deleted_at IS NULL \
-                 RETURNING id",
+                 RETURNING athlete_id, tournament_date",
             )
             .bind(&[
                 JsValue::from_str(&now_iso),
@@ -730,13 +788,13 @@ pub async fn post_undo_quest(
             ])?
             .all()
             .await?
-            .results::<IdRow>()?
+            .results::<UndoneQuestRow>()?
         } else {
             let aid = my_athlete_id.unwrap();
             db.prepare(
                 "UPDATE activity_logs SET deleted_at = ?1 \
                  WHERE id = ?2 AND athlete_id = ?3 AND tournament_date = ?4 AND entry_type = 'quest' AND item_name = ?5 AND deleted_at IS NULL \
-                 RETURNING id",
+                 RETURNING athlete_id, tournament_date",
             )
             .bind(&[
                 JsValue::from_str(&now_iso),
@@ -747,10 +805,19 @@ pub async fn post_undo_quest(
             ])?
             .all()
             .await?
-            .results::<IdRow>()?
+            .results::<UndoneQuestRow>()?
         };
-        if !updated.is_empty() {
-            flash_msg = Some("Undid quest claim.".to_string());
+        if let Some(row) = updated.into_iter().next() {
+            let rec_suffix = if row.tournament_date < today {
+                reconcile_settled_day_streaks(db, &[(row.athlete_id, row.tournament_date)])
+                    .await?
+                    .format_note()
+                    .map(|n| format!(" — {n}"))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            flash_msg = Some(format!("Undid quest claim.{rec_suffix}"));
         }
     }
 
@@ -764,7 +831,7 @@ pub async fn post_undo_quest(
         my_athlete_id
     };
     let (completions, my_ppl, my_latest_logs) =
-        load_completions_and_ppl(db, &today, &athletes, view_athlete_id, &scoring).await?;
+        load_completions_and_ppl(db, &target_date, &athletes, view_athlete_id, &scoring).await?;
     let view_name = view_athlete_id
         .and_then(|id| athletes.iter().find(|a| a.id == id))
         .map(|a| a.display_name.as_str());
@@ -784,11 +851,14 @@ pub async fn post_undo_quest(
     let nav_status = load_nav_daily_status(db, user.athlete.as_ref(), Some(&scoring)).await?;
     let mut oob = render_daily_status_oob(nav_status)?;
     oob.push('\n');
-    oob.push_str(&render_quests_counter_oob(db, &today, &completions, view_name, &scoring).await?);
+    oob.push_str(
+        &render_quests_counter_oob(db, &target_date, &completions, view_name, &scoring).await?,
+    );
 
     let tpl = QuestCardPartial {
         q: card,
         default_athlete_id,
+        target_date,
     };
     render_html_with_oob(&tpl, &oob, 200)
 }

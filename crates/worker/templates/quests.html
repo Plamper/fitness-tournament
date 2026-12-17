@@ -22,12 +22,20 @@
       <option value="{{ a.id }}" {% if a.id == default_athlete_id %}selected{% endif %}>{{ a.display_name }}</option>
       {% endfor %}
     </select>
+    <label for="quests_date">Date:</label>
+    <input id="quests_date" name="date" type="date" value="{{ target_date }}" max="{{ today }}" data-autosubmit>
   </form>
   {% endif %}
 </div>
 
+{% if is_retroactive_date %}
+<div class="notice notice-accent" style="margin-bottom: 1rem;">
+  Backdating quests for <strong>{{ target_date }}</strong> — counts toward daily goal &amp; streak, never grants a day win.
+</div>
+{% endif %}
+
 <div id="quests-scope" data-filter="all">
-  <h2 class="section-title" style="margin-top: 0.25rem;">Random Dailies ({{ today }})</h2>
+  <h2 class="section-title" style="margin-top: 0.25rem;">Random Dailies ({{ target_date }})</h2>
   <div class="grid-2">
     {% for q in variable_quests %}
     {% include "partials/quest_card.html" %}

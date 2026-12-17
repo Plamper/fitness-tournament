@@ -600,15 +600,12 @@ pub struct ReconcileAthleteDelta {
     pub baseline_unknown: bool,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, Default)]
 pub struct ReconcileReport {
-    pub settled_dates_updated: usize,
     pub unsettled_past_dates: Vec<String>,
     pub athlete_deltas: Vec<ReconcileAthleteDelta>,
 }
 
-#[allow(dead_code)]
 impl ReconcileReport {
     pub fn format_note(&self) -> Option<String> {
         let mut parts: Vec<String> = Vec::new();
@@ -867,7 +864,6 @@ fn reconcile_snapshot_timeline(
 /// Reconcile `daily_rollovers` snapshots, `athletes.daily_goals_met`, and `athletes.current_streak`
 /// after an organizer retroactively adds, edits, or deletes logs on past date(s).
 /// Strictly NEVER modifies `athletes.wins` or `daily_rollovers.winner_athlete_ids`.
-#[allow(dead_code)]
 pub async fn reconcile_settled_day_streaks(
     db: &D1Database,
     affected: &[(i64, String)],
@@ -934,7 +930,6 @@ pub async fn reconcile_settled_day_streaks(
 
     if settled_pairs.is_empty() {
         return Ok(ReconcileReport {
-            settled_dates_updated: 0,
             unsettled_past_dates,
             athlete_deltas: vec![],
         });
@@ -1034,7 +1029,6 @@ pub async fn reconcile_settled_day_streaks(
     }
 
     Ok(ReconcileReport {
-        settled_dates_updated: out.updated_snapshots.len(),
         unsettled_past_dates,
         athlete_deltas: out.athlete_deltas,
     })
