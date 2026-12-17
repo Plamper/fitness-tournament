@@ -7,6 +7,7 @@ pub mod push;
 pub mod quests;
 pub mod rules;
 pub mod scoring_admin;
+pub mod wrapped;
 
 use crate::auth::AuthUser;
 use crate::db::{load_nav_daily_status, NavDailyStatus};

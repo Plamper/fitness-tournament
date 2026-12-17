@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Wrapped Archive — Fitness Tournament{% endblock %}
+
+{% block content %}
+<div class="page-actions" style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 1rem;">
+  <h1 style="font-size: 1.5rem; font-weight: 500;">Tournament Wrapped</h1>
+  <a class="btn btn-sm btn-ghost" href="/">← Back to Dashboard</a>
+</div>
+
+{% if editions.is_empty() %}
+<div class="card">
+  <p style="color: var(--fg-muted); margin: 0;">
+    No Wrapped reviews have been published yet. Check back once an organizer triggers the next recap!
+  </p>
+</div>
+{% else %}
+<div style="display: grid; gap: 0.85rem;">
+  {% for e in editions %}
+  <div class="card" style="margin: 0; display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;">
+    <div>
+      <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+        <strong style="font-size: 1.15rem;">{{ e.title }}</strong>
+        {% if e.status == "live" %}
+          <span class="badge badge-ok">live</span>
+        {% else if e.status == "test" %}
+          <span class="badge badge-accent">test preview</span>
+        {% else %}
+          <span class="badge">archived</span>
+        {% endif %}
+      </div>
+      {% if !e.subtitle.is_empty() %}
+      <p style="color: var(--fg-muted); font-size: 0.9rem; margin: 0.25rem 0;">{{ e.subtitle }}</p>
+      {% endif %}
+      <div class="mono" style="font-size: 0.78rem; color: var(--fg-muted);">{{ e.period_label }} · {{ e.athlete_count }} athletes</div>
+    </div>
+    <a class="btn btn-sm" href="/wrapped/{{ e.slug }}">Open Wrapped →</a>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

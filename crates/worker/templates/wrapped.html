@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0d0c0c">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>{{ title }} — {{ athlete_name }} · Fitness Tournament</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/assets/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/icons/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya:ital,wght@0,400;0,500;0,700;1,400&family=Alegreya+Sans:ital,wght@0,400;0,500;0,700;1,400&family=Inconsolata:wght@400;500;700&display=swap">
+  <link rel="stylesheet" href="/assets/css/wrapped.css">
+  <script>document.documentElement.classList.remove("no-js");</script>
+  <script src="/assets/js/wrapped.js" defer></script>
+</head>
+<body class="wr-body">
+  {% if is_organizer %}
+  <div class="wr-admin-bar" role="region" aria-label="Organizer preview controls">
+    <div class="wr-admin-bar-inner">
+      <div class="wr-admin-badges">
+        {% if is_test %}
+          <span class="wr-pill wr-pill--test">TEST PREVIEW · ORGANIZERS ONLY</span>
+        {% else %}
+          <span class="wr-pill wr-pill--live">ORGANIZER VIEW</span>
+        {% endif %}
+      </div>
+      <form method="get" action="/wrapped/{{ slug }}" class="wr-admin-switcher">
+        <label for="wr-as-select">Preview as</label>
+        <select id="wr-as-select" name="as" onchange="this.form.submit()">
+          {% for a in preview_athletes %}
+          <option value="{{ a.id }}" {% if a.id == viewed_athlete_id %}selected{% endif %}>{{ a.display_name }}</option>
+          {% endfor %}
+        </select>
+      </form>
+      <div class="wr-admin-links">
+        <a href="/admin" class="wr-admin-link">Admin Console</a>
+        <a href="/wrapped?archive=1" class="wr-admin-link">Archive</a>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="wr-stage" id="wr-stage">
+    <div class="wr-deck" id="wr-deck" tabindex="0" aria-roledescription="carousel" aria-label="{{ title }} story">
+      <header class="wr-chrome">
+        <div class="wr-progress" id="wr-progress" role="tablist" aria-label="Story progress"></div>
+        <div class="wr-chrome-row">
+          <div class="wr-brand">
+            <span class="wr-brand-title">{{ title }}</span>
+            <span class="wr-brand-sub">{{ athlete_name }}</span>
+          </div>
+          <div class="wr-chrome-actions">
+            <button type="button" class="wr-icon-btn" id="wr-pause-btn" aria-label="Pause auto-advance" title="Pause / Resume">
+              <span data-pause-label>❚❚</span>
+            </button>
+            <a href="/" class="wr-icon-btn" aria-label="Close Wrapped and return to dashboard" title="Close (Esc)">✕</a>
+          </div>
+        </div>
+      </header>
+
+      <div class="wr-slides" id="wr-slides">
+        <!-- Slide 1: Intro Cover -->
+        <section class="wr-slide wr-theme-gold is-active" data-slide aria-label="Intro">
+          <div class="wr-slide-inner wr-center">
+            <div class="wr-kicker wr-anim" style="--d: 0ms">{{ period_label }}</div>
+            <h1 class="wr-hero-title wr-anim" style="--d: 90ms">{{ title }}</h1>
+            {% if !subtitle.is_empty() %}
+            <p class="wr-lead wr-anim" style="--d: 170ms">{{ subtitle }}</p>
+            {% endif %}
+            <div class="wr-cover-card wr-anim" style="--d: 260ms">
+              <div class="wr-cover-for">PREPARED FOR</div>
+              <div class="wr-cover-name">{{ athlete_name }}</div>
+              <div class="wr-cover-meta">
+                {% if has_activity %}
+                  <span>{{ active_days }} active day{% if active_days != 1 %}s{% endif %}</span>
+                  <span>·</span>
+                  <span>{{ period_days }}-day window</span>
+                {% else %}
+                  <span>{{ period_days }}-day tournament recap</span>
+                {% endif %}
+              </div>
+            </div>
+            <button type="button" class="wr-cta wr-anim" style="--d: 360ms" data-wr-next>
+              Unwrap Your Story →
+            </button>
+          </div>
+        </section>
+
+        <!-- Slide 2: The Big Numbers -->
+        <section class="wr-slide wr-theme-green" data-slide aria-label="Big Numbers">
+          <div class="wr-slide-inner">
+            <div class="wr-kicker wr-anim" style="--d: 0ms">THE SCOREBOARD</div>
+            {% if has_activity %}
+            <h2 class="wr-title wr-anim" style="--d: 70ms">Every rep added up.</h2>
+            <div class="wr-big-stat wr-anim" style="--d: 150ms">
+              <span class="wr-big-num" data-countup="{{ total_points_raw }}">{{ total_points_fmt }}</span>
+              <span class="wr-big-unit">points earned</span>
+            </div>
+            <p class="wr-subcopy wr-anim" style="--d: 220ms">
+              Ranked <strong>#{{ rank_by_points }}</strong> in the squad · <strong>{{ group_share_pct_fmt }}%</strong> of all group points.
+            </p>
+            <div class="wr-stat-grid wr-anim" style="--d: 300ms">
+              <div class="wr-stat-box">
+                <span class="wr-stat-val" data-countup="{{ total_sets }}">{{ total_sets }}</span>
+                <span class="wr-stat-lbl">Sets Logged</span>
+              </div>
+              <div class="wr-stat-box">
+                <span class="wr-stat-val" data-countup="{{ total_reps_raw }}">{{ total_reps_fmt }}</span>
+                <span class="wr-stat-lbl">Total Reps</span>
+              </div>
+              <div class="wr-stat-box">
+                <span class="wr-stat-val">{{ active_days }}</span>
+                <span class="wr-stat-lbl">Active Days</span>
+              </div>
+              {% if has_hang %}
+              <div class="wr-stat-box">
+                <span class="wr-stat-val">{{ total_hang_fmt }}</span>
+                <span class="wr-stat-lbl">Dead Hang Time</span>
+              </div>
+              {% endif %}
+            </div>
+            {% else %}
+            <h2 class="wr-title wr-anim" style="--d: 70ms">A quiet stretch — ready for the next run.</h2>
+            <p class="wr-lead wr-anim" style="--d: 160ms">
+              You had <strong>0 logged sets</strong> during {{ period_label }}, but the squad kept the tournament rolling. Tap ahead to see how the group performed!
+            </p>
+            {% endif %}
+          </div>
+        </section>
+
+        <!-- Slide 3: Consistency & Streaks -->
+        {% if has_activity %}
+        <section class="wr-slide wr-theme-blue" data-slide aria-label="Consistency and Streaks">
+          <div class="wr-slide-inner">
+            <div class="wr-kicker wr-anim" style="--d: 0ms">CONSISTENCY &amp; RHYTHM</div>
+            <h2 class="wr-title wr-anim" style="--d: 70ms">
+              {% if best_streak >= 7 %}
+                You built a {{ best_streak }}-day streak.
+              {% else if goals_met > 0 %}
+                You cleared {{ daily_goal_fmt }}+ pts {{ goals_met }} time{% if goals_met != 1 %}s{% endif %}.
+              {% else %}
+                Your tempo across {{ period_label }}.
+              {% endif %}
+            </h2>
+            <div class="wr-stat-grid wr-stat-grid--3 wr-anim" style="--d: 150ms">
+              <div class="wr-stat-box">
+                <span class="wr-stat-val wr-val-ok">{{ goals_met }}</span>
+                <span class="wr-stat-lbl">Goals Met ({{ goal_hit_rate_fmt }}%)</span>
+              </div>
+              <div class="wr-stat-box">
+                <span class="wr-stat-val wr-val-gold">{{ best_streak }}d</span>
+                <span class="wr-stat-lbl">Best Streak</span>
+              </div>
+              <div class="wr-stat-box">
+                <span class="wr-stat-val wr-val-gold">{{ wins }}</span>
+                <span class="wr-stat-lbl">21:30 Wins</span>
+              </div>
+            </div>
+            <div class="wr-chart-card wr-anim" style="--d: 250ms">
+              <div class="wr-chart-head">
+                <span>Points Timeline</span>
+                <span class="wr-chart-note">Gold = peak window</span>
+              </div>
+              {{ period_bars_svg|safe }}
+            </div>
+          </div>
+        </section>
+        {% endif %}
+
+        <!-- Slide 4: Top Exercises -->
+        {% if has_exercises %}
+        <section class="wr-slide wr-theme-gold" data-slide aria-label="Top Exercises">
+          <div class="wr-slide-inner">
+            <div class="wr-kicker wr-anim" style="--d: 0ms">YOUR SIGNATURE MOVES</div>
+            {% for ex in top_exercises %}
+              {% if loop.first %}
+              <h2 class="wr-title wr-anim" style="--d: 70ms">
+                #1 was <span class="wr-hl-gold">{{ ex.name }}</span>.
+              </h2>
+              <p class="wr-subcopy wr-anim" style="--d: 140ms">
+                {{ ex.volume_label }} · <strong>{{ ex.points_fmt }} pts</strong>
+              </p>
+              {% endif %}
+            {% endfor %}
+            <ol class="wr-rank-list wr-anim" style="--d: 220ms">
+              {% for ex in top_exercises %}
+              <li class="wr-rank-item">
+                <div class="wr-rank-top">
+                  <span class="wr-rank-name"><span class="wr-rank-idx">#{{ ex.rank }}</span> {{ ex.name }}</span>
+                  <span class="wr-rank-pts">{{ ex.points_fmt }} pts</span>
+                </div>
+                <div class="wr-rank-bar">
+                  <div class="wr-rank-fill" style="width: {{ ex.pct_of_top }}%;"></div>
+                </div>
+                <div class="wr-rank-sub">{{ ex.volume_label }}</div>
+              </li>
+              {% endfor %}
+            </ol>
+          </div>
+        </section>
+        {% endif %}
+
+        <!-- Slide 5: Muscle Split & Style -->
+        {% if has_exercises %}
+        <section class="wr-slide wr-theme-violet" data-slide aria-label="Muscle Split and Style">
+          <div class="wr-slide-inner">
+            <div class="wr-kicker wr-anim" style="--d: 0ms">TRAINING DNA</div>
+            <h2 class="wr-title wr-anim" style="--d: 70ms">How you built your points.</h2>
+            <div class="wr-chart-card wr-anim" style="--d: 150ms">
+              <div class="wr-chart-head">
+                <span>Movement Balance</span>
+                <span class="wr-chart-note">Share of exercise pts</span>
+              </div>
+              {{ category_bars_svg|safe }}
+            </div>
+            <div class="wr-stat-grid wr-anim" style="--d: 250ms">
+              <div class="wr-stat-box">
+                <span class="wr-stat-val">{{ weighted_sets }}</span>
+                <span class="wr-stat-lbl">Weighted Sets{% if weighted_sets > 0 %} (max +{{ max_load_pct_fmt }}% BW){% endif %}</span>
+              </div>
+              <div class="wr-stat-box">
+                <span class="wr-stat-val">{{ high_rep_bonuses }}</span>
+                <span class="wr-stat-lbl">Fatigue Bonuses</span>
+              </div>
+              {% match favorite_modifier %}
+                {% when Some with (m) %}
+                <div class="wr-stat-box wr-stat-box--wide">
+                  <span class="wr-stat-val wr-val-gold">{{ m }}</span>
+                  <span class="wr-stat-lbl">Signature Modifier ({{ favorite_modifier_sets }} sets)</span>
+                </div>
+                {% when None %}{% endmatch %}
+            </div>
+          </div>
+        </section>
+        {% endif %}
+
+        <!-- Slide 6: Strength Glow-Up -->
+        {% if has_improvement %}
+        <section class="wr-slide wr-theme-green" data-slide aria-label="Strength Glow-Up">
+          <div class="wr-slide-inner">
+            <div class="wr-kicker wr-anim" style="--d: 0ms">STRENGTH GLOW-UP</div>
+            <h2 class="wr-title wr-anim" style="--d: 70ms">You leveled up your <span class="wr-hl-ok">{{ imp_exercise }}</span>.</h2>
+            <div class="wr-pr-hero wr-anim" style="--d: 150ms">
+              <span class="wr-pr-from">{{ imp_start_fmt }}</span>
+              <span class="wr-pr-arrow">→</span>
+              <span class="wr-pr-to">{{ imp_end_fmt }}</span>
+              <span class="wr-pill wr-pill--ok">+{{ imp_pct_fmt }}%</span>
+            </div>
+            <p class="wr-subcopy wr-anim" style="--d: 220ms">
+              +{{ imp_delta_fmt }} reps max gain · <strong>{{ pr_count }}</strong> new core PR{% if pr_count != 1 %}s{% endif %} logged in this period.
+            </p>
+            <div class="wr-chart-card wr-anim" style="--d: 300ms">
+              <div class="wr-chart-head">
+                <span>{{ imp_exercise }} Max Trajectory</span>
+                <span class="wr-chart-note">{{ imp_start_fmt }} → {{ imp_end_fmt }}</span>
+              </div>
+              <div class="wr-spark-wrap">
+                {{ imp_sparkline_svg|safe }}
+              </div>
+            </div>
+          </div>
+        </section>
+        {% endif %}
+
+        <!-- Slide 7: Peak Day -->
+        {% if has_peak_day %}
+        <section class="wr-slide wr-theme-red" data-slide aria-label="Peak Day">
+          <div class="wr-slide-inner">
+            <div class="wr-kicker wr-anim" style="--d: 0ms">BEAST MODE DAY</div>
+            <h2 class="wr-title wr-anim" style="--d: 70ms">{{ peak_date }} was untouchable.</h2>
+            <div class="wr-big-stat wr-anim" style="--d: 150ms">
+              <span class="wr-big-num wr-val-gold">{{ peak_points_fmt }}</span>
+              <span class="wr-big-unit">points · {{ peak_multiple_fmt }} daily goal</span>
+            </div>
+            {% if !peak_items.is_empty() %}
+            <div class="wr-list-card wr-anim" style="--d: 240ms">
+              <div class="wr-chart-head">
+                <span>What fueled that day</span>
+              </div>
+              {% for it in peak_items %}
+              <div class="wr-line-row">
+                <div>
+                  <strong>{{ it.label }}</strong>
+                  <span class="wr-line-sub">{{ it.summary }}</span>
+                </div>
+                <span class="wr-line-pts">+{{ it.points_fmt }}</span>
+              </div>
+              {% endfor %}
+            </div>
+            {% endif %}
+          </div>
+        </section>
+        {% endif %}
+
+        <!-- Slide 8: Workout Clock -->
+        {% if has_clock %}
+        <section class="wr-slide wr-theme-blue" data-slide aria-label="Workout Clock">
+          <div class="wr-slide-inner">
+            <div class="wr-kicker wr-anim" style="--d: 0ms">YOUR TRAINING CLOCK</div>
+            <h2 class="wr-title wr-anim" style="--d: 70ms">Peak hour: <span class="wr-hl-gold">{{ peak_hour_label }}</span></h2>
+            <p class="wr-subcopy wr-anim" style="--d: 140ms">
+              Strongest day of the week: <strong>{{ favorite_weekday }}</strong> (Europe/Berlin).
+            </p>
+            <div class="wr-chart-card wr-anim" style="--d: 220ms">
+              <div class="wr-chart-head">
+                <span>24-Hour Activity Distribution</span>
+                <span class="wr-chart-note">Gold = peak hour</span>
+              </div>
+              {{ hourly_histogram_svg|safe }}
+            </div>
+          </div>
+        </section>
+        {% endif %}
+
+        <!-- Slide 9: Quests, Challenges & Hall of Fame -->
+        {% if has_quests_or_hof %}
+        <section class="wr-slide wr-theme-gold" data-slide aria-label="Quests and Milestones">
+          <div class="wr-slide-inner">
+            <div class="wr-kicker wr-anim" style="--d: 0ms">QUESTS &amp; MILESTONES</div>
+            <h2 class="wr-title wr-anim" style="--d: 70ms">Beyond the basic sets.</h2>
+            <div class="wr-stat-grid wr-anim" style="--d: 150ms">
+              {% if quests_claimed > 0 %}
+              <div class="wr-stat-box">
+                <span class="wr-stat-val wr-val-gold">{{ quests_claimed }}</span>
+                <span class="wr-stat-lbl">Quests Claimed ({{ quest_points_fmt }} pts)</span>
+              </div>
+              {% endif %}
+              {% if burpee_days > 0 %}
+              <div class="wr-stat-box">
+                <span class="wr-stat-val wr-val-ok">{{ burpee_days }}</span>
+                <span class="wr-stat-lbl">Burpee Challenge Days ({{ burpee_points_fmt }} pts)</span>
+              </div>
+              {% endif %}
+              {% match favorite_quest %}
+                {% when Some with (fq) %}
+                <div class="wr-stat-box wr-stat-box--wide">
+                  <span class="wr-stat-val" style="font-size: 1.15rem;">{{ fq }}</span>
+                  <span class="wr-stat-lbl">Most Claimed Quest</span>
+                </div>
+                {% when None %}{% endmatch %}
+            </div>
+            {% if !hof_highlights.is_empty() %}
+            <div class="wr-list-card wr-anim" style="--d: 250ms">
+              <div class="wr-chart-head"><span>Hall of Fame Inducted</span></div>
+              {% for h in hof_highlights %}
+              <div class="wr-line-row">
+                <div>
+                  <strong>{{ h.title }}</strong>
+                  <span class="wr-line-sub">{{ h.result_text }}</span>
+                </div>
+                <span class="wr-line-pts">{{ h.achieved_date }}</span>
+              </div>
+              {% endfor %}
+            </div>
+            {% endif %}
+          </div>
+        </section>
+        {% endif %}
+
+        <!-- Slide 10: Athlete Archetype -->
+        <section class="wr-slide wr-theme-{{ archetype.accent }}" data-slide aria-label="Athlete Archetype">
+          <div class="wr-slide-inner wr-center">
+            <div class="wr-kicker wr-anim" style="--d: 0ms">YOUR TOURNAMENT ARCHETYPE</div>
+            <div class="wr-archetype-badge wr-anim" style="--d: 100ms">{{ archetype.badge }}</div>
+            <h2 class="wr-hero-title wr-anim" style="--d: 190ms">{{ archetype.title }}</h2>
+            <p class="wr-lead wr-anim" style="--d: 290ms">{{ archetype.tagline }}</p>
+          </div>
+        </section>
+
+        <!-- Slide 11: Squad Finale & Superlatives -->
+        <section class="wr-slide wr-theme-blue" data-slide aria-label="Squad Finale">
+          <div class="wr-slide-inner">
+            <div class="wr-kicker wr-anim" style="--d: 0ms">THE SQUAD FINALE</div>
+            <h2 class="wr-title wr-anim" style="--d: 70ms">{{ group_total_points_fmt }} combined points.</h2>
+            <p class="wr-subcopy wr-anim" style="--d: 130ms">
+              {{ group_active_athletes }} active athletes · {{ group_total_sets }} sets · {{ group_total_reps_fmt }} reps · {{ group_total_goals }} daily goals crushed.
+            </p>
+            {% if !podium.is_empty() %}
+            <div class="wr-list-card wr-anim" style="--d: 200ms">
+              <div class="wr-chart-head"><span>Period Standings</span><span>Pts · Wins</span></div>
+              {% for p in podium %}
+              <div class="wr-line-row {% if p.is_me %}is-me{% endif %}">
+                <div>
+                  <strong>#{{ p.rank }} {{ p.display_name }}</strong>
+                  {% if p.best_streak > 0 %}<span class="wr-line-sub">Best streak {{ p.best_streak }}d</span>{% endif %}
+                </div>
+                <span class="wr-line-pts">{{ p.points_fmt }} · {{ p.wins }}W</span>
+              </div>
+              {% endfor %}
+            </div>
+            {% endif %}
+            {% if !superlatives.is_empty() %}
+            <div class="wr-awards-grid wr-anim" style="--d: 290ms">
+              {% for a in superlatives %}
+              <div class="wr-award-chip">
+                <div class="wr-award-title">{{ a.title }}</div>
+                <div class="wr-award-who">{{ a.winner_names }}</div>
+                <div class="wr-award-val">{{ a.metric_value }}</div>
+              </div>
+              {% endfor %}
+            </div>
+            {% endif %}
+          </div>
+        </section>
+
+        <!-- Slide 12: Shareable Summary Card -->
+        <section class="wr-slide wr-theme-gold" data-slide aria-label="Shareable Summary">
+          <div class="wr-slide-inner">
+            <div class="wr-kicker wr-anim" style="--d: 0ms">YOUR KEEPSAKE CARD</div>
+            <div class="wr-poster wr-anim" style="--d: 90ms">
+              <div class="wr-poster-head">
+                <span class="wr-poster-title">{{ title }}</span>
+                <span class="wr-poster-period">{{ period_label }}</span>
+              </div>
+              <div class="wr-poster-who">{{ athlete_name }}</div>
+              <div class="wr-poster-persona">{{ archetype.title }} · <span class="wr-poster-badge">{{ archetype.badge }}</span></div>
+              <div class="wr-poster-stats">
+                <div><strong>{{ total_points_fmt }}</strong><span>Points</span></div>
+                <div><strong>{{ goals_met }}</strong><span>Goals</span></div>
+                <div><strong>{{ best_streak }}d</strong><span>Streak</span></div>
+                <div><strong>{{ wins }}</strong><span>Wins</span></div>
+              </div>
+              {% if !top_exercises.is_empty() %}
+              <div class="wr-poster-top">
+                <div class="wr-poster-top-lbl">TOP EXERCISES</div>
+                <ol>
+                  {% for ex in top_exercises %}
+                  <li><span>{{ ex.name }}</span><span>{{ ex.points_fmt }} pts</span></li>
+                  {% endfor %}
+                </ol>
+              </div>
+              {% endif %}
+              <div class="wr-poster-foot">fitness.plamper.org</div>
+            </div>
+            <div class="wr-share-actions wr-anim" style="--d: 210ms">
+              <button type="button" class="wr-cta" id="wr-download-png">Save PNG Card</button>
+              <button type="button" class="wr-btn-ghost" id="wr-copy-text">Copy Recap Text</button>
+            </div>
+            <div class="wr-share-status" id="wr-share-status" role="status" aria-live="polite"></div>
+            <div class="wr-end-links wr-anim" style="--d: 290ms">
+              <button type="button" class="wr-link-btn" id="wr-replay-btn">↺ Replay</button>
+              <a href="/wrapped?archive=1" class="wr-link-btn">Past Editions</a>
+              <a href="/" class="wr-link-btn">Back to Dashboard →</a>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <footer class="wr-controls" aria-label="Slide navigation">
+        <button type="button" class="wr-nav-btn" id="wr-prev-btn" aria-label="Previous slide">← Prev</button>
+        <span class="wr-counter" id="wr-counter">1 / 12</span>
+        <button type="button" class="wr-nav-btn" id="wr-next-btn" aria-label="Next slide">Next →</button>
+      </footer>
+    </div>
+  </div>
+
+  <script id="wrapped-share-data" type="application/json">{{ share_json|safe }}</script>
+</body>
+</html>

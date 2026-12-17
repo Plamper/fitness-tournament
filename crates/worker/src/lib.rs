@@ -35,6 +35,7 @@ fn is_public_asset(path: &str) -> bool {
         || path.starts_with("/assets/icons/")
         || path == "/assets/js/htmx.min.js"
         || path == "/assets/js/ui.js"
+        || path == "/assets/js/wrapped.js"
         || path == "/manifest.webmanifest"
         || path == "/sw.js"
         || path == "/offline.html"
@@ -209,6 +210,12 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
         }
 
         (Method::Get, "/rules") => routes::rules::get_rules(&db, &user).await,
+
+        (Method::Get, "/wrapped") => routes::wrapped::get_wrapped_index(req, &db, &user).await,
+        (Method::Get, p) if p.starts_with("/wrapped/") => {
+            let slug = p.trim_start_matches("/wrapped/");
+            routes::wrapped::get_wrapped_edition(req, &db, &user, slug).await
+        }
 
         (Method::Get, "/push/config") => routes::push::get_push_config(&env, &db, &user).await,
         (Method::Post, "/push/subscribe") => routes::push::post_subscribe(req, &db, &user).await,
@@ -409,6 +416,8 @@ mod tests {
             "/assets/icons/icon-192.png",
             "/assets/js/htmx.min.js",
             "/assets/js/ui.js",
+            "/assets/js/wrapped.js",
+            "/assets/css/wrapped.css",
             "/manifest.webmanifest",
             "/sw.js",
             "/offline.html",

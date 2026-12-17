@@ -191,7 +191,6 @@ fn escape_svg_text(s: &str) -> String {
 }
 
 /// Render a vertical bar chart of period points (monthly or weekly buckets) for Wrapped Slide 3.
-#[allow(dead_code)]
 pub fn render_wrapped_period_bars_svg(buckets: &[PeriodBucketStat]) -> String {
     let w = 360.0_f64;
     let h = 124.0_f64;
@@ -270,7 +269,6 @@ pub fn render_wrapped_period_bars_svg(buckets: &[PeriodBucketStat]) -> String {
 }
 
 /// Render horizontal category balance bars (Push / Pull / Legs / Core) for Wrapped Slide 5.
-#[allow(dead_code)]
 pub fn render_wrapped_category_bars_svg(categories: &[CategoryStat]) -> String {
     let w = 360.0_f64;
     let row_h = 30.0_f64;
@@ -332,7 +330,6 @@ pub fn render_wrapped_category_bars_svg(categories: &[CategoryStat]) -> String {
 }
 
 /// Render a 24-hour Europe/Berlin activity histogram with a 21:30 cutoff marker for Wrapped Slide 8.
-#[allow(dead_code)]
 pub fn render_wrapped_hourly_histogram_svg(hourly_counts: &[usize]) -> String {
     let w = 360.0_f64;
     let h = 112.0_f64;
