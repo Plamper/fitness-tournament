@@ -739,6 +739,7 @@ pub fn compute_wrapped_data(
     period_end: &str,
     today_str: &str,
     last_settled_date: NaiveDate,
+    is_full_history: bool,
 ) -> (GroupWrappedPayload, Vec<AthleteWrappedPayload>) {
     let start_date = NaiveDate::parse_from_str(period_start, "%Y-%m-%d")
         .unwrap_or_else(|_| NaiveDate::from_ymd_opt(2026, 1, 1).unwrap());
@@ -949,9 +950,11 @@ pub fn compute_wrapped_data(
             }
         }
 
-        // Bridge active streak-adjusted dates (forgiven/manual pre-import or admin-edited gaps)
-        // matching `routes/profiles.rs`, strictly clamped to `[period_start, period_end]`.
-        let mut period_adjusted = rollover_adjusted_by_aid.remove(&aid).unwrap_or_default();
+        // Historical settled rollover streak-adjusted dates (from `streak_after` snapshots),
+        // kept separate from active-streak adjusted dates so `compute_best_streak` never glues
+        // a pre-streak day onto the front of an admin-authoritative `current_streak`.
+        let rollover_adjusted = rollover_adjusted_by_aid.remove(&aid).unwrap_or_default();
+        let mut period_adjusted = rollover_adjusted.clone();
         for d in
             compute_active_streak_adjusted_dates(athlete.current_streak, last_settled_date, dmap)
         {
@@ -986,19 +989,34 @@ pub fn compute_wrapped_data(
             0
         };
 
-        // Count streak-adjusted days inside the period toward goals_met so goals_met >= best_streak
-        for adj_d in &period_adjusted {
-            let already_met = dmap
-                .and_then(|m| m.get(adj_d))
-                .map(|s| s.goal_met)
-                .unwrap_or(false);
-            if !already_met {
-                goals_met += 1;
+        let wins = if is_full_history {
+            athlete.wins.max(0) as usize
+        } else {
+            win_dates_by_aid.get(&aid).map(HashSet::len).unwrap_or(0)
+        };
+
+        if is_full_history {
+            let live_today_goal = usize::from(
+                today_goal_met && today_date <= end_date && today_date > last_settled_date,
+            );
+            goals_met = athlete.daily_goals_met.max(0) as usize + live_today_goal;
+        } else {
+            // Count streak-adjusted days inside bounded periods toward goals_met
+            for adj_d in &period_adjusted {
+                let already_met = dmap
+                    .and_then(|m| m.get(adj_d))
+                    .map(|s| s.goal_met)
+                    .unwrap_or(false);
+                if !already_met {
+                    goals_met += 1;
+                }
             }
         }
 
-        let wins = win_dates_by_aid.get(&aid).map(HashSet::len).unwrap_or(0);
-        let best_streak = compute_best_streak(dmap, &period_adjusted, period_floor_streak);
+        let mut best_streak = compute_best_streak(dmap, &rollover_adjusted, period_floor_streak);
+        if is_full_history && goals_met > 0 {
+            best_streak = best_streak.min(goals_met as i64);
+        }
         let goal_hit_rate_pct = ((goals_met as f64 / period_days as f64) * 100.0).min(100.0);
         let period_buckets = build_period_buckets(start_date, end_date, dmap, &period_adjusted);
 
@@ -1575,6 +1593,13 @@ async fn compute_from_db(
     let today_date = NaiveDate::parse_from_str(&today_str, "%Y-%m-%d")
         .unwrap_or_else(|_| NaiveDate::from_ymd_opt(2026, 12, 17).unwrap());
     let last_settled_date = load_last_settled_date(db, today_date, &today_str).await?;
+    let last_settled_str = last_settled_date.format("%Y-%m-%d").to_string();
+    let earliest_log_date = load_earliest_log_date(db).await.ok().flatten();
+    let is_full_history = period_end >= last_settled_str.as_str()
+        && earliest_log_date
+            .as_deref()
+            .map(|min_d| period_start <= min_d)
+            .unwrap_or(true);
     Ok(compute_wrapped_data(
         &athletes,
         &logs,
@@ -1587,6 +1612,7 @@ async fn compute_from_db(
         period_end,
         &today_str,
         last_settled_date,
+        is_full_history,
     ))
 }
 
@@ -2206,6 +2232,7 @@ mod tests {
             "2026-06-10",
             "2026-06-20",
             NaiveDate::from_ymd_opt(2026, 6, 19).unwrap(),
+            false,
         );
 
         assert_eq!(group.period_days, 10);
@@ -2373,6 +2400,7 @@ mod tests {
             "2026-12-17",
             "2026-12-17",
             last_settled,
+            false,
         );
         let seb_full = full.iter().find(|p| p.athlete_id == 1).unwrap();
         assert_eq!(seb_full.best_streak, 11);
@@ -2395,9 +2423,77 @@ mod tests {
             "2026-12-17",
             "2026-12-17",
             last_settled,
+            false,
         );
         let seb_short = short.iter().find(|p| p.athlete_id == 1).unwrap();
         assert_eq!(seb_short.best_streak, 5);
         assert_eq!(seb_short.goals_met, 5);
+
+        // 3. Full-history Wrapped: uses authoritative Admin board values and NEVER glues a
+        // pre-streak day (Dec 6) onto the front of an admin-set 10-day streak (Dec 7..Dec 16).
+        let mut oliver_admin = mk_athlete(3, "OliverAdmin");
+        oliver_admin.current_streak = 10;
+        oliver_admin.daily_goals_met = 10;
+        oliver_admin.wins = 36;
+        let pre_streak_logs = vec![
+            // Day immediately before active_start (Dec 6) has 500+ raw pts
+            mk_log(
+                10,
+                "2026-12-06",
+                "2026-12-06T18:00:00Z",
+                3,
+                "quest",
+                "Q",
+                600.0,
+                "Standard",
+                0.0,
+                600.0,
+                0,
+            ),
+            mk_log(
+                11,
+                "2026-12-07",
+                "2026-12-07T18:00:00Z",
+                3,
+                "quest",
+                "Q",
+                600.0,
+                "Standard",
+                0.0,
+                600.0,
+                0,
+            ),
+            mk_log(
+                12,
+                "2026-12-16",
+                "2026-12-16T18:00:00Z",
+                3,
+                "quest",
+                "Q",
+                600.0,
+                "Standard",
+                0.0,
+                600.0,
+                0,
+            ),
+        ];
+        let (_, full_hist) = compute_wrapped_data(
+            &[oliver_admin],
+            &pre_streak_logs,
+            &[],
+            &[],
+            &[],
+            &[],
+            &scoring,
+            "2026-01-01",
+            "2026-12-17",
+            "2026-12-17",
+            last_settled,
+            true,
+        );
+        let oa = &full_hist[0];
+        assert_eq!(oa.best_streak, 10); // Exact admin value (NOT 11!)
+        assert_eq!(oa.goals_met, 10); // Exact admin value
+        assert_eq!(oa.wins, 36); // Exact admin value
     }
 }

@@ -483,7 +483,10 @@ async fn render_profile_detail(
         last_settled_date,
         athlete_summaries,
     );
-    let best_streak = compute_best_streak(athlete_summaries, &adjusted_dates, live_streak);
+    // Keep `adjusted_dates` for heatmap display, but pass an empty set to `compute_best_streak`
+    // with `live_streak` as the floor so a pre-streak logged day right before `active_start`
+    // is never glued onto the front of an admin-settled streak.
+    let best_streak = compute_best_streak(athlete_summaries, &HashSet::new(), live_streak);
 
     let since_30d = (today_date - Duration::days(29))
         .format("%Y-%m-%d")
