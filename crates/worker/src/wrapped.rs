@@ -1238,6 +1238,7 @@ pub fn compute_wrapped_data(
 
     let snapshot_pairs: Vec<(String, String)> = period_rollovers
         .iter()
+        .filter(|r| r.streak_processed_at.is_some())
         .map(|r| (r.tournament_date.clone(), r.scores_snapshot_json.clone()))
         .collect();
 
@@ -1250,7 +1251,10 @@ pub fn compute_wrapped_data(
     // Collect historical streak-adjusted dates recorded via `streak_after` in settled rollovers
     // inside `[period_start, period_end]` so even previously broken streaks stay bridged accurately.
     let mut rollover_adjusted_by_aid: HashMap<i64, HashSet<String>> = HashMap::new();
-    for r in &period_rollovers {
+    for r in period_rollovers
+        .iter()
+        .filter(|r| r.streak_processed_at.is_some())
+    {
         if is_imported_watermark_json(&r.scores_snapshot_json) {
             continue;
         }
@@ -2004,7 +2008,7 @@ async fn compute_from_db(
 
     let rollovers = db
         .prepare(
-            "SELECT tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json \
+            "SELECT tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json, streak_processed_at \
              FROM daily_rollovers \
              WHERE tournament_date >= ?1 AND tournament_date <= ?2",
         )

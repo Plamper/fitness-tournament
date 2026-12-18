@@ -127,9 +127,13 @@ struct RolloverWinnerRow {
     streak_processed_at: Option<String>,
 }
 
+/// Extract frozen `(tournament_date, scores_snapshot_json)` pairs only from rollovers
+/// whose midnight streak settlement has completed (`streak_processed_at.is_some()`),
+/// so interim 21:30 daily-win snapshots never overwrite live post-21:30 logs.
 fn settled_snapshot_pairs(rollovers: &[RolloverWinnerRow]) -> Vec<(String, String)> {
     rollovers
         .iter()
+        .filter(|r| r.streak_processed_at.is_some())
         .map(|r| (r.tournament_date.clone(), r.scores_snapshot_json.clone()))
         .collect()
 }
@@ -246,7 +250,7 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
 
     let rollovers = db
         .prepare(
-            "SELECT tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json \
+            "SELECT tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json, streak_processed_at \
              FROM daily_rollovers WHERE tournament_date >= ?1",
         )
         .bind(&[JsValue::from_str(&since_30d)])?
@@ -453,7 +457,7 @@ async fn render_profile_detail(
     // Load authoritative rollovers (for frozen scores/goal status + official day winners)
     let all_rollovers = db
         .prepare(
-            "SELECT tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json \
+            "SELECT tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json, streak_processed_at \
              FROM daily_rollovers ORDER BY tournament_date ASC",
         )
         .all()
