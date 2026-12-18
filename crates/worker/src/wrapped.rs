@@ -211,6 +211,8 @@ pub struct WrappedRolloverRow {
     pub winner_athlete_ids: String,
     pub winner_points: f64,
     pub scores_snapshot_json: String,
+    #[serde(default)]
+    pub streak_processed_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -2824,6 +2826,7 @@ mod tests {
             winner_athlete_ids: "[2]".to_string(),
             winner_points: 550.0,
             scores_snapshot_json: r#"[{"athlete_id":2,"display_name":"Oliver","points":550.0,"goal_met":true,"winner":true,"streak_before":5,"streak_after":6}]"#.to_string(),
+            streak_processed_at: Some("2026-12-11T00:05:00Z".to_string()),
         }];
 
         let last_settled = NaiveDate::from_ymd_opt(2026, 12, 16).unwrap();
@@ -3134,5 +3137,58 @@ mod tests {
         );
         assert_eq!(window_30d[0].best_streak, 2);
         assert_eq!(window_30d[0].goals_met, 2);
+    }
+
+    #[test]
+    fn test_wrapped_ignores_unsettled_2130_snapshot_for_today_points() {
+        let scoring = ScoringConfig::default();
+        let athletes = vec![mk_athlete(1, "Seb")];
+        let logs = vec![mk_log(
+            1,
+            "2026-12-18",
+            "2026-12-18T21:00:00Z",
+            1,
+            "quest",
+            "Q",
+            600.0,
+            "Standard",
+            0.0,
+            600.0,
+            0,
+        )];
+        let rollovers = vec![WrappedRolloverRow {
+            tournament_date: "2026-12-18".to_string(),
+            winner_athlete_ids: "[1]".to_string(),
+            winner_points: 300.0,
+            scores_snapshot_json:
+                r#"[{"athlete_id":1,"display_name":"Seb","points":300.0,"goal_met":false,"winner":true}]"#
+                    .to_string(),
+            streak_processed_at: None,
+        }];
+        let last_settled = NaiveDate::from_ymd_opt(2026, 12, 17).unwrap();
+
+        let (_, per_athlete) = compute_wrapped_data(
+            &athletes,
+            &logs,
+            &[],
+            &[],
+            &rollovers,
+            &[],
+            &scoring,
+            "2026-12-18",
+            "2026-12-18",
+            "2026-12-18",
+            last_settled,
+            false,
+        );
+
+        let seb = per_athlete.iter().find(|p| p.athlete_id == 1).unwrap();
+        assert!(
+            (seb.total_points - 600.0).abs() < 1e-6,
+            "expected live 600.0 pts, got {}",
+            seb.total_points
+        );
+        assert_eq!(seb.goals_met, 1);
+        assert_eq!(seb.wins, 1);
     }
 }
