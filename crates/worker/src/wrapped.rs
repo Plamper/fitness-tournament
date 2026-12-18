@@ -533,203 +533,631 @@ fn compute_athlete_max_progress(
     (pr_count, best_imp)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn pick_archetype(
-    active_days: usize,
-    total_points: f64,
-    total_sets: usize,
-    goals_met: usize,
-    effective_period_days: usize,
-    best_streak: i64,
-    goal_hit_rate_pct: f64,
-    hourly_counts: &[usize],
-    weighted_sets: usize,
-    max_load_pct_bw: f64,
-    high_rep_bonuses: usize,
-    favorite_modifier: Option<&str>,
-    favorite_modifier_sets: usize,
-    quests_claimed: usize,
-    quest_points: f64,
-    top_improvement: Option<&MaxImprovementStat>,
-    categories: &[CategoryStat],
-) -> ArchetypeInfo {
-    if active_days == 0 || total_points <= 0.0 {
-        return ArchetypeInfo {
-            title: "The Fresh Challenger".to_string(),
-            badge: "READY TO LAUNCH".to_string(),
-            tagline: "Every legendary streak starts with set number one. Your chapter is up next."
-                .to_string(),
-            accent: "violet".to_string(),
-        };
+fn fresh_challenger_archetype() -> ArchetypeInfo {
+    ArchetypeInfo {
+        title: "The Fresh Challenger".to_string(),
+        badge: "READY TO LAUNCH".to_string(),
+        tagline: "Every legendary streak starts with set number one. Your chapter is up next."
+            .to_string(),
+        accent: "violet".to_string(),
     }
+}
 
-    let total_timed: usize = hourly_counts.iter().sum();
-    let late_count: usize = if hourly_counts.len() == 24 {
-        hourly_counts[20..24].iter().sum::<usize>() + hourly_counts[0..2].iter().sum::<usize>()
+struct ModTrait {
+    key: &'static str,
+    word: &'static str,
+    badge: &'static str,
+    accent: &'static str,
+    score: f64,
+    clause: String,
+}
+
+struct RoleTrait {
+    key: &'static str,
+    word: &'static str,
+    badge: &'static str,
+    score: f64,
+    clause: String,
+}
+
+struct SquadBenchmarks {
+    max_points: f64,
+    max_wins: f64,
+    max_streak: f64,
+    max_weighted: f64,
+    max_peak_mult: f64,
+    max_quests: f64,
+    max_prs: f64,
+    max_high_rep: f64,
+    max_sets_per_day: f64,
+}
+
+fn score_athlete_modifiers(
+    p: &AthleteWrappedPayload,
+    effective_period_days: usize,
+    bench: &SquadBenchmarks,
+) -> Vec<ModTrait> {
+    let total_timed: usize = p.hourly_counts.iter().sum();
+    let late_count: usize = if p.hourly_counts.len() == 24 {
+        p.hourly_counts[20..24].iter().sum::<usize>() + p.hourly_counts[0..2].iter().sum::<usize>()
     } else {
         0
     };
-    let dawn_count: usize = if hourly_counts.len() == 24 {
-        hourly_counts[5..10].iter().sum()
+    let dawn_count: usize = if p.hourly_counts.len() == 24 {
+        p.hourly_counts[5..10].iter().sum()
     } else {
         0
     };
+    let late_ratio = if total_timed > 0 {
+        late_count as f64 / total_timed as f64
+    } else {
+        0.0
+    };
+    let dawn_ratio = if total_timed > 0 {
+        dawn_count as f64 / total_timed as f64
+    } else {
+        0.0
+    };
 
-    // "The Iron Metronome" requires BOTH sustained streaks AND genuinely high overall consistency
-    // across the active tournament window (so athletes who streak briefly then drop out don't get it).
     let min_iron_streak: i64 = if effective_period_days > 35 {
         30
     } else {
         14.min(effective_period_days as i64)
     };
     let min_iron_goals: usize = 14.min(effective_period_days);
-    if goal_hit_rate_pct >= 80.0 && best_streak >= min_iron_streak && goals_met >= min_iron_goals {
-        return ArchetypeInfo {
-            title: "The Iron Metronome".to_string(),
-            badge: "UNBREAKABLE RHYTHM".to_string(),
-            tagline: "Rain or shine, you showed up and stacked daily goals like clockwork."
-                .to_string(),
-            accent: "green".to_string(),
-        };
-    }
+    let iron_eligible = p.goal_hit_rate_pct >= 80.0
+        && p.best_streak >= min_iron_streak
+        && p.goals_met >= min_iron_goals;
 
-    if total_timed >= 8 && (late_count as f64 / total_timed as f64) >= 0.42 {
-        return ArchetypeInfo {
-            title: "The 21:29 Closer".to_string(),
-            badge: "PRIME-TIME GRINDER".to_string(),
-            tagline: "When the sun goes down and the cutoff ticks closer, your engine turns on."
-                .to_string(),
-            accent: "violet".to_string(),
-        };
-    }
+    let mut mods = Vec::with_capacity(12);
 
-    if total_timed >= 8 && (dawn_count as f64 / total_timed as f64) >= 0.35 {
-        return ArchetypeInfo {
-            title: "The Dawn Lifter".to_string(),
-            badge: "EARLY BIRD".to_string(),
-            tagline: "Half the squad is still asleep while you're already banking morning points."
-                .to_string(),
-            accent: "gold".to_string(),
-        };
-    }
-
-    if weighted_sets >= 12 || max_load_pct_bw >= 20.0 {
-        return ArchetypeInfo {
-            title: "The Weighted Juggernaut".to_string(),
-            badge: "EXTRA GRAVITY".to_string(),
-            tagline: "Bodyweight wasn't enough—you strapped on extra steel and kept moving."
-                .to_string(),
-            accent: "red".to_string(),
-        };
-    }
-
-    if total_sets >= 12 && high_rep_bonuses >= 5 && (high_rep_bonuses * 4 >= total_sets) {
-        return ArchetypeInfo {
-            title: "The High-Rep Machine".to_string(),
-            badge: "FATIGUE BONUS HUNTER".to_string(),
-            tagline:
-                "You live past the burn threshold—turning long sets into massive point surges."
-                    .to_string(),
-            accent: "gold".to_string(),
-        };
-    }
-
-    if total_sets >= 12
-        && favorite_modifier.is_some()
-        && favorite_modifier_sets >= 5
-        && (favorite_modifier_sets * 4 >= total_sets)
-    {
-        let mod_name = favorite_modifier.unwrap_or("Advanced");
-        return ArchetypeInfo {
-            title: "The Gravity Defier".to_string(),
-            badge: format!("{} SPECIALIST", mod_name.to_ascii_uppercase()),
-            tagline: format!(
-                "You made {mod_name} sets your signature weapon—earning multipliers the hard way."
+    if iron_eligible {
+        let streak_rel = (p.best_streak as f64 / bench.max_streak.max(1.0)).min(1.0);
+        let score = 0.85 + (p.goal_hit_rate_pct / 100.0) * 0.45 + streak_rel * 0.45;
+        mods.push(ModTrait {
+            key: "iron",
+            word: "Iron",
+            badge: "UNBREAKABLE",
+            accent: "green",
+            score,
+            clause: format!(
+                "{}% consistency and a {}-day best streak",
+                fmt_rounded(p.goal_hit_rate_pct),
+                p.best_streak
             ),
-            accent: "blue".to_string(),
-        };
+        });
     }
 
-    if quests_claimed >= 4 && total_points > 0.0 && (quest_points / total_points) >= 0.28 {
-        return ArchetypeInfo {
-            title: "The Quest Hunter".to_string(),
-            badge: "BONUS TACTICIAN".to_string(),
-            tagline:
-                "You never left daily quest points on the table—playing the full tournament board."
-                    .to_string(),
-            accent: "gold".to_string(),
-        };
+    if p.wins >= 2 {
+        let win_rel = (p.wins as f64 / bench.max_wins.max(1.0)).min(1.0);
+        let win_rate = p.wins as f64 / (p.active_days.max(1) as f64);
+        let score = 0.65 + win_rel * 0.85 + (win_rate * 0.8).min(0.4);
+        mods.push(ModTrait {
+            key: "crowned",
+            word: "Crowned",
+            badge: "21:30 VICTOR",
+            accent: "gold",
+            score,
+            clause: format!("{} official 21:30 daily victories", p.wins),
+        });
     }
 
-    if let Some(imp) = top_improvement {
-        if imp.pct_gain >= 25.0 {
-            return ArchetypeInfo {
-                title: "The Rising Force".to_string(),
-                badge: "PR BREAKER".to_string(),
-                tagline: format!(
-                    "You shattered your {} max by +{}%—pure measurable progress.",
-                    imp.exercise,
-                    fmt_rounded(imp.pct_gain)
+    if p.weighted_sets >= 5 || p.max_load_pct_bw >= 10.0 {
+        let w_rel = (p.weighted_sets as f64 / bench.max_weighted.max(1.0)).min(1.0);
+        let load_bonus = (p.max_load_pct_bw / 40.0).min(0.6);
+        let score = 0.60 + w_rel * 0.80 + load_bonus;
+        mods.push(ModTrait {
+            key: "weighted",
+            word: "Weighted",
+            badge: "EXTRA GRAVITY",
+            accent: "red",
+            score,
+            clause: format!(
+                "{} weighted sets up to +{}% BW",
+                p.weighted_sets,
+                fmt_num(p.max_load_pct_bw)
+            ),
+        });
+    }
+
+    if let Some(pd) = &p.peak_day {
+        if pd.multiple_of_goal >= 5.0 {
+            let peak_rel = (pd.multiple_of_goal / bench.max_peak_mult.max(1.0)).min(1.0);
+            let score = 0.58 + peak_rel * 0.85 + (pd.multiple_of_goal / 35.0).min(0.45);
+            mods.push(ModTrait {
+                key: "volcanic",
+                word: "Volcanic",
+                badge: "PEAK SURGE",
+                accent: "red",
+                score,
+                clause: format!(
+                    "an explosive {}-pt peak day ({:.1}× daily goal)",
+                    fmt_rounded(pd.points),
+                    pd.multiple_of_goal
                 ),
-                accent: "green".to_string(),
-            };
+            });
         }
     }
 
-    let balanced = categories.len() == 4 && categories.iter().all(|c| c.pct >= 12.0);
-    if balanced {
-        return ArchetypeInfo {
-            title: "The All-Rounder".to_string(),
-            badge: "FULL-BODY ATHLETE".to_string(),
-            tagline: "Push, pull, legs, and core—you built a balanced engine with zero weak links."
-                .to_string(),
-            accent: "blue".to_string(),
-        };
+    if total_timed >= 4 && late_ratio >= 0.30 {
+        let score = 0.55 + late_ratio * 1.15;
+        mods.push(ModTrait {
+            key: "midnight",
+            word: "Midnight",
+            badge: "LATE CLOSER",
+            accent: "violet",
+            score,
+            clause: format!(
+                "{}% of logged sessions hitting after 20:00 Berlin",
+                fmt_rounded(late_ratio * 100.0)
+            ),
+        });
     }
 
-    let top_cat = categories
+    if total_timed >= 4 && dawn_ratio >= 0.25 {
+        let score = 0.55 + dawn_ratio * 1.25;
+        mods.push(ModTrait {
+            key: "dawn",
+            word: "Dawn",
+            badge: "EARLY BIRD",
+            accent: "gold",
+            score,
+            clause: format!(
+                "{}% of sessions banked before 10:00 morning",
+                fmt_rounded(dawn_ratio * 100.0)
+            ),
+        });
+    }
+
+    if p.total_sets >= 8 && p.high_rep_bonuses >= 3 {
+        let hr_ratio = p.high_rep_bonuses as f64 / (p.total_sets.max(1) as f64);
+        let hr_rel = (p.high_rep_bonuses as f64 / bench.max_high_rep.max(1.0)).min(1.0);
+        if hr_ratio >= 0.14 || hr_rel >= 0.7 {
+            let score = 0.55 + hr_ratio * 1.1 + hr_rel * 0.55;
+            mods.push(ModTrait {
+                key: "relentless",
+                word: "Relentless",
+                badge: "FATIGUE BURNER",
+                accent: "gold",
+                score,
+                clause: format!("{} high-rep fatigue bonuses triggered", p.high_rep_bonuses),
+            });
+        }
+    }
+
+    if p.total_sets >= 8 && p.favorite_modifier.is_some() && p.favorite_modifier_sets >= 3 {
+        let mod_ratio = p.favorite_modifier_sets as f64 / (p.total_sets.max(1) as f64);
+        if mod_ratio >= 0.10 {
+            let mod_name = p.favorite_modifier.as_deref().unwrap_or("Advanced");
+            let score = 0.55 + mod_ratio * 1.3;
+            mods.push(ModTrait {
+                key: "aerial",
+                word: "Gravity-Defying",
+                badge: "MODIFIER PRO",
+                accent: "blue",
+                score,
+                clause: format!(
+                    "{} {} sets earning multipliers the hard way",
+                    p.favorite_modifier_sets, mod_name
+                ),
+            });
+        }
+    }
+
+    if let Some(imp) = &p.top_improvement {
+        if imp.pct_gain >= 15.0 || p.pr_count >= 3 {
+            let pr_rel = (p.pr_count as f64 / bench.max_prs.max(1.0)).min(1.0);
+            let score = 0.58 + (imp.pct_gain / 80.0).min(0.65) + pr_rel * 0.55;
+            mods.push(ModTrait {
+                key: "rising",
+                word: "Rising",
+                badge: "PR BREAKER",
+                accent: "green",
+                score,
+                clause: format!(
+                    "+{}% {} max glow-up ({} PRs beaten)",
+                    fmt_rounded(imp.pct_gain),
+                    imp.exercise,
+                    p.pr_count
+                ),
+            });
+        }
+    }
+
+    let quest_share = if p.total_points > 0.0 {
+        (p.quest_points + p.burpee_points) / p.total_points
+    } else {
+        0.0
+    };
+    if p.quests_claimed >= 2 && (quest_share >= 0.15 || p.quests_claimed >= 10) {
+        let q_rel = (p.quests_claimed as f64 / bench.max_quests.max(1.0)).min(1.0);
+        let score = 0.55 + quest_share * 1.15 + q_rel * 0.55;
+        mods.push(ModTrait {
+            key: "tactical",
+            word: "Tactical",
+            badge: "QUEST MASTER",
+            accent: "gold",
+            score,
+            clause: format!(
+                "{} quests claimed ({}% of your points)",
+                p.quests_claimed,
+                fmt_rounded(quest_share * 100.0)
+            ),
+        });
+    }
+
+    // Universal active-athlete modifiers so every roster size has clean, truthful traits
+    let pts_per_day = p.total_points / (p.active_days.max(1) as f64);
+    mods.push(ModTrait {
+        key: "steady",
+        word: "Steady",
+        badge: "STEADY PACE",
+        accent: "blue",
+        score: 0.36 + (p.goal_hit_rate_pct / 100.0) * 0.30,
+        clause: format!(
+            "{} active day{} and {} goals cleared",
+            p.active_days,
+            if p.active_days == 1 { "" } else { "s" },
+            p.goals_met
+        ),
+    });
+    mods.push(ModTrait {
+        key: "surging",
+        word: "Surging",
+        badge: "HIGH TEMPO",
+        accent: "gold",
+        score: 0.32 + (pts_per_day / 2500.0).min(0.45),
+        clause: format!("{} pts per active day on average", fmt_rounded(pts_per_day)),
+    });
+    mods.push(ModTrait {
+        key: "unfettered",
+        word: "Unfettered",
+        badge: "FREEFORM",
+        accent: "violet",
+        score: 0.24,
+        clause: format!(
+            "{} total points logged on your own terms",
+            fmt_rounded(p.total_points)
+        ),
+    });
+
+    mods
+}
+
+fn score_athlete_roles(
+    p: &AthleteWrappedPayload,
+    effective_period_days: usize,
+    bench: &SquadBenchmarks,
+) -> Vec<RoleTrait> {
+    let min_iron_streak: i64 = if effective_period_days > 35 {
+        30
+    } else {
+        14.min(effective_period_days as i64)
+    };
+    let min_iron_goals: usize = 14.min(effective_period_days);
+    let iron_eligible = p.goal_hit_rate_pct >= 80.0
+        && p.best_streak >= min_iron_streak
+        && p.goals_met >= min_iron_goals;
+
+    let cat_pct = |k: &str| -> f64 {
+        p.categories
+            .iter()
+            .find(|c| c.key == k)
+            .map(|c| c.pct)
+            .unwrap_or(0.0)
+    };
+    let push_pct = cat_pct("push");
+    let pull_pct = cat_pct("pull");
+    let legs_pct = cat_pct("legs");
+    let core_pct = cat_pct("core");
+
+    let mut roles = Vec::with_capacity(12);
+
+    if iron_eligible {
+        let streak_rel = (p.best_streak as f64 / bench.max_streak.max(1.0)).min(1.0);
+        roles.push(RoleTrait {
+            key: "metronome",
+            word: "Metronome",
+            badge: "STREAK ENGINE",
+            score: 0.78 + streak_rel * 0.65 + (p.goal_hit_rate_pct / 100.0) * 0.25,
+            clause: "you showed up like clockwork from start to finish".to_string(),
+        });
+    }
+
+    let pts_rel = (p.total_points / bench.max_points.max(1.0)).min(1.0);
+    if pts_rel >= 0.35 || p.rank_by_points <= 3 {
+        roles.push(RoleTrait {
+            key: "juggernaut",
+            word: "Juggernaut",
+            badge: "VOLUME LEADER",
+            score: 0.60 + pts_rel * 0.85,
+            clause: format!(
+                "you powered through {} total points (#{} in the squad)",
+                fmt_rounded(p.total_points),
+                p.rank_by_points
+            ),
+        });
+    }
+
+    if push_pct >= 20.0 {
+        roles.push(RoleTrait {
+            key: "powerhouse",
+            word: "Powerhouse",
+            badge: "PUSH ENGINE",
+            score: 0.48 + (push_pct / 60.0).min(0.95),
+            clause: format!(
+                "pushing movements carried {}% of your exercise score",
+                fmt_rounded(push_pct)
+            ),
+        });
+    }
+
+    if pull_pct >= 20.0 {
+        roles.push(RoleTrait {
+            key: "sentinel",
+            word: "Sentinel",
+            badge: "PULL SPECIALIST",
+            score: 0.48 + (pull_pct / 60.0).min(0.95),
+            clause: format!(
+                "pull-ups, chin-ups & hangs drove {}% of your exercise score",
+                fmt_rounded(pull_pct)
+            ),
+        });
+    }
+
+    if legs_pct >= 18.0 {
+        roles.push(RoleTrait {
+            key: "strider",
+            word: "Strider",
+            badge: "LEG ENGINE",
+            score: 0.48 + (legs_pct / 55.0).min(0.95),
+            clause: format!(
+                "lower-body work powered {}% of your exercise score",
+                fmt_rounded(legs_pct)
+            ),
+        });
+    }
+
+    if core_pct >= 15.0 {
+        roles.push(RoleTrait {
+            key: "architect",
+            word: "Architect",
+            badge: "CORE STEEL",
+            score: 0.48 + (core_pct / 45.0).min(0.95),
+            clause: format!(
+                "core control delivered {}% of your exercise score",
+                fmt_rounded(core_pct)
+            ),
+        });
+    }
+
+    if p.categories.len() == 4 && p.categories.iter().all(|c| c.pct >= 10.0) {
+        let min_cat = p
+            .categories
+            .iter()
+            .map(|c| c.pct)
+            .fold(f64::INFINITY, f64::min);
+        roles.push(RoleTrait {
+            key: "allrounder",
+            word: "All-Rounder",
+            badge: "FULL-BODY",
+            score: 0.62 + (min_cat / 25.0).min(0.75),
+            clause: "push, pull, legs, and core stayed balanced with zero weak links".to_string(),
+        });
+    }
+
+    let sets_per_day = p.total_sets as f64 / (p.active_days.max(1) as f64);
+    if p.total_sets >= 10 {
+        let spd_rel = (sets_per_day / bench.max_sets_per_day.max(1.0)).min(1.0);
+        roles.push(RoleTrait {
+            key: "machine",
+            word: "Machine",
+            badge: "REP ENGINE",
+            score: 0.46 + spd_rel * 0.80,
+            clause: format!(
+                "you averaged {:.1} sets per active day across {} total sets",
+                sets_per_day, p.total_sets
+            ),
+        });
+    }
+
+    let quest_share = if p.total_points > 0.0 {
+        (p.quest_points + p.burpee_points) / p.total_points
+    } else {
+        0.0
+    };
+    if p.quests_claimed >= 2 || p.burpee_days >= 2 {
+        let q_rel = (p.quests_claimed as f64 / bench.max_quests.max(1.0)).min(1.0);
+        roles.push(RoleTrait {
+            key: "hunter",
+            word: "Hunter",
+            badge: "BONUS SEEKER",
+            score: 0.48 + quest_share * 0.95 + q_rel * 0.45,
+            clause: format!(
+                "you hunted down {} daily quests across the board",
+                p.quests_claimed
+            ),
+        });
+    }
+
+    let total_timed: usize = p.hourly_counts.iter().sum();
+    let late_count: usize = if p.hourly_counts.len() == 24 {
+        p.hourly_counts[20..24].iter().sum::<usize>() + p.hourly_counts[0..2].iter().sum::<usize>()
+    } else {
+        0
+    };
+    let late_ratio = if total_timed > 0 {
+        late_count as f64 / total_timed as f64
+    } else {
+        0.0
+    };
+    if (total_timed >= 4 && late_ratio >= 0.25) || p.wins >= 2 {
+        roles.push(RoleTrait {
+            key: "closer",
+            word: "Closer",
+            badge: "CLUTCH FINISHER",
+            score: 0.45 + late_ratio * 0.85 + (p.wins as f64 / bench.max_wins.max(1.0)) * 0.35,
+            clause: "you came alive when the scoreboard mattered most".to_string(),
+        });
+    }
+
+    if p.pr_count >= 2
+        || p.top_improvement
+            .as_ref()
+            .map(|i| i.pct_gain >= 20.0)
+            .unwrap_or(false)
+    {
+        let pr_rel = (p.pr_count as f64 / bench.max_prs.max(1.0)).min(1.0);
+        roles.push(RoleTrait {
+            key: "prodigy",
+            word: "Prodigy",
+            badge: "FAST CLIMBER",
+            score: 0.50 + pr_rel * 0.80,
+            clause: format!(
+                "you kept raising your ceiling with {} core max upgrades",
+                p.pr_count
+            ),
+        });
+    }
+
+    roles.push(RoleTrait {
+        key: "grinder",
+        word: "Grinder",
+        badge: "CONTENDER",
+        score: 0.28,
+        clause: "set after set, you kept the tournament scoreboard moving".to_string(),
+    });
+
+    roles
+}
+
+/// Assigns a unique two-element `"The <Modifier> <Role>"` archetype to every active athlete
+/// in the squad based on their strongest personal & relative traits.
+fn assign_unique_archetypes(payloads: &mut [AthleteWrappedPayload], effective_period_days: usize) {
+    let bench = SquadBenchmarks {
+        max_points: payloads
+            .iter()
+            .map(|p| p.total_points)
+            .fold(0.0_f64, f64::max)
+            .max(1.0),
+        max_wins: payloads
+            .iter()
+            .map(|p| p.wins as f64)
+            .fold(0.0_f64, f64::max)
+            .max(1.0),
+        max_streak: payloads
+            .iter()
+            .map(|p| p.best_streak as f64)
+            .fold(0.0_f64, f64::max)
+            .max(1.0),
+        max_weighted: payloads
+            .iter()
+            .map(|p| p.weighted_sets as f64)
+            .fold(0.0_f64, f64::max)
+            .max(1.0),
+        max_peak_mult: payloads
+            .iter()
+            .filter_map(|p| p.peak_day.as_ref().map(|d| d.multiple_of_goal))
+            .fold(0.0_f64, f64::max)
+            .max(1.0),
+        max_quests: payloads
+            .iter()
+            .map(|p| p.quests_claimed as f64)
+            .fold(0.0_f64, f64::max)
+            .max(1.0),
+        max_prs: payloads
+            .iter()
+            .map(|p| p.pr_count as f64)
+            .fold(0.0_f64, f64::max)
+            .max(1.0),
+        max_high_rep: payloads
+            .iter()
+            .map(|p| p.high_rep_bonuses as f64)
+            .fold(0.0_f64, f64::max)
+            .max(1.0),
+        max_sets_per_day: payloads
+            .iter()
+            .filter(|p| p.active_days > 0)
+            .map(|p| p.total_sets as f64 / p.active_days as f64)
+            .fold(0.0_f64, f64::max)
+            .max(1.0),
+    };
+
+    // Process active athletes in deterministic leaderboard order (highest total points first)
+    let mut active_indices: Vec<usize> = payloads
         .iter()
-        .max_by(|a, b| a.points.total_cmp(&b.points))
-        .filter(|c| c.points > 0.0);
-    match top_cat.map(|c| c.key.as_str()) {
-        Some("push") => ArchetypeInfo {
-            title: "The Push Powerhouse".to_string(),
-            badge: "UPPER-BODY ENGINE".to_string(),
-            tagline:
-                "Pressing, dipping, and pushing the floor away—your pushing volume led the way."
-                    .to_string(),
-            accent: "gold".to_string(),
-        },
-        Some("pull") => ArchetypeInfo {
-            title: "The Bar Dominator".to_string(),
-            badge: "PULL SPECIALIST".to_string(),
-            tagline:
-                "Pull-ups, chin-ups, and dead hangs—the pull-up bar is basically your second home."
-                    .to_string(),
-            accent: "blue".to_string(),
-        },
-        Some("legs") => ArchetypeInfo {
-            title: "The Leg Engine".to_string(),
-            badge: "NEVER SKIPPED LEG DAY".to_string(),
-            tagline:
-                "While others chased upper-body reps, you built foundations from the ground up."
-                    .to_string(),
-            accent: "green".to_string(),
-        },
-        Some("core") => ArchetypeInfo {
-            title: "The Core Architect".to_string(),
-            badge: "MIDLINE STEEL".to_string(),
-            tagline: "Knee raises, leg raises, and iron control—built solidly from the center out."
-                .to_string(),
-            accent: "violet".to_string(),
-        },
-        _ => ArchetypeInfo {
-            title: "The Tournament Grinder".to_string(),
-            badge: "CONSISTENT CONTENDER".to_string(),
-            tagline: "Set after set, day after day—you kept the tournament scoreboard moving."
-                .to_string(),
-            accent: "gold".to_string(),
-        },
+        .enumerate()
+        .filter(|(_, p)| p.active_days > 0 && p.total_points > 0.0)
+        .map(|(i, _)| i)
+        .collect();
+    active_indices.sort_by(|&i, &j| {
+        payloads[j]
+            .total_points
+            .total_cmp(&payloads[i].total_points)
+            .then_with(|| payloads[i].athlete_id.cmp(&payloads[j].athlete_id))
+    });
+
+    for p in payloads.iter_mut() {
+        if p.active_days == 0 || p.total_points <= 0.0 {
+            p.archetype = fresh_challenger_archetype();
+        }
+    }
+
+    let mut used_titles: HashSet<String> = HashSet::new();
+    let mut used_mods: HashSet<&'static str> = HashSet::new();
+    let mut used_roles: HashSet<&'static str> = HashSet::new();
+
+    for idx in active_indices {
+        let mods = score_athlete_modifiers(&payloads[idx], effective_period_days, &bench);
+        let roles = score_athlete_roles(&payloads[idx], effective_period_days, &bench);
+
+        let mut best_choice: Option<(f64, &ModTrait, &RoleTrait, String)> = None;
+        for m in &mods {
+            for r in &roles {
+                let title = format!("The {} {}", m.word, r.word);
+                if used_titles.contains(&title) {
+                    continue;
+                }
+                let mut adj_score = m.score + r.score;
+                // Encourage distinct modifiers and roles across the squad so everyone feels unique
+                if used_mods.contains(m.key) {
+                    adj_score -= 0.55;
+                }
+                if used_roles.contains(r.key) {
+                    adj_score -= 0.45;
+                }
+                let replace = match &best_choice {
+                    None => true,
+                    Some((prev_s, _, _, prev_t)) => {
+                        adj_score > *prev_s + 1e-9
+                            || ((adj_score - *prev_s).abs() <= 1e-9 && title < *prev_t)
+                    }
+                };
+                if replace {
+                    best_choice = Some((adj_score, m, r, title));
+                }
+            }
+        }
+
+        if let Some((_, m, r, title)) = best_choice {
+            used_titles.insert(title.clone());
+            used_mods.insert(m.key);
+            used_roles.insert(r.key);
+            let badge = if m.badge == r.badge {
+                m.badge.to_string()
+            } else {
+                format!("{} · {}", m.badge, r.badge)
+            };
+            let tagline = format!("With {}, {}.", m.clause, r.clause);
+            payloads[idx].archetype = ArchetypeInfo {
+                title,
+                badge,
+                tagline,
+                accent: m.accent.to_string(),
+            };
+        } else {
+            payloads[idx].archetype = fresh_challenger_archetype();
+        }
     }
 }
 
@@ -1274,26 +1702,6 @@ pub fn compute_wrapped_data(
             today_str,
         );
 
-        let archetype = pick_archetype(
-            active_days,
-            total_points,
-            total_sets,
-            goals_met,
-            effective_period_days,
-            best_streak,
-            goal_hit_rate_pct,
-            &hourly_counts,
-            weighted_sets,
-            max_load_pct_bw,
-            high_rep_bonuses,
-            favorite_modifier.as_deref(),
-            favorite_modifier_sets,
-            quests_claimed,
-            quest_points,
-            top_improvement.as_ref(),
-            &categories,
-        );
-
         payloads.push(AthleteWrappedPayload {
             athlete_id: aid,
             display_name: athlete.display_name.clone(),
@@ -1330,7 +1738,7 @@ pub fn compute_wrapped_data(
             burpee_days,
             burpee_points,
             hof_highlights: hof_by_aid.remove(&aid).unwrap_or_default(),
-            archetype,
+            archetype: fresh_challenger_archetype(), // assigned uniquely across squad below
         });
     }
 
@@ -1374,6 +1782,9 @@ pub fn compute_wrapped_data(
             best_streak: p.best_streak,
         });
     }
+
+    // Assign unique two-element ("The <Modifier> <Role>") archetypes across all active athletes
+    assign_unique_archetypes(&mut payloads, effective_period_days);
 
     // Build Group Superlatives
     let mut superlatives: Vec<SuperlativeAward> = Vec::new();
@@ -2522,54 +2933,121 @@ mod tests {
     }
 
     #[test]
-    fn test_iron_metronome_requires_both_high_consistency_and_long_streak() {
-        let cats = vec![
-            CategoryStat {
-                name: "Push".into(),
-                key: "push".into(),
-                points: 300.0,
-                pct: 30.0,
-            },
-            CategoryStat {
-                name: "Pull".into(),
-                key: "pull".into(),
-                points: 300.0,
-                pct: 30.0,
-            },
-            CategoryStat {
-                name: "Legs".into(),
-                key: "legs".into(),
-                points: 200.0,
-                pct: 20.0,
-            },
-            CategoryStat {
-                name: "Core".into(),
-                key: "core".into(),
-                points: 200.0,
-                pct: 20.0,
-            },
+    fn test_unique_two_element_archetypes_and_iron_metronome_gate() {
+        let mk_payload = |id: i64,
+                          name: &str,
+                          pts: f64,
+                          goals: usize,
+                          streak: i64,
+                          hit_pct: f64,
+                          wins: usize| {
+            AthleteWrappedPayload {
+                athlete_id: id,
+                display_name: name.to_string(),
+                total_points: pts,
+                group_points_share_pct: 20.0,
+                rank_by_points: id as usize,
+                total_sets: 300,
+                total_reps: 5000.0,
+                total_hang_secs: 0.0,
+                active_days: goals.max(1),
+                goals_met: goals,
+                goal_hit_rate_pct: hit_pct,
+                wins,
+                best_streak: streak,
+                period_buckets: vec![],
+                top_exercises: vec![],
+                categories: vec![
+                    CategoryStat {
+                        name: "Push".into(),
+                        key: "push".into(),
+                        points: 300.0,
+                        pct: 30.0,
+                    },
+                    CategoryStat {
+                        name: "Pull".into(),
+                        key: "pull".into(),
+                        points: 300.0,
+                        pct: 30.0,
+                    },
+                    CategoryStat {
+                        name: "Legs".into(),
+                        key: "legs".into(),
+                        points: 200.0,
+                        pct: 20.0,
+                    },
+                    CategoryStat {
+                        name: "Core".into(),
+                        key: "core".into(),
+                        points: 200.0,
+                        pct: 20.0,
+                    },
+                ],
+                weighted_sets: if id == 2 { 40 } else { 0 },
+                max_load_pct_bw: if id == 2 { 25.0 } else { 0.0 },
+                favorite_modifier: None,
+                favorite_modifier_sets: 0,
+                high_rep_bonuses: if id == 3 { 90 } else { 10 },
+                pr_count: if id == 4 { 12 } else { 1 },
+                top_improvement: if id == 4 {
+                    Some(MaxImprovementStat {
+                        exercise: "Pull-ups".into(),
+                        start_max: 10.0,
+                        end_max: 18.0,
+                        delta: 8.0,
+                        pct_gain: 80.0,
+                        spark_points: vec![],
+                    })
+                } else {
+                    None
+                },
+                peak_day: Some(PeakDayStat {
+                    date: "2026-08-03".into(),
+                    points: if id == 5 { 21000.0 } else { 1500.0 },
+                    multiple_of_goal: if id == 5 { 42.0 } else { 3.0 },
+                    top_items: vec![],
+                }),
+                hourly_counts: vec![0usize; 24],
+                peak_hour: None,
+                peak_hour_label: "—".into(),
+                favorite_weekday: None,
+                quests_claimed: 5,
+                quest_points: 2000.0,
+                favorite_quest: None,
+                favorite_quest_count: 0,
+                burpee_days: 0,
+                burpee_points: 0.0,
+                hof_highlights: vec![],
+                archetype: fresh_challenger_archetype(),
+            }
+        };
+
+        let mut squad = vec![
+            mk_payload(1, "Seb", 200000.0, 145, 145, 96.0, 47),
+            mk_payload(2, "Oliver", 195000.0, 145, 145, 96.0, 36),
+            mk_payload(3, "Felix", 160000.0, 144, 142, 95.0, 34),
+            mk_payload(4, "Fabian P", 140000.0, 141, 140, 93.0, 17),
+            // Sporadic streaker (like Leon: 19d streak early, 50/150 days = 33% hit rate)
+            mk_payload(5, "Leon", 80000.0, 50, 19, 33.3, 3),
         ];
-        let hours = vec![0usize; 24];
 
-        // Sporadic streaker (like Leon: 19d streak early on, 50/150 days = 33% hit rate) -> NOT Iron Metronome
-        let sporadic = pick_archetype(
-            54, 80000.0, 200, 50, 150, 19, 33.3, &hours, 0, 0.0, 10, None, 0, 5, 2000.0, None,
-            &cats,
-        );
-        assert_ne!(sporadic.title, "The Iron Metronome");
+        assign_unique_archetypes(&mut squad, 150);
 
-        // High hit-rate but short streak (< 30d in a 150-day period) -> NOT Iron Metronome
-        let short_streak = pick_archetype(
-            125, 90000.0, 300, 125, 150, 20, 83.3, &hours, 0, 0.0, 10, None, 0, 5, 2000.0, None,
-            &cats,
+        // Every active athlete MUST have a unique two-element title ("The <Mod> <Role>")
+        let titles: HashSet<&str> = squad.iter().map(|p| p.archetype.title.as_str()).collect();
+        assert_eq!(
+            titles.len(),
+            squad.len(),
+            "Expected all unique titles: {titles:?}"
         );
-        assert_ne!(short_streak.title, "The Iron Metronome");
+        for p in &squad {
+            assert!(p.archetype.title.starts_with("The "));
+            assert!(p.archetype.title.split_whitespace().count() >= 3);
+        }
 
-        // Truly relentless (140d streak + 94% hit rate) -> Iron Metronome!
-        let relentless = pick_archetype(
-            144, 150000.0, 600, 141, 150, 140, 94.0, &hours, 0, 0.0, 10, None, 0, 5, 2000.0, None,
-            &cats,
-        );
-        assert_eq!(relentless.title, "The Iron Metronome");
+        // Sporadic streaker (Leon) must NEVER receive "Iron" or "Metronome"
+        let leon = squad.iter().find(|p| p.athlete_id == 5).unwrap();
+        assert!(!leon.archetype.title.contains("Iron"));
+        assert!(!leon.archetype.title.contains("Metronome"));
     }
 }
