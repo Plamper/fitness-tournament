@@ -311,6 +311,12 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
                 .trim_end_matches("/toggle");
             routes::admin::post_toggle_quest(&req, &env, &db, &user, id_str).await
         }
+        (Method::Post, p) if p.starts_with("/admin/quests/") && p.ends_with("/update") => {
+            let id_str = p
+                .trim_start_matches("/admin/quests/")
+                .trim_end_matches("/update");
+            routes::admin::post_update_quest(req, &env, &db, &user, id_str).await
+        }
         (Method::Post, "/admin/rollover") => {
             routes::admin::post_manual_rollover(req, &env, &db, &user).await
         }

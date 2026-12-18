@@ -53,7 +53,7 @@
                   hx-vals='{"athlete_id": "{{ pr.athlete_id }}", "compact": "1"}'
                   hx-target="#pr-beat-max-claim"
                   hx-swap="innerHTML">
-            Claim "Beat a Max" (+1000 pts)
+            Claim "{{ pr.beat_max_quest_name }}" (+{{ pr.beat_max_quest_points }} pts)
           </button>
         </div>
         {% when None %}{% endmatch %}

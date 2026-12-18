@@ -54,6 +54,20 @@ pub struct PushSubscriberView {
 }
 
 #[derive(Debug, Clone)]
+pub struct AdminQuestView {
+    pub id: i64,
+    pub name: String,
+    pub description: String,
+    pub points: i64,
+    pub guide_url_val: String,
+    pub quest_type: String,
+    pub repeatable: i64,
+    pub sort_order: i64,
+    pub is_active: i64,
+    pub is_name_locked: bool,
+}
+
+#[derive(Debug, Clone)]
 pub struct WrappedEditionAdminView {
     pub id: i64,
     pub slug: String,
@@ -108,7 +122,7 @@ struct AdminTemplate {
     nav: NavContext,
     athletes: Vec<AthleteRow>,
     unlinked_athletes: Vec<AthleteRow>,
-    quests: Vec<QuestRow>,
+    quests: Vec<AdminQuestView>,
     rollovers: Vec<RolloverView>,
     default_rollover_date: String,
     default_win_date: String,
@@ -164,7 +178,7 @@ async fn render_admin(
         .map(|a| (a.id, a.display_name.as_str()))
         .collect();
 
-    let quests = db
+    let raw_quests = db
         .prepare(
             "SELECT id, name, description, points, guide_url, quest_type, repeatable, sort_order, is_active \
              FROM quests ORDER BY quest_type ASC, sort_order ASC, id ASC",
@@ -172,6 +186,24 @@ async fn render_admin(
         .all()
         .await?
         .results::<QuestRow>()?;
+    let quests: Vec<AdminQuestView> = raw_quests
+        .into_iter()
+        .map(|q| {
+            let is_name_locked = is_locked_quest_name(&q.name);
+            AdminQuestView {
+                id: q.id,
+                name: q.name,
+                description: q.description,
+                points: q.points,
+                guide_url_val: q.guide_url.unwrap_or_default(),
+                quest_type: q.quest_type,
+                repeatable: q.repeatable,
+                sort_order: q.sort_order,
+                is_active: q.is_active,
+                is_name_locked,
+            }
+        })
+        .collect();
 
     let raw_rollovers = db
         .prepare(
@@ -868,6 +900,17 @@ pub async fn post_add_quest(
         .await;
     }
 
+    if quest_name_taken(db, name, None).await? {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some(format!("A quest named \"{name}\" already exists.")),
+            "error",
+        )
+        .await;
+    }
+
     #[derive(Deserialize)]
     struct MaxOrder {
         m: Option<i64>,
@@ -935,6 +978,162 @@ pub async fn post_toggle_quest(
         "ok",
     )
     .await
+}
+
+async fn quest_name_taken(db: &D1Database, name: &str, exclude_id: Option<i64>) -> Result<bool> {
+    #[derive(Deserialize)]
+    struct QuestIdRow {
+        #[allow(dead_code)]
+        id: i64,
+    }
+    let rows = match exclude_id {
+        Some(id) => db
+            .prepare("SELECT id FROM quests WHERE LOWER(name) = LOWER(?1) AND id != ?2 LIMIT 1")
+            .bind(&[JsValue::from_str(name), JsValue::from_f64(id as f64)])?
+            .all()
+            .await?
+            .results::<QuestIdRow>()?,
+        None => db
+            .prepare("SELECT id FROM quests WHERE LOWER(name) = LOWER(?1) LIMIT 1")
+            .bind(&[JsValue::from_str(name)])?
+            .all()
+            .await?
+            .results::<QuestIdRow>()?,
+    };
+    Ok(!rows.is_empty())
+}
+
+pub async fn post_update_quest(
+    mut req: Request,
+    env: &Env,
+    db: &D1Database,
+    user: &AuthUser,
+    id_str: &str,
+) -> Result<Response> {
+    if let Err(resp) = require_organizer(user) {
+        return Ok(resp);
+    }
+    let ctx = AdminRenderCtx::from_req(&req, env);
+    let Ok(quest_id) = id_str.parse::<i64>() else {
+        return render_admin(&ctx, db, user, Some("Invalid quest id.".into()), "error").await;
+    };
+
+    let existing_rows = db
+        .prepare(
+            "SELECT id, name, description, points, guide_url, quest_type, repeatable, sort_order, is_active \
+             FROM quests WHERE id = ?1 LIMIT 1",
+        )
+        .bind(&[JsValue::from_f64(quest_id as f64)])?
+        .all()
+        .await?
+        .results::<QuestRow>()?;
+    let Some(existing) = existing_rows.into_iter().next() else {
+        return render_admin(&ctx, db, user, Some("Quest not found.".into()), "error").await;
+    };
+
+    let body = req.text().await?;
+    let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
+        .into_owned()
+        .collect();
+
+    let name = form.get("name").map(|s| s.trim()).unwrap_or("");
+    let description = form.get("description").map(|s| s.trim()).unwrap_or("");
+    let points: i64 = form
+        .get("points")
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0);
+    let guide_url = form
+        .get("guide_url")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
+    let quest_type = match form.get("quest_type").map(|s| s.trim()) {
+        Some("variable") => "variable",
+        _ => "fixed",
+    };
+    let repeatable: i64 = if form.contains_key("repeatable") {
+        1
+    } else {
+        0
+    };
+    let sort_order: i64 = match form
+        .get("sort_order")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => match raw.parse::<i64>() {
+            Ok(v) => v,
+            Err(_) => {
+                return render_admin(
+                    &ctx,
+                    db,
+                    user,
+                    Some("Sort order must be an integer.".into()),
+                    "error",
+                )
+                .await;
+            }
+        },
+        None => existing.sort_order,
+    };
+
+    let renamed = match validate_quest_edit(&existing.name, name, description, points) {
+        Ok(r) => r,
+        Err(msg) => return render_admin(&ctx, db, user, Some(msg), "error").await,
+    };
+
+    if quest_name_taken(db, name, Some(quest_id)).await? {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some(format!("A quest named \"{name}\" already exists.")),
+            "error",
+        )
+        .await;
+    }
+
+    let mut stmts = vec![db
+        .prepare(
+            "UPDATE quests SET name = ?1, description = ?2, points = ?3, guide_url = ?4, \
+             quest_type = ?5, repeatable = ?6, sort_order = ?7 WHERE id = ?8",
+        )
+        .bind(&[
+            JsValue::from_str(name),
+            JsValue::from_str(description),
+            JsValue::from_f64(points as f64),
+            opt_str_js(guide_url),
+            JsValue::from_str(quest_type),
+            JsValue::from_f64(repeatable as f64),
+            JsValue::from_f64(sort_order as f64),
+            JsValue::from_f64(quest_id as f64),
+        ])?];
+
+    if renamed {
+        stmts.push(
+            db.prepare(
+                "UPDATE activity_logs SET item_name = ?1 WHERE entry_type = 'quest' AND item_name = ?2",
+            )
+            .bind(&[JsValue::from_str(name), JsValue::from_str(&existing.name)])?,
+        );
+    }
+
+    db.batch(stmts).await?;
+
+    let mut msg = if renamed {
+        format!(
+            "Renamed quest \"{}\" to \"{name}\" and updated historical quest logs.",
+            existing.name
+        )
+    } else {
+        format!("Updated quest \"{name}\".")
+    };
+    if (existing.quest_type == "variable" || quest_type == "variable")
+        && (quest_type != existing.quest_type || sort_order != existing.sort_order)
+    {
+        msg.push_str(" Today's 4 deterministic variable quests have reshuffled.");
+    }
+
+    render_admin(&ctx, db, user, Some(msg), "ok").await
 }
 
 pub async fn post_manual_rollover(
@@ -1588,18 +1787,28 @@ pub async fn get_export_json(db: &D1Database, user: &AuthUser) -> Result<Respons
     Ok(Response::from_json(&payload)?.with_headers(headers))
 }
 
-pub fn is_locked_quest_name(_name: &str) -> bool {
-    false
+pub fn is_locked_quest_name(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    lower == "full body athlete" || (lower.contains("beat") && lower.contains("max"))
 }
 
 pub fn validate_quest_edit(
     existing_name: &str,
-    _new_name: &str,
-    _description: &str,
-    _points: i64,
+    new_name: &str,
+    description: &str,
+    points: i64,
 ) -> std::result::Result<bool, String> {
-    let _ = existing_name;
-    Ok(false)
+    let new_name = new_name.trim();
+    let description = description.trim();
+    if new_name.is_empty() || description.is_empty() || points <= 0 {
+        return Err("Name, description, and positive points are required.".to_string());
+    }
+    if is_locked_quest_name(existing_name) && new_name != existing_name {
+        return Err(format!(
+            "Quest \"{existing_name}\" is linked to live app tracking and cannot be renamed."
+        ));
+    }
+    Ok(new_name != existing_name)
 }
 
 #[cfg(test)]
