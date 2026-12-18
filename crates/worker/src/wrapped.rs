@@ -538,6 +538,8 @@ fn pick_archetype(
     active_days: usize,
     total_points: f64,
     total_sets: usize,
+    goals_met: usize,
+    effective_period_days: usize,
     best_streak: i64,
     goal_hit_rate_pct: f64,
     hourly_counts: &[usize],
@@ -573,7 +575,15 @@ fn pick_archetype(
         0
     };
 
-    if best_streak >= 14 || goal_hit_rate_pct >= 75.0 {
+    // "The Iron Metronome" requires BOTH sustained streaks AND genuinely high overall consistency
+    // across the active tournament window (so athletes who streak briefly then drop out don't get it).
+    let min_iron_streak: i64 = if effective_period_days > 35 {
+        30
+    } else {
+        14.min(effective_period_days as i64)
+    };
+    let min_iron_goals: usize = 14.min(effective_period_days);
+    if goal_hit_rate_pct >= 80.0 && best_streak >= min_iron_streak && goals_met >= min_iron_goals {
         return ArchetypeInfo {
             title: "The Iron Metronome".to_string(),
             badge: "UNBREAKABLE RHYTHM".to_string(),
@@ -755,6 +765,17 @@ pub fn compute_wrapped_data(
             l.tournament_date.as_str() >= period_start && l.tournament_date.as_str() <= period_end
         })
         .collect();
+
+    // Effective active tournament span inside [period_start, period_end] so pre-tournament
+    // calendar months (e.g. Jan–Jun before a July launch) don't artificially deflate hit rate.
+    let earliest_period_log_date = period_logs
+        .iter()
+        .filter_map(|l| NaiveDate::parse_from_str(&l.tournament_date, "%Y-%m-%d").ok())
+        .min();
+    let effective_start = earliest_period_log_date
+        .map(|d| d.max(start_date))
+        .unwrap_or(start_date);
+    let effective_period_days = ((end_date - effective_start).num_days() + 1).max(1) as usize;
 
     let compact_logs: Vec<CompactHistLog> = period_logs
         .iter()
@@ -1017,7 +1038,8 @@ pub fn compute_wrapped_data(
         if is_full_history && goals_met > 0 {
             best_streak = best_streak.min(goals_met as i64);
         }
-        let goal_hit_rate_pct = ((goals_met as f64 / period_days as f64) * 100.0).min(100.0);
+        let goal_hit_rate_pct =
+            ((goals_met as f64 / effective_period_days as f64) * 100.0).min(100.0);
         let period_buckets = build_period_buckets(start_date, end_date, dmap, &period_adjusted);
 
         let favorite_weekday = weekday_pts
@@ -1256,6 +1278,8 @@ pub fn compute_wrapped_data(
             active_days,
             total_points,
             total_sets,
+            goals_met,
+            effective_period_days,
             best_streak,
             goal_hit_rate_pct,
             &hourly_counts,
@@ -2495,5 +2519,57 @@ mod tests {
         assert_eq!(oa.best_streak, 10); // Exact admin value (NOT 11!)
         assert_eq!(oa.goals_met, 10); // Exact admin value
         assert_eq!(oa.wins, 36); // Exact admin value
+    }
+
+    #[test]
+    fn test_iron_metronome_requires_both_high_consistency_and_long_streak() {
+        let cats = vec![
+            CategoryStat {
+                name: "Push".into(),
+                key: "push".into(),
+                points: 300.0,
+                pct: 30.0,
+            },
+            CategoryStat {
+                name: "Pull".into(),
+                key: "pull".into(),
+                points: 300.0,
+                pct: 30.0,
+            },
+            CategoryStat {
+                name: "Legs".into(),
+                key: "legs".into(),
+                points: 200.0,
+                pct: 20.0,
+            },
+            CategoryStat {
+                name: "Core".into(),
+                key: "core".into(),
+                points: 200.0,
+                pct: 20.0,
+            },
+        ];
+        let hours = vec![0usize; 24];
+
+        // Sporadic streaker (like Leon: 19d streak early on, 50/150 days = 33% hit rate) -> NOT Iron Metronome
+        let sporadic = pick_archetype(
+            54, 80000.0, 200, 50, 150, 19, 33.3, &hours, 0, 0.0, 10, None, 0, 5, 2000.0, None,
+            &cats,
+        );
+        assert_ne!(sporadic.title, "The Iron Metronome");
+
+        // High hit-rate but short streak (< 30d in a 150-day period) -> NOT Iron Metronome
+        let short_streak = pick_archetype(
+            125, 90000.0, 300, 125, 150, 20, 83.3, &hours, 0, 0.0, 10, None, 0, 5, 2000.0, None,
+            &cats,
+        );
+        assert_ne!(short_streak.title, "The Iron Metronome");
+
+        // Truly relentless (140d streak + 94% hit rate) -> Iron Metronome!
+        let relentless = pick_archetype(
+            144, 150000.0, 600, 141, 150, 140, 94.0, &hours, 0, 0.0, 10, None, 0, 5, 2000.0, None,
+            &cats,
+        );
+        assert_eq!(relentless.title, "The Iron Metronome");
     }
 }
