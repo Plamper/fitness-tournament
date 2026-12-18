@@ -211,6 +211,8 @@ pub struct WrappedRolloverRow {
     pub winner_athlete_ids: String,
     pub winner_points: f64,
     pub scores_snapshot_json: String,
+    #[serde(default)]
+    pub streak_processed_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1236,6 +1238,7 @@ pub fn compute_wrapped_data(
 
     let snapshot_pairs: Vec<(String, String)> = period_rollovers
         .iter()
+        .filter(|r| r.streak_processed_at.is_some())
         .map(|r| (r.tournament_date.clone(), r.scores_snapshot_json.clone()))
         .collect();
 
@@ -1248,7 +1251,10 @@ pub fn compute_wrapped_data(
     // Collect historical streak-adjusted dates recorded via `streak_after` in settled rollovers
     // inside `[period_start, period_end]` so even previously broken streaks stay bridged accurately.
     let mut rollover_adjusted_by_aid: HashMap<i64, HashSet<String>> = HashMap::new();
-    for r in &period_rollovers {
+    for r in period_rollovers
+        .iter()
+        .filter(|r| r.streak_processed_at.is_some())
+    {
         if is_imported_watermark_json(&r.scores_snapshot_json) {
             continue;
         }
@@ -2002,7 +2008,7 @@ async fn compute_from_db(
 
     let rollovers = db
         .prepare(
-            "SELECT tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json \
+            "SELECT tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json, streak_processed_at \
              FROM daily_rollovers \
              WHERE tournament_date >= ?1 AND tournament_date <= ?2",
         )
@@ -2824,6 +2830,7 @@ mod tests {
             winner_athlete_ids: "[2]".to_string(),
             winner_points: 550.0,
             scores_snapshot_json: r#"[{"athlete_id":2,"display_name":"Oliver","points":550.0,"goal_met":true,"winner":true,"streak_before":5,"streak_after":6}]"#.to_string(),
+            streak_processed_at: Some("2026-12-11T00:05:00Z".to_string()),
         }];
 
         let last_settled = NaiveDate::from_ymd_opt(2026, 12, 16).unwrap();
@@ -3134,5 +3141,58 @@ mod tests {
         );
         assert_eq!(window_30d[0].best_streak, 2);
         assert_eq!(window_30d[0].goals_met, 2);
+    }
+
+    #[test]
+    fn test_wrapped_ignores_unsettled_2130_snapshot_for_today_points() {
+        let scoring = ScoringConfig::default();
+        let athletes = vec![mk_athlete(1, "Seb")];
+        let logs = vec![mk_log(
+            1,
+            "2026-12-18",
+            "2026-12-18T21:00:00Z",
+            1,
+            "quest",
+            "Q",
+            600.0,
+            "Standard",
+            0.0,
+            600.0,
+            0,
+        )];
+        let rollovers = vec![WrappedRolloverRow {
+            tournament_date: "2026-12-18".to_string(),
+            winner_athlete_ids: "[1]".to_string(),
+            winner_points: 300.0,
+            scores_snapshot_json:
+                r#"[{"athlete_id":1,"display_name":"Seb","points":300.0,"goal_met":false,"winner":true}]"#
+                    .to_string(),
+            streak_processed_at: None,
+        }];
+        let last_settled = NaiveDate::from_ymd_opt(2026, 12, 17).unwrap();
+
+        let (_, per_athlete) = compute_wrapped_data(
+            &athletes,
+            &logs,
+            &[],
+            &[],
+            &rollovers,
+            &[],
+            &scoring,
+            "2026-12-18",
+            "2026-12-18",
+            "2026-12-18",
+            last_settled,
+            false,
+        );
+
+        let seb = per_athlete.iter().find(|p| p.athlete_id == 1).unwrap();
+        assert!(
+            (seb.total_points - 600.0).abs() < 1e-6,
+            "expected live 600.0 pts, got {}",
+            seb.total_points
+        );
+        assert_eq!(seb.goals_met, 1);
+        assert_eq!(seb.wins, 1);
     }
 }

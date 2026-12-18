@@ -123,6 +123,19 @@ struct RolloverWinnerRow {
     winner_athlete_ids: String,
     winner_points: f64,
     scores_snapshot_json: String,
+    #[serde(default)]
+    streak_processed_at: Option<String>,
+}
+
+/// Extract frozen `(tournament_date, scores_snapshot_json)` pairs only from rollovers
+/// whose midnight streak settlement has completed (`streak_processed_at.is_some()`),
+/// so interim 21:30 daily-win snapshots never overwrite live post-21:30 logs.
+fn settled_snapshot_pairs(rollovers: &[RolloverWinnerRow]) -> Vec<(String, String)> {
+    rollovers
+        .iter()
+        .filter(|r| r.streak_processed_at.is_some())
+        .map(|r| (r.tournament_date.clone(), r.scores_snapshot_json.clone()))
+        .collect()
 }
 
 const HEATMAP_WEEKS: usize = 16;
@@ -237,17 +250,14 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
 
     let rollovers = db
         .prepare(
-            "SELECT tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json \
+            "SELECT tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json, streak_processed_at \
              FROM daily_rollovers WHERE tournament_date >= ?1",
         )
         .bind(&[JsValue::from_str(&since_30d)])?
         .all()
         .await?
         .results::<RolloverWinnerRow>()?;
-    let snapshot_pairs: Vec<(String, String)> = rollovers
-        .iter()
-        .map(|r| (r.tournament_date.clone(), r.scores_snapshot_json.clone()))
-        .collect();
+    let snapshot_pairs = settled_snapshot_pairs(&rollovers);
     let summaries_by_aid = merge_rollover_snapshots(
         &hist_bundle.points_by_athlete_date,
         &snapshot_pairs,
@@ -447,16 +457,13 @@ async fn render_profile_detail(
     // Load authoritative rollovers (for frozen scores/goal status + official day winners)
     let all_rollovers = db
         .prepare(
-            "SELECT tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json \
+            "SELECT tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json, streak_processed_at \
              FROM daily_rollovers ORDER BY tournament_date ASC",
         )
         .all()
         .await?
         .results::<RolloverWinnerRow>()?;
-    let snapshot_pairs: Vec<(String, String)> = all_rollovers
-        .iter()
-        .map(|r| (r.tournament_date.clone(), r.scores_snapshot_json.clone()))
-        .collect();
+    let snapshot_pairs = settled_snapshot_pairs(&all_rollovers);
     let summaries_by_aid = merge_rollover_snapshots(
         &hist_bundle.points_by_athlete_date,
         &snapshot_pairs,
@@ -861,18 +868,21 @@ mod tests {
                 winner_athlete_ids: "[]".into(),
                 winner_points: 0.0,
                 scores_snapshot_json: r#"{"imported": true}"#.into(),
+                streak_processed_at: None,
             },
             RolloverWinnerRow {
                 tournament_date: "2026-12-16".into(),
                 winner_athlete_ids: "[2]".into(),
                 winner_points: 710.0,
                 scores_snapshot_json: r#"[{"athlete_id":2,"points":710.0,"winner":true}]"#.into(),
+                streak_processed_at: Some("2026-12-17T00:05:00Z".into()),
             },
             RolloverWinnerRow {
                 tournament_date: "2026-12-17".into(),
                 winner_athlete_ids: "[]".into(),
                 winner_points: 0.0,
                 scores_snapshot_json: r#"[{"athlete_id":1,"points":0.0,"winner":false}]"#.into(),
+                streak_processed_at: Some("2026-12-18T00:05:00Z".into()),
             },
         ];
 
@@ -882,6 +892,51 @@ mod tests {
         assert!(recorded.contains("2026-12-17"));
         assert!(wins.get(&2).unwrap().contains("2026-12-16"));
         assert!(!wins.contains_key(&1));
+    }
+
+    #[test]
+    fn test_settled_snapshot_pairs_excludes_unsettled_2130_row_while_preserving_win() {
+        let rollovers = vec![
+            RolloverWinnerRow {
+                tournament_date: "2026-12-17".into(),
+                winner_athlete_ids: "[]".into(),
+                winner_points: 0.0,
+                scores_snapshot_json:
+                    r#"[{"athlete_id":1,"display_name":"Seb","points":520.0,"goal_met":true,"winner":false}]"#
+                        .into(),
+                streak_processed_at: Some("2026-12-18T00:05:00Z".into()),
+            },
+            RolloverWinnerRow {
+                tournament_date: "2026-12-18".into(),
+                winner_athlete_ids: "[1]".into(),
+                winner_points: 300.0,
+                scores_snapshot_json:
+                    r#"[{"athlete_id":1,"display_name":"Seb","points":300.0,"goal_met":false,"winner":true}]"#
+                        .into(),
+                streak_processed_at: None,
+            },
+        ];
+
+        let pairs = settled_snapshot_pairs(&rollovers);
+        let live_points = HashMap::from([
+            ((1_i64, "2026-12-17".to_string()), 510.0),
+            ((1_i64, "2026-12-18".to_string()), 600.0),
+        ]);
+        let summaries = merge_rollover_snapshots(&live_points, &pairs, 500.0);
+
+        let seb_days = summaries.get(&1).unwrap();
+        assert!((seb_days["2026-12-17"].points - 520.0).abs() < 1e-6);
+        assert!(seb_days["2026-12-17"].goal_met);
+        assert!(
+            (seb_days["2026-12-18"].points - 600.0).abs() < 1e-6,
+            "unsettled 21:30 snapshot must not overwrite live 600.0 points (got {})",
+            seb_days["2026-12-18"].points
+        );
+        assert!(seb_days["2026-12-18"].goal_met);
+
+        let (recorded, wins) = parse_recorded_rollovers(rollovers);
+        assert!(recorded.contains("2026-12-18"));
+        assert!(wins.get(&1).unwrap().contains("2026-12-18"));
     }
 
     #[test]
