@@ -378,12 +378,15 @@ pub async fn load_first_activity_dates(db: &D1Database) -> Result<HashMap<i64, S
     }
     let rows = db
         .prepare(
-            "SELECT athlete_id, MIN(tournament_date) AS d \
-             FROM activity_logs WHERE deleted_at IS NULL GROUP BY athlete_id",
+            "SELECT a.id AS athlete_id, \
+         (SELECT MIN(l.tournament_date) FROM activity_logs l \
+          WHERE l.athlete_id = a.id AND l.deleted_at IS NULL) AS d \
+         FROM athletes a",
         )
         .all()
         .await?
         .results::<FirstActivityRow>()?;
+
     Ok(rows
         .into_iter()
         .filter_map(|r| r.d.map(|d| (r.athlete_id, d)))
