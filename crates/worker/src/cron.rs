@@ -451,7 +451,7 @@ pub async fn run_streak_rollover_for_date(
             if o.goal_met {
                 stmts.push(
                     db.prepare(
-                        "UPDATE athletes SET daily_goals_met = daily_goals_met + 1, current_streak = current_streak + 1 WHERE id = ?1",
+                        "UPDATE athletes SET daily_goals_met = daily_goals_met + 1, current_streak = current_streak + 1, best_streak = MAX(best_streak, current_streak + 1) WHERE id = ?1",
                     )
                     .bind(&[JsValue::from_f64(o.athlete_id as f64)])?,
                 );
@@ -479,7 +479,7 @@ pub async fn run_streak_rollover_for_date(
             if o.goal_met {
                 stmts.push(
                     db.prepare(
-                        "UPDATE athletes SET wins = wins + ?1, daily_goals_met = daily_goals_met + 1, current_streak = current_streak + 1 WHERE id = ?2",
+                        "UPDATE athletes SET wins = wins + ?1, daily_goals_met = daily_goals_met + 1, current_streak = current_streak + 1, best_streak = MAX(best_streak, current_streak + 1) WHERE id = ?2",
                     )
                     .bind(&[
                         JsValue::from_f64(win_inc as f64),
@@ -1014,7 +1014,7 @@ pub async fn reconcile_settled_day_streaks(
     for &(aid, new_goals, new_streak) in &out.athlete_updates {
         stmts.push(
             db.prepare(
-                "UPDATE athletes SET daily_goals_met = ?1, current_streak = ?2 WHERE id = ?3",
+                "UPDATE athletes SET daily_goals_met = ?1, current_streak = ?2, best_streak = MAX(best_streak, ?2) WHERE id = ?3",
             )
             .bind(&[
                 JsValue::from_f64(new_goals as f64),
@@ -1102,6 +1102,7 @@ mod tests {
             wins: 0,
             daily_goals_met: 0,
             current_streak: streak,
+            best_streak: streak,
             created_at: "2026-01-01T00:00:00Z".to_string(),
         }
     }

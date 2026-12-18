@@ -314,8 +314,8 @@ async fn create_athlete_with_maxes(
 ) -> Result<i64> {
     let now_iso = now_utc_iso();
     db.prepare(
-        "INSERT INTO athletes (display_name, kanidm_username, is_active, wins, daily_goals_met, current_streak, created_at) \
-         VALUES (?1, ?2, 1, 0, 0, 0, ?3)",
+        "INSERT INTO athletes (display_name, kanidm_username, is_active, wins, daily_goals_met, current_streak, best_streak, created_at) \
+         VALUES (?1, ?2, 1, 0, 0, 0, 0, ?3)",
     )
     .bind(&[
         JsValue::from_str(display_name),
@@ -767,26 +767,39 @@ pub async fn post_update_athlete_stats(
         .get("current_streak")
         .and_then(|s| s.trim().parse::<i64>().ok())
         .filter(|v| *v >= 0);
+    let best_streak_input = match form.get("best_streak") {
+        Some(raw) if !raw.trim().is_empty() => raw.trim().parse::<i64>().ok().filter(|v| *v >= 0),
+        _ => Some(existing.best_streak),
+    };
 
-    let (Some(new_goals), Some(new_streak)) = (daily_goals_met, current_streak) else {
+    let (Some(new_goals), Some(new_streak), Some(parsed_best)) =
+        (daily_goals_met, current_streak, best_streak_input)
+    else {
         return render_admin(
             &ctx,
             db,
             user,
-            Some("Daily goals met and daily streak must be non-negative integers.".into()),
+            Some(
+                "Daily goals met, daily streak, and best streak must be non-negative integers."
+                    .into(),
+            ),
             "error",
         )
         .await;
     };
+    let new_best = parsed_best.max(new_streak);
 
-    db.prepare("UPDATE athletes SET daily_goals_met = ?1, current_streak = ?2 WHERE id = ?3")
-        .bind(&[
-            JsValue::from_f64(new_goals as f64),
-            JsValue::from_f64(new_streak as f64),
-            JsValue::from_f64(athlete_id as f64),
-        ])?
-        .run()
-        .await?;
+    db.prepare(
+        "UPDATE athletes SET daily_goals_met = ?1, current_streak = ?2, best_streak = ?3 WHERE id = ?4",
+    )
+    .bind(&[
+        JsValue::from_f64(new_goals as f64),
+        JsValue::from_f64(new_streak as f64),
+        JsValue::from_f64(new_best as f64),
+        JsValue::from_f64(athlete_id as f64),
+    ])?
+    .run()
+    .await?;
 
     sync_latest_rollover_streak_after(db, athlete_id, new_streak).await?;
 
@@ -795,14 +808,17 @@ pub async fn post_update_athlete_stats(
         if ath.id == athlete_id {
             ath.daily_goals_met = new_goals;
             ath.current_streak = new_streak;
+            ath.best_streak = new_best;
         }
     }
 
     let msg = format!(
-        "Updated {} — Daily Streak {} → {}, Goals Met {} → {} (wins unchanged).",
+        "Updated {} — Daily Streak {} → {}, Best Streak {} → {}, Goals Met {} → {} (wins unchanged).",
         existing.display_name,
         existing.current_streak,
         new_streak,
+        existing.best_streak,
+        new_best,
         existing.daily_goals_met,
         new_goals
     );

@@ -295,6 +295,7 @@
           <th class="num">Wins</th>
           <th class="num">Goals Met</th>
           <th class="num">Daily Streak</th>
+          <th class="num">Best Streak</th>
           <th></th>
         </tr>
       </thead>
@@ -317,6 +318,11 @@
             <input form="ath-stats-{{ a.id }}" type="number" name="current_streak" min="0" step="1" required
                    aria-label="Daily streak for {{ a.display_name }}"
                    value="{{ a.current_streak }}" style="width: 92px; text-align: right;">
+          </td>
+          <td class="num">
+            <input form="ath-stats-{{ a.id }}" type="number" name="best_streak" min="0" step="1" required
+                   aria-label="Best streak for {{ a.display_name }}"
+                   value="{{ a.best_streak }}" style="width: 92px; text-align: right;">
           </td>
           <td class="num">
             <button form="ath-stats-{{ a.id }}" type="submit" class="btn btn-sm">Save</button>

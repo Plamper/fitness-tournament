@@ -1462,7 +1462,12 @@ pub fn compute_wrapped_data(
             }
         }
 
-        let mut best_streak = compute_best_streak(dmap, &rollover_adjusted, period_floor_streak);
+        let streak_floor = if is_full_history {
+            period_floor_streak.max(athlete.best_streak)
+        } else {
+            period_floor_streak
+        };
+        let mut best_streak = compute_best_streak(dmap, &rollover_adjusted, streak_floor);
         if is_full_history && goals_met > 0 {
             best_streak = best_streak.min(goals_met as i64);
         }
@@ -2474,6 +2479,7 @@ mod tests {
             wins: 0,
             daily_goals_met: 0,
             current_streak: 0,
+            best_streak: 0,
             created_at: "2026-01-01T00:00:00Z".to_string(),
         }
     }
@@ -3049,5 +3055,84 @@ mod tests {
         let leon = squad.iter().find(|p| p.athlete_id == 5).unwrap();
         assert!(!leon.archetype.title.contains("Iron"));
         assert!(!leon.archetype.title.contains("Metronome"));
+    }
+
+    #[test]
+    fn test_wrapped_uses_persisted_best_streak_on_full_history_only() {
+        let scoring = ScoringConfig::default();
+        let last_settled = NaiveDate::from_ymd_opt(2026, 12, 16).unwrap();
+
+        let mut leon = mk_athlete(6, "Leon");
+        leon.current_streak = 0;
+        leon.best_streak = 40;
+        leon.daily_goals_met = 50;
+        leon.wins = 3;
+
+        // Only 2 consecutive goal days in recent logs; persisted best_streak = 40 reflects
+        // his earlier broken pre-cutover streak.
+        let logs = vec![
+            mk_log(
+                1,
+                "2026-12-10",
+                "2026-12-10T18:00:00Z",
+                6,
+                "quest",
+                "Q",
+                600.0,
+                "Standard",
+                0.0,
+                600.0,
+                0,
+            ),
+            mk_log(
+                2,
+                "2026-12-11",
+                "2026-12-11T18:00:00Z",
+                6,
+                "quest",
+                "Q",
+                600.0,
+                "Standard",
+                0.0,
+                600.0,
+                0,
+            ),
+        ];
+
+        // Full-history edition honors persisted `athlete.best_streak = 40`
+        let (_, full) = compute_wrapped_data(
+            &[leon.clone()],
+            &logs,
+            &[],
+            &[],
+            &[],
+            &[],
+            &scoring,
+            "2026-01-01",
+            "2026-12-17",
+            "2026-12-17",
+            last_settled,
+            true,
+        );
+        assert_eq!(full[0].best_streak, 40);
+        assert_eq!(full[0].goals_met, 50);
+
+        // Short 30-day window does NOT bleed the all-time 40-day streak into December
+        let (_, window_30d) = compute_wrapped_data(
+            &[leon],
+            &logs,
+            &[],
+            &[],
+            &[],
+            &[],
+            &scoring,
+            "2026-11-18",
+            "2026-12-17",
+            "2026-12-17",
+            last_settled,
+            false,
+        );
+        assert_eq!(window_30d[0].best_streak, 2);
+        assert_eq!(window_30d[0].goals_met, 2);
     }
 }

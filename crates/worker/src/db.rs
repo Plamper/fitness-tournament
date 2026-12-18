@@ -20,6 +20,8 @@ pub struct AthleteRow {
     pub wins: i64,
     pub daily_goals_met: i64,
     pub current_streak: i64,
+    #[serde(default)]
+    pub best_streak: i64,
     pub created_at: String,
 }
 
@@ -460,9 +462,9 @@ pub async fn load_scoring_config(db: &D1Database) -> Result<ScoringConfig> {
 
 pub async fn list_athletes(db: &D1Database, active_only: bool) -> Result<Vec<AthleteRow>> {
     let sql = if active_only {
-        "SELECT id, display_name, kanidm_sub, kanidm_username, is_active, wins, daily_goals_met, current_streak, created_at FROM athletes WHERE is_active = 1 ORDER BY id ASC"
+        "SELECT id, display_name, kanidm_sub, kanidm_username, is_active, wins, daily_goals_met, current_streak, best_streak, created_at FROM athletes WHERE is_active = 1 ORDER BY id ASC"
     } else {
-        "SELECT id, display_name, kanidm_sub, kanidm_username, is_active, wins, daily_goals_met, current_streak, created_at FROM athletes ORDER BY id ASC"
+        "SELECT id, display_name, kanidm_sub, kanidm_username, is_active, wins, daily_goals_met, current_streak, best_streak, created_at FROM athletes ORDER BY id ASC"
     };
     db.prepare(sql).all().await?.results::<AthleteRow>()
 }
@@ -1072,6 +1074,7 @@ mod tests {
                 wins: 2,
                 daily_goals_met: 5,
                 current_streak: 3,
+                best_streak: 3,
                 created_at: "2026-01-01T00:00:00Z".to_string(),
             },
             AthleteRow {
@@ -1083,6 +1086,7 @@ mod tests {
                 wins: 0,
                 daily_goals_met: 0,
                 current_streak: 0,
+                best_streak: 0,
                 created_at: "2026-01-01T00:00:00Z".to_string(),
             },
         ];
