@@ -5,8 +5,8 @@ use crate::db::{
 };
 use crate::history::{
     compute_active_streak_adjusted_dates, compute_best_streak, load_all_max_logs,
-    load_last_settled_date, merge_rollover_snapshots, score_logs_with_historical_maxes,
-    CompactHistLog, HistoricalDaySummary, MaxLogEvent,
+    load_first_activity_dates, load_last_settled_date, merge_rollover_snapshots,
+    score_logs_with_historical_maxes, CompactHistLog, HistoricalDaySummary, MaxLogEvent,
 };
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Timelike};
 use chrono_tz::Europe::Berlin;
@@ -1170,8 +1170,10 @@ fn assign_unique_archetypes(payloads: &mut [AthleteWrappedPayload], effective_pe
 pub fn compute_wrapped_data(
     athletes: &[AthleteRow],
     logs: &[ActivityLogRow],
-    current_maxes: &[AthleteMaxes],
+    active_current_maxes: &[AthleteMaxes],
+    all_current_maxes: &[AthleteMaxes],
     all_max_logs: &[MaxLogEvent],
+    first_activity_by_aid: &HashMap<i64, String>,
     rollovers: &[WrappedRolloverRow],
     hof_entries: &[WrappedHallOfFameRow],
     scoring: &ScoringConfig,
@@ -1222,8 +1224,10 @@ pub fn compute_wrapped_data(
 
     let hist_bundle = score_logs_with_historical_maxes(
         &compact_logs,
-        current_maxes,
+        active_current_maxes,
+        all_current_maxes,
         all_max_logs,
+        first_activity_by_aid,
         scoring,
         today_str,
     );
@@ -1707,7 +1711,7 @@ pub fn compute_wrapped_data(
             aid,
             &core_names,
             all_max_logs,
-            current_maxes,
+            all_current_maxes,
             period_start,
             period_end,
             today_str,
@@ -1982,13 +1986,19 @@ async fn compute_from_db(
 ) -> Result<(GroupWrappedPayload, Vec<AthleteWrappedPayload>)> {
     let scoring = load_scoring_config(db).await?;
     let athletes = list_athletes(db, false).await?;
-    let active_athletes: Vec<AthleteRow> = athletes
+    let active_ids: HashSet<i64> = athletes
         .iter()
         .filter(|a| a.is_active == 1)
+        .map(|a| a.id)
+        .collect();
+    let all_current_maxes = get_athlete_maxes(db, &athletes, &scoring).await?;
+    let active_current_maxes: Vec<AthleteMaxes> = all_current_maxes
+        .iter()
+        .filter(|m| active_ids.contains(&m.athlete_id))
         .cloned()
         .collect();
-    let current_maxes = get_athlete_maxes(db, &active_athletes, &scoring).await?;
     let all_max_logs = load_all_max_logs(db).await?;
+    let first_activity_by_aid = load_first_activity_dates(db).await?;
 
     let logs = db
         .prepare(
@@ -2049,8 +2059,10 @@ async fn compute_from_db(
     Ok(compute_wrapped_data(
         &athletes,
         &logs,
-        &current_maxes,
+        &active_current_maxes,
+        &all_current_maxes,
         &all_max_logs,
+        &first_activity_by_aid,
         &rollovers,
         &hof_entries,
         &scoring,
@@ -2667,11 +2679,15 @@ mod tests {
             result_text: "Strict bar muscle-up".to_string(),
         }];
 
+        let first_activity =
+            HashMap::from([(1, "2026-06-01".to_string()), (2, "2026-06-01".to_string())]);
         let (group, per_athlete) = compute_wrapped_data(
             &athletes,
             &logs,
             &current_maxes,
+            &current_maxes,
             &max_logs,
+            &first_activity,
             &[],
             &hof,
             &scoring,
@@ -2841,6 +2857,8 @@ mod tests {
             &logs,
             &[],
             &[],
+            &[],
+            &HashMap::new(),
             &rollovers,
             &[],
             &scoring,
@@ -2864,6 +2882,8 @@ mod tests {
             &logs,
             &[],
             &[],
+            &[],
+            &HashMap::new(),
             &rollovers,
             &[],
             &scoring,
@@ -2930,6 +2950,8 @@ mod tests {
             &pre_streak_logs,
             &[],
             &[],
+            &[],
+            &HashMap::new(),
             &[],
             &[],
             &scoring,
@@ -3113,6 +3135,8 @@ mod tests {
             &[],
             &[],
             &[],
+            &HashMap::new(),
+            &[],
             &[],
             &scoring,
             "2026-01-01",
@@ -3130,6 +3154,8 @@ mod tests {
             &logs,
             &[],
             &[],
+            &[],
+            &HashMap::new(),
             &[],
             &[],
             &scoring,
@@ -3176,6 +3202,8 @@ mod tests {
             &logs,
             &[],
             &[],
+            &[],
+            &HashMap::new(),
             &rollovers,
             &[],
             &scoring,

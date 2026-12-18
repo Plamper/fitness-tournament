@@ -6,14 +6,15 @@ use crate::db::{
 };
 use crate::history::{
     compute_active_streak_adjusted_dates, compute_best_streak, load_all_max_logs,
-    load_last_settled_date, merge_rollover_snapshots, score_logs_with_historical_maxes,
-    CompactHistLog,
+    load_first_activity_dates, load_last_settled_date, merge_rollover_snapshots,
+    score_logs_with_historical_maxes, CompactHistLog,
 };
 use crate::routes::{render_error, render_html, NavContext};
 use askama::Template;
 use chrono::{Duration, NaiveDate};
 use fitness_scoring::{
-    compute_base_points, compute_live_streak, compute_personal_scalers, points_per_exercise_display,
+    compute_base_points, compute_live_streak, compute_personal_scalers,
+    points_per_exercise_display, AthleteMaxes,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -209,10 +210,23 @@ fn merge_inferred_past_wins(
 
 pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Result<Response> {
     let scoring = load_scoring_config(db).await?;
-    let athletes = list_athletes(db, true).await?;
-    let maxes = get_athlete_maxes(db, &athletes, &scoring).await?;
-    let maxes_map: HashMap<i64, &HashMap<String, Option<f64>>> =
-        maxes.iter().map(|m| (m.athlete_id, &m.maxes)).collect();
+    let all_athletes = list_athletes(db, false).await?;
+    let active_athletes: Vec<AthleteRow> = all_athletes
+        .iter()
+        .filter(|a| a.is_active == 1)
+        .cloned()
+        .collect();
+    let all_maxes = get_athlete_maxes(db, &all_athletes, &scoring).await?;
+    let active_ids: HashSet<i64> = active_athletes.iter().map(|a| a.id).collect();
+    let active_maxes: Vec<AthleteMaxes> = all_maxes
+        .iter()
+        .filter(|m| active_ids.contains(&m.athlete_id))
+        .cloned()
+        .collect();
+    let maxes_map: HashMap<i64, &HashMap<String, Option<f64>>> = active_maxes
+        .iter()
+        .map(|m| (m.athlete_id, &m.maxes))
+        .collect();
 
     let today_str = today_berlin();
     let today_date = NaiveDate::parse_from_str(&today_str, "%Y-%m-%d")
@@ -232,18 +246,16 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
         .results::<CompactHistLog>()?;
 
     let all_max_logs = load_all_max_logs(db).await?;
+    let first_activity_by_aid = load_first_activity_dates(db).await?;
     let last_settled_date = load_last_settled_date(db, today_date, &today_str).await?;
     let daily_goal = scoring.settings.daily_goal_points;
 
-    let active_ids: HashSet<i64> = athletes.iter().map(|a| a.id).collect();
-    let active_recent_logs: Vec<CompactHistLog> = recent_logs
-        .into_iter()
-        .filter(|l| active_ids.contains(&l.athlete_id))
-        .collect();
     let hist_bundle = score_logs_with_historical_maxes(
-        &active_recent_logs,
-        &maxes,
+        &recent_logs,
+        &active_maxes,
+        &all_maxes,
         &all_max_logs,
+        &first_activity_by_aid,
         &scoring,
         &today_str,
     );
@@ -284,7 +296,7 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
 
     let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
     let mut live_streak_by_aid: HashMap<i64, i64> = HashMap::new();
-    let mut roster: Vec<RosterCardView> = athletes
+    let mut roster: Vec<RosterCardView> = active_athletes
         .iter()
         .map(|a| {
             let dmap = summaries_by_aid.get(&a.id);
@@ -351,7 +363,7 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
         .map(|e| e.name.clone())
         .collect();
 
-    let profiles: Vec<ProfileRowView> = athletes
+    let profiles: Vec<ProfileRowView> = active_athletes
         .iter()
         .map(|a| {
             let am = maxes_map.get(&a.id);
@@ -392,7 +404,11 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
         .map(|r| MaxLogView {
             display_name: r.display_name,
             exercise: r.exercise,
-            max_reps_fmt: fmt_rounded(r.max_reps),
+            max_reps_fmt: if r.max_reps <= 0.0 {
+                "cleared".to_string()
+            } else {
+                fmt_rounded(r.max_reps)
+            },
             logged_at_short: format_berlin_date(&r.logged_at),
         })
         .collect();
@@ -418,16 +434,27 @@ async fn render_profile_detail(
     flash_kind: &str,
 ) -> Result<Response> {
     let scoring = load_scoring_config(db).await?;
-    let athletes = list_athletes(db, true).await?;
-    let Some(athlete) = athletes.iter().find(|a| a.id == athlete_id).cloned() else {
+    let all_athletes = list_athletes(db, false).await?;
+    let active_athletes: Vec<AthleteRow> = all_athletes
+        .iter()
+        .filter(|a| a.is_active == 1)
+        .cloned()
+        .collect();
+    let Some(athlete) = active_athletes.iter().find(|a| a.id == athlete_id).cloned() else {
         return render_error(Some(user), 404, "Not Found", "Athlete profile not found.");
     };
 
-    let all_maxes = get_athlete_maxes(db, &athletes, &scoring).await?;
-    let base_points = compute_base_points(&scoring, &all_maxes);
-    let scalers = compute_personal_scalers(&scoring, &all_maxes);
+    let all_maxes = get_athlete_maxes(db, &all_athletes, &scoring).await?;
+    let active_ids: HashSet<i64> = active_athletes.iter().map(|a| a.id).collect();
+    let active_maxes: Vec<AthleteMaxes> = all_maxes
+        .iter()
+        .filter(|m| active_ids.contains(&m.athlete_id))
+        .cloned()
+        .collect();
+    let base_points = compute_base_points(&scoring, &active_maxes);
+    let scalers = compute_personal_scalers(&scoring, &active_maxes);
     let daily_goal = scoring.settings.daily_goal_points;
-    let this_maxes = all_maxes
+    let this_maxes = active_maxes
         .iter()
         .find(|m| m.athlete_id == athlete_id)
         .map(|m| &m.maxes);
@@ -445,14 +472,22 @@ async fn render_profile_detail(
 
     let total_sets = logs.iter().filter(|l| l.entry_type == "exercise").count();
     let all_max_logs = load_all_max_logs(db).await?;
+    let first_activity_by_aid = load_first_activity_dates(db).await?;
 
     let today_str = today_berlin();
     let today_date = NaiveDate::parse_from_str(&today_str, "%Y-%m-%d")
         .unwrap_or_else(|_| NaiveDate::from_ymd_opt(2026, 12, 16).unwrap());
     let last_settled_date = load_last_settled_date(db, today_date, &today_str).await?;
 
-    let hist_bundle =
-        score_logs_with_historical_maxes(&logs, &all_maxes, &all_max_logs, &scoring, &today_str);
+    let hist_bundle = score_logs_with_historical_maxes(
+        &logs,
+        &active_maxes,
+        &all_maxes,
+        &all_max_logs,
+        &first_activity_by_aid,
+        &scoring,
+        &today_str,
+    );
 
     // Load authoritative rollovers (for frozen scores/goal status + official day winners)
     let all_rollovers = db
@@ -535,7 +570,6 @@ async fn render_profile_detail(
     if !candidate_dates.is_empty() {
         let min_candidate = candidate_dates.iter().min().unwrap().as_str();
         let max_candidate = candidate_dates.iter().max().unwrap().as_str();
-        let active_ids: HashSet<i64> = athletes.iter().map(|a| a.id).collect();
         let window_logs = db
             .prepare(
                 "SELECT tournament_date, athlete_id, entry_type, item_name, \
@@ -554,14 +588,14 @@ async fn render_profile_detail(
 
         let filtered_window: Vec<CompactHistLog> = window_logs
             .into_iter()
-            .filter(|l| {
-                active_ids.contains(&l.athlete_id) && candidate_dates.contains(&l.tournament_date)
-            })
+            .filter(|l| candidate_dates.contains(&l.tournament_date))
             .collect();
         let window_hist = score_logs_with_historical_maxes(
             &filtered_window,
+            &active_maxes,
             &all_maxes,
             &all_max_logs,
+            &first_activity_by_aid,
             &scoring,
             &today_str,
         );
@@ -587,7 +621,7 @@ async fn render_profile_detail(
     // Core max progression sparklines (derived from already-loaded `all_max_logs`)
     let mut series_by_ex: BTreeMap<String, Vec<(String, f64)>> = BTreeMap::new();
     for m in &all_max_logs {
-        if m.athlete_id == athlete_id {
+        if m.athlete_id == athlete_id && m.max_reps > 0.0 && m.max_reps.is_finite() {
             let short_date = format_berlin_date(&m.logged_at);
             series_by_ex
                 .entry(m.exercise.clone())
@@ -816,23 +850,24 @@ pub async fn post_update_maxes(
                 ])?,
             );
 
-            if let Some(nv) = new_val {
-                stmts.push(
-                    db.prepare(
-                        "INSERT INTO max_logs (athlete_id, exercise, max_reps, logged_at) VALUES (?1, ?2, ?3, ?4)",
-                    )
-                    .bind(&[
-                        JsValue::from_f64(target_id as f64),
-                        JsValue::from_str(&ex.name),
-                        JsValue::from_f64(nv),
-                        JsValue::from_str(&now_iso),
-                    ])?,
-                );
-                if old_val.map(|ov| nv > ov).unwrap_or(false) {
+            let log_val = new_val.unwrap_or(0.0);
+            stmts.push(
+                db.prepare(
+                    "INSERT INTO max_logs (athlete_id, exercise, max_reps, logged_at) VALUES (?1, ?2, ?3, ?4)",
+                )
+                .bind(&[
+                    JsValue::from_f64(target_id as f64),
+                    JsValue::from_str(&ex.name),
+                    JsValue::from_f64(log_val),
+                    JsValue::from_str(&now_iso),
+                ])?,
+            );
+            if let (Some(ov), Some(nv)) = (old_val, new_val) {
+                if nv > ov {
                     beaten.push(format!(
                         "{} ({} → {})",
                         ex.name,
-                        fmt_rounded(old_val.unwrap()),
+                        fmt_rounded(ov),
                         fmt_rounded(nv)
                     ));
                 }
