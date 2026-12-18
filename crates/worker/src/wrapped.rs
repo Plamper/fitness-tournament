@@ -1223,7 +1223,9 @@ pub fn compute_wrapped_data(
     let hist_bundle = score_logs_with_historical_maxes(
         &compact_logs,
         current_maxes,
+        current_maxes,
         all_max_logs,
+        &HashMap::new(),
         scoring,
         today_str,
     );

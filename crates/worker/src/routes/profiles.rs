@@ -243,7 +243,9 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
     let hist_bundle = score_logs_with_historical_maxes(
         &active_recent_logs,
         &maxes,
+        &maxes,
         &all_max_logs,
+        &HashMap::new(),
         &scoring,
         &today_str,
     );
@@ -451,8 +453,15 @@ async fn render_profile_detail(
         .unwrap_or_else(|_| NaiveDate::from_ymd_opt(2026, 12, 16).unwrap());
     let last_settled_date = load_last_settled_date(db, today_date, &today_str).await?;
 
-    let hist_bundle =
-        score_logs_with_historical_maxes(&logs, &all_maxes, &all_max_logs, &scoring, &today_str);
+    let hist_bundle = score_logs_with_historical_maxes(
+        &logs,
+        &all_maxes,
+        &all_maxes,
+        &all_max_logs,
+        &HashMap::new(),
+        &scoring,
+        &today_str,
+    );
 
     // Load authoritative rollovers (for frozen scores/goal status + official day winners)
     let all_rollovers = db
@@ -561,7 +570,9 @@ async fn render_profile_detail(
         let window_hist = score_logs_with_historical_maxes(
             &filtered_window,
             &all_maxes,
+            &all_maxes,
             &all_max_logs,
+            &HashMap::new(),
             &scoring,
             &today_str,
         );

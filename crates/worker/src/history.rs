@@ -67,11 +67,15 @@ fn score_single_log(
 /// Logs on `today_ymd` are always scored with `current_maxes`.
 pub fn score_logs_with_historical_maxes(
     logs: &[CompactHistLog],
-    current_maxes: &[AthleteMaxes],
+    active_current_maxes: &[AthleteMaxes],
+    all_current_maxes: &[AthleteMaxes],
     max_logs: &[MaxLogEvent],
+    first_activity_by_aid: &HashMap<i64, String>,
     scoring: &ScoringConfig,
     today_ymd: &str,
 ) -> HistoricalScoreBundle {
+    let _ = (all_current_maxes, first_activity_by_aid);
+    let current_maxes = active_current_maxes;
     // 1. Group logs by tournament_date in ascending order, keeping original index
     let mut logs_by_date: BTreeMap<&str, Vec<(usize, &CompactHistLog)>> = BTreeMap::new();
     for (idx, log) in logs.iter().enumerate() {
@@ -396,7 +400,9 @@ mod tests {
         let bundle = score_logs_with_historical_maxes(
             &logs,
             &current_maxes,
+            &current_maxes,
             &max_logs,
+            &HashMap::new(),
             &scoring,
             "2026-12-17",
         );
@@ -487,5 +493,449 @@ mod tests {
         // Real rollover snapshot overrode Dec 16 (540 pts, goal_met = true)
         assert!(seb["2026-12-16"].goal_met);
         assert!((seb["2026-12-16"].points - 540.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_inactive_athlete_max_logs_preserved_in_history_not_today() {
+        let scoring = ScoringConfig::default();
+        let active_current_maxes = vec![
+            AthleteMaxes {
+                athlete_id: 1,
+                display_name: "Seb".to_string(),
+                maxes: HashMap::from([("Dips".to_string(), Some(30.0))]),
+            },
+            AthleteMaxes {
+                athlete_id: 2,
+                display_name: "Felix".to_string(),
+                maxes: HashMap::from([("Dips".to_string(), Some(30.0))]),
+            },
+        ];
+        let mut all_current_maxes = active_current_maxes.clone();
+        all_current_maxes.push(AthleteMaxes {
+            athlete_id: 4,
+            display_name: "Inactive".to_string(),
+            maxes: HashMap::from([("Dips".to_string(), Some(40.0))]),
+        });
+        let max_logs = vec![
+            MaxLogEvent {
+                athlete_id: 1,
+                exercise: "Dips".to_string(),
+                max_reps: 30.0,
+                logged_at: "2026-08-01T10:00:00Z".to_string(),
+            },
+            MaxLogEvent {
+                athlete_id: 2,
+                exercise: "Dips".to_string(),
+                max_reps: 15.0,
+                logged_at: "2026-08-01T10:00:00Z".to_string(),
+            },
+            MaxLogEvent {
+                athlete_id: 4,
+                exercise: "Dips".to_string(),
+                max_reps: 40.0,
+                logged_at: "2026-08-01T10:00:00Z".to_string(),
+            },
+            MaxLogEvent {
+                athlete_id: 2,
+                exercise: "Dips".to_string(),
+                max_reps: 30.0,
+                logged_at: "2026-11-01T10:00:00Z".to_string(),
+            },
+        ];
+        let first_activity = HashMap::from([
+            (1, "2026-08-01".to_string()),
+            (2, "2026-08-01".to_string()),
+            (4, "2026-08-01".to_string()),
+        ]);
+        let logs = vec![
+            CompactHistLog {
+                tournament_date: "2026-08-15".to_string(),
+                athlete_id: 4,
+                entry_type: "exercise".to_string(),
+                item_name: "Dips".to_string(),
+                reps: 10.0,
+                effective_reps: 10.0,
+                is_retroactive: 0,
+            },
+            CompactHistLog {
+                tournament_date: "2026-08-15".to_string(),
+                athlete_id: 2,
+                entry_type: "exercise".to_string(),
+                item_name: "Dips".to_string(),
+                reps: 20.0,
+                effective_reps: 20.0,
+                is_retroactive: 0,
+            },
+            CompactHistLog {
+                tournament_date: "2026-12-18".to_string(),
+                athlete_id: 2,
+                entry_type: "exercise".to_string(),
+                item_name: "Dips".to_string(),
+                reps: 20.0,
+                effective_reps: 20.0,
+                is_retroactive: 0,
+            },
+        ];
+
+        let bundle = score_logs_with_historical_maxes(
+            &logs,
+            &active_current_maxes,
+            &all_current_maxes,
+            &max_logs,
+            &first_activity,
+            &scoring,
+            "2026-12-18",
+        );
+
+        let inactive_aug = bundle
+            .points_by_athlete_date
+            .get(&(4, "2026-08-15".to_string()))
+            .copied()
+            .unwrap_or(0.0);
+        assert!(
+            (inactive_aug - 95.0).abs() < 1e-6,
+            "inactive athlete should score 95.0 on 2026-08-15, got {inactive_aug}"
+        );
+
+        let felix_aug = bundle
+            .points_by_athlete_date
+            .get(&(2, "2026-08-15".to_string()))
+            .copied()
+            .unwrap_or(0.0);
+        let expected_felix_aug = 20.0 * 9.5 * (40.0 / 15.0);
+        assert!(
+            (felix_aug - expected_felix_aug).abs() < 1e-6,
+            "expected historical group_max=40.0 ({expected_felix_aug}), got {felix_aug}"
+        );
+
+        let felix_today = bundle
+            .points_by_athlete_date
+            .get(&(2, "2026-12-18".to_string()))
+            .copied()
+            .unwrap_or(0.0);
+        assert!(
+            (felix_today - 190.0).abs() < 1e-6,
+            "today should use active_current_maxes group_max=30.0 (190.0), got {felix_today}"
+        );
+    }
+
+    #[test]
+    fn test_cleared_max_sentinel_zero_clears_historical_scaler() {
+        let scoring = ScoringConfig::default();
+        let current_maxes = vec![
+            AthleteMaxes {
+                athlete_id: 1,
+                display_name: "Seb".to_string(),
+                maxes: HashMap::from([("Dips".to_string(), Some(10.0))]),
+            },
+            AthleteMaxes {
+                athlete_id: 2,
+                display_name: "Felix".to_string(),
+                maxes: HashMap::from([("Dips".to_string(), None)]),
+            },
+        ];
+        let max_logs = vec![
+            MaxLogEvent {
+                athlete_id: 1,
+                exercise: "Dips".to_string(),
+                max_reps: 10.0,
+                logged_at: "2026-08-01T10:00:00Z".to_string(),
+            },
+            MaxLogEvent {
+                athlete_id: 2,
+                exercise: "Dips".to_string(),
+                max_reps: 20.0,
+                logged_at: "2026-08-01T10:00:00Z".to_string(),
+            },
+            MaxLogEvent {
+                athlete_id: 2,
+                exercise: "Dips".to_string(),
+                max_reps: 0.0,
+                logged_at: "2026-11-15T10:00:00Z".to_string(),
+            },
+        ];
+        let first_activity = HashMap::from([
+            (1, "2026-08-01".to_string()),
+            (2, "2026-08-01".to_string()),
+        ]);
+        let logs = vec![
+            CompactHistLog {
+                tournament_date: "2026-08-15".to_string(),
+                athlete_id: 2,
+                entry_type: "exercise".to_string(),
+                item_name: "Dips".to_string(),
+                reps: 10.0,
+                effective_reps: 10.0,
+                is_retroactive: 0,
+            },
+            CompactHistLog {
+                tournament_date: "2026-11-20".to_string(),
+                athlete_id: 2,
+                entry_type: "exercise".to_string(),
+                item_name: "Dips".to_string(),
+                reps: 10.0,
+                effective_reps: 10.0,
+                is_retroactive: 0,
+            },
+            CompactHistLog {
+                tournament_date: "2026-11-20".to_string(),
+                athlete_id: 1,
+                entry_type: "exercise".to_string(),
+                item_name: "Dips".to_string(),
+                reps: 10.0,
+                effective_reps: 10.0,
+                is_retroactive: 0,
+            },
+        ];
+
+        let bundle = score_logs_with_historical_maxes(
+            &logs,
+            &current_maxes,
+            &current_maxes,
+            &max_logs,
+            &first_activity,
+            &scoring,
+            "2026-12-18",
+        );
+
+        let felix_aug = bundle
+            .points_by_athlete_date
+            .get(&(2, "2026-08-15".to_string()))
+            .copied()
+            .unwrap_or(0.0);
+        assert!((felix_aug - 95.0).abs() < 1e-6);
+
+        let felix_nov = bundle
+            .points_by_athlete_date
+            .get(&(2, "2026-11-20".to_string()))
+            .copied()
+            .unwrap_or(0.0);
+        assert!(
+            felix_nov.abs() < 1e-6,
+            "cleared max must score 0.0 on 2026-11-20, got {felix_nov}"
+        );
+
+        let seb_nov = bundle
+            .points_by_athlete_date
+            .get(&(1, "2026-11-20".to_string()))
+            .copied()
+            .unwrap_or(0.0);
+        assert!(
+            (seb_nov - 95.0).abs() < 1e-6,
+            "cleared max must not raise group_max on 2026-11-20 (expected 95.0, got {seb_nov})"
+        );
+    }
+
+    #[test]
+    fn test_late_joiner_does_not_contaminate_earlier_group_max() {
+        let scoring = ScoringConfig::default();
+        let current_maxes = vec![
+            AthleteMaxes {
+                athlete_id: 1,
+                display_name: "Seb".to_string(),
+                maxes: HashMap::from([("Dips".to_string(), Some(30.0))]),
+            },
+            AthleteMaxes {
+                athlete_id: 2,
+                display_name: "Felix".to_string(),
+                maxes: HashMap::from([("Dips".to_string(), Some(30.0))]),
+            },
+            AthleteMaxes {
+                athlete_id: 3,
+                display_name: "LateJoiner".to_string(),
+                maxes: HashMap::from([("Dips".to_string(), Some(50.0))]),
+            },
+            AthleteMaxes {
+                athlete_id: 5,
+                display_name: "ZeroLog".to_string(),
+                maxes: HashMap::from([("Dips".to_string(), Some(45.0))]),
+            },
+        ];
+        let max_logs = vec![
+            MaxLogEvent {
+                athlete_id: 1,
+                exercise: "Dips".to_string(),
+                max_reps: 30.0,
+                logged_at: "2026-08-01T10:00:00Z".to_string(),
+            },
+            MaxLogEvent {
+                athlete_id: 2,
+                exercise: "Dips".to_string(),
+                max_reps: 30.0,
+                logged_at: "2026-08-01T10:00:00Z".to_string(),
+            },
+            MaxLogEvent {
+                athlete_id: 3,
+                exercise: "Dips".to_string(),
+                max_reps: 50.0,
+                logged_at: "2026-12-12T10:00:00Z".to_string(),
+            },
+        ];
+        let first_activity = HashMap::from([
+            (1, "2026-08-01".to_string()),
+            (2, "2026-08-01".to_string()),
+            (3, "2026-12-12".to_string()),
+        ]);
+        let logs = vec![
+            CompactHistLog {
+                tournament_date: "2026-08-15".to_string(),
+                athlete_id: 1,
+                entry_type: "exercise".to_string(),
+                item_name: "Dips".to_string(),
+                reps: 10.0,
+                effective_reps: 10.0,
+                is_retroactive: 0,
+            },
+            CompactHistLog {
+                tournament_date: "2026-12-13".to_string(),
+                athlete_id: 1,
+                entry_type: "exercise".to_string(),
+                item_name: "Dips".to_string(),
+                reps: 10.0,
+                effective_reps: 10.0,
+                is_retroactive: 0,
+            },
+        ];
+
+        let bundle = score_logs_with_historical_maxes(
+            &logs,
+            &current_maxes,
+            &current_maxes,
+            &max_logs,
+            &first_activity,
+            &scoring,
+            "2026-12-18",
+        );
+
+        let seb_aug = bundle
+            .points_by_athlete_date
+            .get(&(1, "2026-08-15".to_string()))
+            .copied()
+            .unwrap_or(0.0);
+        assert!(
+            (seb_aug - 95.0).abs() < 1e-6,
+            "late joiner / zero-log athlete must not raise group_max above 30.0 on 2026-08-15 (got {seb_aug})"
+        );
+
+        let seb_dec = bundle
+            .points_by_athlete_date
+            .get(&(1, "2026-12-13".to_string()))
+            .copied()
+            .unwrap_or(0.0);
+        let expected_dec = 10.0 * 9.5 * (50.0 / 30.0);
+        assert!(
+            (seb_dec - expected_dec).abs() < 1e-6,
+            "late joiner 50.0 should apply on 2026-12-13 ({expected_dec}), got {seb_dec}"
+        );
+    }
+
+    #[test]
+    fn test_day1_athlete_before_first_max_log_keeps_earliest_baseline() {
+        let scoring = ScoringConfig::default();
+        let current_maxes = vec![
+            AthleteMaxes {
+                athlete_id: 1,
+                display_name: "Seb".to_string(),
+                maxes: HashMap::from([("Dips".to_string(), Some(30.0))]),
+            },
+            AthleteMaxes {
+                athlete_id: 2,
+                display_name: "Felix".to_string(),
+                maxes: HashMap::from([("Dips".to_string(), Some(30.0))]),
+            },
+        ];
+        let max_logs = vec![
+            MaxLogEvent {
+                athlete_id: 1,
+                exercise: "Dips".to_string(),
+                max_reps: 30.0,
+                logged_at: "2026-08-01T10:00:00Z".to_string(),
+            },
+            MaxLogEvent {
+                athlete_id: 2,
+                exercise: "Dips".to_string(),
+                max_reps: 15.0,
+                logged_at: "2026-08-01T10:00:00Z".to_string(),
+            },
+            MaxLogEvent {
+                athlete_id: 2,
+                exercise: "Dips".to_string(),
+                max_reps: 30.0,
+                logged_at: "2026-11-01T10:00:00Z".to_string(),
+            },
+        ];
+        let first_activity = HashMap::from([
+            (1, "2026-08-01".to_string()),
+            (2, "2026-07-20".to_string()),
+        ]);
+        let logs = vec![
+            CompactHistLog {
+                tournament_date: "2026-07-25".to_string(),
+                athlete_id: 2,
+                entry_type: "exercise".to_string(),
+                item_name: "Dips".to_string(),
+                reps: 10.0,
+                effective_reps: 10.0,
+                is_retroactive: 0,
+            },
+            CompactHistLog {
+                tournament_date: "2026-08-15".to_string(),
+                athlete_id: 2,
+                entry_type: "exercise".to_string(),
+                item_name: "Dips".to_string(),
+                reps: 10.0,
+                effective_reps: 10.0,
+                is_retroactive: 0,
+            },
+            CompactHistLog {
+                tournament_date: "2026-11-10".to_string(),
+                athlete_id: 2,
+                entry_type: "exercise".to_string(),
+                item_name: "Dips".to_string(),
+                reps: 10.0,
+                effective_reps: 10.0,
+                is_retroactive: 0,
+            },
+        ];
+
+        let bundle = score_logs_with_historical_maxes(
+            &logs,
+            &current_maxes,
+            &current_maxes,
+            &max_logs,
+            &first_activity,
+            &scoring,
+            "2026-12-18",
+        );
+
+        let jul = bundle
+            .points_by_athlete_date
+            .get(&(2, "2026-07-25".to_string()))
+            .copied()
+            .unwrap_or(0.0);
+        assert!(
+            (jul - 95.0).abs() < 1e-6,
+            "2026-07-25 should use Felix's baseline 15.0 without Seb's later 30.0 (95.0), got {jul}"
+        );
+
+        let aug = bundle
+            .points_by_athlete_date
+            .get(&(2, "2026-08-15".to_string()))
+            .copied()
+            .unwrap_or(0.0);
+        assert!(
+            (aug - 190.0).abs() < 1e-6,
+            "2026-08-15 should use Felix's 15.0 vs Seb's 30.0 (190.0), got {aug}"
+        );
+
+        let nov = bundle
+            .points_by_athlete_date
+            .get(&(2, "2026-11-10".to_string()))
+            .copied()
+            .unwrap_or(0.0);
+        assert!(
+            (nov - 95.0).abs() < 1e-6,
+            "2026-11-10 should use Felix's PR 30.0 (95.0), got {nov}"
+        );
     }
 }
