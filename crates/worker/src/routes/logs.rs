@@ -1,10 +1,11 @@
 use crate::auth::AuthUser;
 use crate::cron::reconcile_settled_day_streaks;
 use crate::db::{
-    compute_preview, fmt_num, fmt_pct_display, format_berlin_datetime, get_athlete_maxes,
-    is_valid_ymd, list_athletes, load_nav_daily_status, load_scoring_config, now_utc_iso,
-    shift_logged_at_to_berlin_date, today_berlin, AthleteRow,
+    compute_preview, fmt_num, fmt_pct_display, format_berlin_datetime, is_valid_ymd, list_athletes,
+    load_nav_daily_status, load_scoring_config, now_utc_iso, shift_logged_at_to_berlin_date,
+    today_berlin, AthleteRow,
 };
+use crate::history::load_maxes_for_date;
 use crate::routes::admin::require_organizer;
 use crate::routes::{
     render_daily_status_oob, render_error, render_html, render_html_with_oob, NavContext,
@@ -527,12 +528,7 @@ pub async fn post_update_log(
             .filter(|v| v.is_finite() && *v >= 0.0)
             .unwrap_or(0.0);
         let load_frac = load_pct_val / 100.0;
-        let active_athletes: Vec<AthleteRow> = all_athletes
-            .iter()
-            .filter(|a| a.is_active == 1)
-            .cloned()
-            .collect();
-        let athlete_maxes = get_athlete_maxes(db, &active_athletes, &scoring).await?;
+        let target_maxes = load_maxes_for_date(db, new_date, &today, &scoring).await?;
         let (eff_reps, _, _, _) = compute_preview(
             new_athlete_id,
             new_item_name,
@@ -540,7 +536,7 @@ pub async fn post_update_log(
             1,
             &modifiers,
             load_frac,
-            &athlete_maxes,
+            &target_maxes,
             &scoring,
         );
         (modifiers.join(", "), load_frac, eff_reps)

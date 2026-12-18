@@ -3,7 +3,9 @@ use crate::db::{
     get_logs_for_date, list_athletes, load_scoring_config, now_utc_iso, today_berlin,
     yesterday_berlin, ActivityLogRow, AthleteRow,
 };
-use crate::history::MaxLogEvent;
+use crate::history::{
+    load_all_max_logs, load_first_activity_dates, load_maxes_for_date, maxes_for_date, MaxLogEvent,
+};
 use crate::push::{
     build_streak_reminder_copy, build_winner_copy, enqueue_push_jobs,
     list_subscriptions_for_athletes, load_vapid_config, NotificationCopy, PushJob,
@@ -253,6 +255,37 @@ fn snapshot_json_for_plan(plan: &RolloverPlan, include_streaks: bool) -> Result<
     serde_json::to_string(&snapshot).map_err(|e| worker::Error::RustError(e.to_string()))
 }
 
+async fn prepare_rollover_plan_for_date(
+    db: &D1Database,
+    tournament_date: &str,
+) -> Result<(f64, RolloverPlan)> {
+    let scoring = load_scoring_config(db).await?;
+    let today = today_berlin();
+    let maxes = load_maxes_for_date(db, tournament_date, &today, &scoring).await?;
+    let logs = get_logs_for_date(db, tournament_date).await?;
+    let goal_points_by_id = compute_day_points_by_athlete(&logs, &maxes, &scoring);
+    let win_points_by_id = compute_win_eligible_day_points_by_athlete(&logs, &maxes, &scoring);
+    let athletes = if tournament_date < today.as_str() {
+        list_athletes(db, false)
+            .await?
+            .into_iter()
+            .filter(|a| {
+                a.is_active == 1 || goal_points_by_id.get(&a.id).copied().unwrap_or(0.0) > 0.0
+            })
+            .collect()
+    } else {
+        list_athletes(db, true).await?
+    };
+    let daily_goal = scoring.settings.daily_goal_points;
+    let plan = compute_rollover_plan_with_win_points(
+        &athletes,
+        &goal_points_by_id,
+        &win_points_by_id,
+        daily_goal,
+    );
+    Ok((daily_goal, plan))
+}
+
 /// Idempotently settle the 21:30 daily win for `tournament_date` and optionally enqueue
 /// PWA Web Push notifications (winner + streak reminders for everyone `< daily_goal`).
 pub async fn run_daily_win_for_date(
@@ -273,19 +306,7 @@ pub async fn run_daily_win_for_date(
         }
     }
 
-    let scoring = load_scoring_config(db).await?;
-    let athletes = list_athletes(db, true).await?;
-    let maxes = get_athlete_maxes(db, &athletes, &scoring).await?;
-    let logs = get_logs_for_date(db, tournament_date).await?;
-    let goal_points_by_id = compute_day_points_by_athlete(&logs, &maxes, &scoring);
-    let win_points_by_id = compute_win_eligible_day_points_by_athlete(&logs, &maxes, &scoring);
-    let daily_goal = scoring.settings.daily_goal_points;
-    let plan = compute_rollover_plan_with_win_points(
-        &athletes,
-        &goal_points_by_id,
-        &win_points_by_id,
-        daily_goal,
-    );
+    let (daily_goal, plan) = prepare_rollover_plan_for_date(db, tournament_date).await?;
 
     let mut stmts: Vec<D1PreparedStatement> = Vec::new();
     for &wid in &plan.winner_ids {
@@ -420,19 +441,7 @@ pub async fn run_streak_rollover_for_date(
         .and_then(|r| r.win_processed_at.as_deref())
         .is_some();
 
-    let scoring = load_scoring_config(db).await?;
-    let athletes = list_athletes(db, true).await?;
-    let maxes = get_athlete_maxes(db, &athletes, &scoring).await?;
-    let logs = get_logs_for_date(db, tournament_date).await?;
-    let goal_points_by_id = compute_day_points_by_athlete(&logs, &maxes, &scoring);
-    let win_points_by_id = compute_win_eligible_day_points_by_athlete(&logs, &maxes, &scoring);
-    let daily_goal = scoring.settings.daily_goal_points;
-    let mut plan = compute_rollover_plan_with_win_points(
-        &athletes,
-        &goal_points_by_id,
-        &win_points_by_id,
-        daily_goal,
-    );
+    let (_, mut plan) = prepare_rollover_plan_for_date(db, tournament_date).await?;
 
     if win_already_settled {
         let settled_winner_ids: Vec<i64> = existing
@@ -866,17 +875,25 @@ fn reconcile_snapshot_timeline(
 fn recompute_points_for_settled_dates(
     logs_by_date: &BTreeMap<String, Vec<ActivityLogRow>>,
     dates_to_score: &BTreeMap<String, Vec<i64>>,
-    _today_ymd: &str,
+    today_ymd: &str,
     active_current_maxes: &[AthleteMaxes],
-    _all_current_maxes: &[AthleteMaxes],
-    _max_logs: &[MaxLogEvent],
-    _first_activity_by_aid: &HashMap<i64, String>,
+    all_current_maxes: &[AthleteMaxes],
+    max_logs: &[MaxLogEvent],
+    first_activity_by_aid: &HashMap<i64, String>,
     scoring: &ScoringConfig,
 ) -> HashMap<(i64, String), f64> {
     let mut recomputed_points: HashMap<(i64, String), f64> = HashMap::new();
     for (date, aids) in dates_to_score {
         let logs = logs_by_date.get(date).map(Vec::as_slice).unwrap_or(&[]);
-        let pts_map = compute_day_points_by_athlete(logs, active_current_maxes, scoring);
+        let date_maxes = maxes_for_date(
+            date,
+            today_ymd,
+            active_current_maxes,
+            all_current_maxes,
+            max_logs,
+            first_activity_by_aid,
+        );
+        let pts_map = compute_day_points_by_athlete(logs, &date_maxes, scoring);
         for &aid in aids {
             recomputed_points.insert(
                 (aid, date.clone()),
@@ -982,15 +999,22 @@ pub async fn reconcile_settled_day_streaks(
         .as_ref()
         .and_then(|r| serde_json::from_str::<Vec<SnapshotEntry>>(&r.scores_snapshot_json).ok());
 
-    // Recompute points only for affected (athlete_id, settled_date) pairs.
+    // Recompute points only for affected (athlete_id, settled_date) pairs using date-accurate maxes.
     let scoring = load_scoring_config(db).await?;
     let all_athletes = list_athletes(db, false).await?;
-    let active_athletes: Vec<AthleteRow> = all_athletes
+    let active_ids: HashSet<i64> = all_athletes
         .iter()
         .filter(|a| a.is_active == 1)
+        .map(|a| a.id)
+        .collect();
+    let all_maxes = get_athlete_maxes(db, &all_athletes, &scoring).await?;
+    let active_maxes: Vec<AthleteMaxes> = all_maxes
+        .iter()
+        .filter(|m| active_ids.contains(&m.athlete_id))
         .cloned()
         .collect();
-    let maxes = get_athlete_maxes(db, &active_athletes, &scoring).await?;
+    let all_max_logs = load_all_max_logs(db).await?;
+    let first_activity_by_aid = load_first_activity_dates(db).await?;
     let athlete_state: HashMap<i64, (String, i64, i64)> = all_athletes
         .iter()
         .map(|a| {
@@ -1006,17 +1030,21 @@ pub async fn reconcile_settled_day_streaks(
         dates_to_score.entry(d.clone()).or_default().push(*aid);
     }
 
-    let mut recomputed_points: HashMap<(i64, String), f64> = HashMap::new();
-    for (date, aids) in dates_to_score {
-        let logs = get_logs_for_date(db, &date).await?;
-        let pts_map = compute_day_points_by_athlete(&logs, &maxes, &scoring);
-        for aid in aids {
-            recomputed_points.insert(
-                (aid, date.clone()),
-                pts_map.get(&aid).copied().unwrap_or(0.0),
-            );
-        }
+    let mut logs_by_date: BTreeMap<String, Vec<ActivityLogRow>> = BTreeMap::new();
+    for date in dates_to_score.keys() {
+        logs_by_date.insert(date.clone(), get_logs_for_date(db, date).await?);
     }
+
+    let recomputed_points = recompute_points_for_settled_dates(
+        &logs_by_date,
+        &dates_to_score,
+        &today,
+        &active_maxes,
+        &all_maxes,
+        &all_max_logs,
+        &first_activity_by_aid,
+        &scoring,
+    );
 
     let out = reconcile_snapshot_timeline(
         timeline,
@@ -1474,7 +1502,10 @@ mod tests {
             &first_activity,
             &scoring,
         );
-        let pts = recomputed.get(&(2, "2026-08-15".to_string())).copied().unwrap_or(0.0);
+        let pts = recomputed
+            .get(&(2, "2026-08-15".to_string()))
+            .copied()
+            .unwrap_or(0.0);
         assert!(
             (pts - 570.0).abs() < 1e-6 && pts >= scoring.settings.daily_goal_points,
             "expected Felix's 2026-08-15 points to be 570.0 (goal met), got {pts}"

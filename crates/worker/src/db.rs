@@ -745,11 +745,20 @@ pub async fn load_nav_daily_status(
 }
 
 pub fn apply_settled_snapshot_overlay(
-    _points_by_id: &mut HashMap<i64, f64>,
-    _goal_met_by_id: &mut HashMap<i64, bool>,
-    _streak_processed_at: Option<&str>,
-    _snapshot_json: &str,
+    points_by_id: &mut HashMap<i64, f64>,
+    goal_met_by_id: &mut HashMap<i64, bool>,
+    streak_processed_at: Option<&str>,
+    snapshot_json: &str,
 ) {
+    let Some(entries) =
+        crate::history::parse_settled_snapshot_scores(streak_processed_at, snapshot_json)
+    else {
+        return;
+    };
+    for e in entries {
+        points_by_id.insert(e.athlete_id, e.points);
+        goal_met_by_id.insert(e.athlete_id, e.goal_met);
+    }
 }
 
 pub async fn build_dashboard_data(
@@ -758,17 +767,82 @@ pub async fn build_dashboard_data(
     my_athlete_id: Option<i64>,
     scoring: &ScoringConfig,
 ) -> Result<DashboardData> {
-    let active_athletes = list_athletes(db, true).await?;
-    let athlete_maxes = get_athlete_maxes(db, &active_athletes, scoring).await?;
-    let logs = get_logs_for_date(db, date).await?;
-    let points_by_id = compute_day_points_by_athlete(&logs, &athlete_maxes, scoring);
-    let daily_goal = scoring.settings.daily_goal_points;
-
     let today = today_berlin();
     let is_today = date == today;
     let prev_date = prev_ymd(date);
     let next_date = next_ymd(date);
     let has_next_date = date < today.as_str();
+    let daily_goal = scoring.settings.daily_goal_points;
+
+    let (all_athletes, active_athletes, date_maxes) = if is_today {
+        let active = list_athletes(db, true).await?;
+        let maxes = get_athlete_maxes(db, &active, scoring).await?;
+        (active.clone(), active, maxes)
+    } else {
+        let all = list_athletes(db, false).await?;
+        let active: Vec<AthleteRow> = all.iter().filter(|a| a.is_active == 1).cloned().collect();
+        let maxes = crate::history::load_maxes_for_date(db, date, &today, scoring).await?;
+        (all, active, maxes)
+    };
+
+    let logs = get_logs_for_date(db, date).await?;
+    let mut points_by_id = compute_day_points_by_athlete(&logs, &date_maxes, scoring);
+    let mut goal_met_by_id: HashMap<i64, bool> = points_by_id
+        .iter()
+        .map(|(&aid, &pts)| (aid, pts >= daily_goal))
+        .collect();
+
+    // Look up authoritative 21:30 / rollover winner and settled score snapshot for `date`
+    // so post-21:30 workouts never overwrite the official Day Winner badge and settled past days
+    // match Profile heatmaps & Wrapped.
+    #[derive(Deserialize)]
+    struct DayWinRow {
+        winner_athlete_ids: String,
+        winner_points: f64,
+        scores_snapshot_json: String,
+        win_processed_at: Option<String>,
+        streak_processed_at: Option<String>,
+    }
+    let rollover_row = db
+        .prepare(
+            "SELECT winner_athlete_ids, winner_points, scores_snapshot_json, win_processed_at, streak_processed_at \
+             FROM daily_rollovers WHERE tournament_date = ?1 LIMIT 1",
+        )
+        .bind(&[JsValue::from_str(date)])?
+        .all()
+        .await?
+        .results::<DayWinRow>()?
+        .into_iter()
+        .next();
+
+    let mut settled_winner_ids: Option<Vec<i64>> = None;
+    let mut settled_winner_points = 0.0_f64;
+    if let Some(r) = rollover_row {
+        if !crate::cron::is_imported_watermark_json(&r.scores_snapshot_json)
+            && r.win_processed_at.is_some()
+        {
+            let ids: Vec<i64> = serde_json::from_str(&r.winner_athlete_ids).unwrap_or_default();
+            settled_winner_ids = Some(ids);
+            settled_winner_points = r.winner_points;
+        }
+        if !is_today {
+            apply_settled_snapshot_overlay(
+                &mut points_by_id,
+                &mut goal_met_by_id,
+                r.streak_processed_at.as_deref(),
+                &r.scores_snapshot_json,
+            );
+        }
+    }
+
+    let display_athletes: Vec<&AthleteRow> = if is_today {
+        active_athletes.iter().collect()
+    } else {
+        all_athletes
+            .iter()
+            .filter(|a| a.is_active == 1 || points_by_id.get(&a.id).copied().unwrap_or(0.0) > 0.0)
+            .collect()
+    };
 
     // Per-athlete exercise/quest chips for the day
     let mut chips_by_aid: HashMap<i64, BTreeMap<String, f64>> = HashMap::new();
@@ -792,14 +866,18 @@ pub async fn build_dashboard_data(
 
     // Live streaks map
     let mut live_streak_by_id: HashMap<i64, i64> = HashMap::new();
-    let mut streaks: Vec<StreakEntry> = active_athletes
+    let mut streaks: Vec<StreakEntry> = display_athletes
         .iter()
         .map(|a| {
             let pts = points_by_id.get(&a.id).copied().unwrap_or(0.0);
             let (goal_met, live_streak) = if is_today {
                 compute_live_streak(&scoring.settings, a.current_streak, pts)
             } else {
-                (pts >= daily_goal, a.current_streak)
+                let met = goal_met_by_id
+                    .get(&a.id)
+                    .copied()
+                    .unwrap_or(pts >= daily_goal);
+                (met, a.current_streak)
             };
             live_streak_by_id.insert(a.id, live_streak);
             StreakEntry {
@@ -818,8 +896,9 @@ pub async fn build_dashboard_data(
     });
 
     // Leaderboard (athletes with > 0 points today, sorted descending)
-    let mut lb_items: Vec<(&AthleteRow, f64)> = active_athletes
+    let mut lb_items: Vec<(&AthleteRow, f64)> = display_athletes
         .iter()
+        .copied()
         .filter_map(|a| {
             let pts = points_by_id.get(&a.id).copied().unwrap_or(0.0);
             if pts > 0.0 {
@@ -835,48 +914,12 @@ pub async fn build_dashboard_data(
     let scale_max = leader_points.max(daily_goal).max(1.0);
     let goal_line_pct = (daily_goal / scale_max) * 100.0;
 
-    // Look up authoritative 21:30 / rollover winner for `date` so post-21:30 workouts
-    // never overwrite the official Day Winner badge.
-    #[derive(Deserialize)]
-    struct DayWinRow {
-        winner_athlete_ids: String,
-        winner_points: f64,
-        scores_snapshot_json: String,
-        win_processed_at: Option<String>,
-    }
-    let rollover_row = db
-        .prepare(
-            "SELECT winner_athlete_ids, winner_points, scores_snapshot_json, win_processed_at \
-             FROM daily_rollovers WHERE tournament_date = ?1 LIMIT 1",
-        )
-        .bind(&[JsValue::from_str(date)])?
-        .all()
-        .await?
-        .results::<DayWinRow>()?
-        .into_iter()
-        .next();
-
-    let mut settled_winner_ids: Option<Vec<i64>> = None;
-    let mut settled_winner_points = 0.0_f64;
-    if let Some(r) = rollover_row {
-        let is_imported_watermark =
-            serde_json::from_str::<serde_json::Value>(&r.scores_snapshot_json)
-                .ok()
-                .and_then(|v| v.get("imported").and_then(|b| b.as_bool()))
-                .unwrap_or(false);
-        if !is_imported_watermark && r.win_processed_at.is_some() {
-            let ids: Vec<i64> = serde_json::from_str(&r.winner_athlete_ids).unwrap_or_default();
-            settled_winner_ids = Some(ids);
-            settled_winner_points = r.winner_points;
-        }
-    }
-
     let win_settled = settled_winner_ids.is_some();
     let winner_summary = settled_winner_ids.as_ref().and_then(|ids| {
         if ids.is_empty() {
             return None;
         }
-        let names: Vec<&str> = active_athletes
+        let names: Vec<&str> = all_athletes
             .iter()
             .filter(|a| ids.contains(&a.id))
             .map(|a| a.display_name.as_str())
@@ -893,7 +936,7 @@ pub async fn build_dashboard_data(
     });
 
     let fallback_win_pts_by_id = if settled_winner_ids.is_none() && !is_today {
-        compute_win_eligible_day_points_by_athlete(&logs, &athlete_maxes, scoring)
+        compute_win_eligible_day_points_by_athlete(&logs, &date_maxes, scoring)
     } else {
         HashMap::new()
     };
@@ -941,7 +984,10 @@ pub async fn build_dashboard_data(
                 athlete_id: a.id,
                 display_name: a.display_name.clone(),
                 points_fmt: fmt_rounded(*pts),
-                goal_met: *pts >= daily_goal,
+                goal_met: goal_met_by_id
+                    .get(&a.id)
+                    .copied()
+                    .unwrap_or(*pts >= daily_goal),
                 is_me: my_athlete_id == Some(a.id),
                 is_winner,
                 bar_pct: ((*pts / scale_max) * 100.0).min(100.0),
@@ -953,9 +999,9 @@ pub async fn build_dashboard_data(
         .collect();
 
     // Live terminal feed (latest 10 entries for date)
-    let base_points = compute_base_points(scoring, &athlete_maxes);
-    let scalers = compute_personal_scalers(scoring, &athlete_maxes);
-    let name_by_id: HashMap<i64, &str> = active_athletes
+    let base_points = compute_base_points(scoring, &date_maxes);
+    let scalers = compute_personal_scalers(scoring, &date_maxes);
+    let name_by_id: HashMap<i64, &str> = all_athletes
         .iter()
         .map(|a| (a.id, a.display_name.as_str()))
         .collect();
