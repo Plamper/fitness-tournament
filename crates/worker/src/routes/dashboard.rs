@@ -3,10 +3,10 @@ use crate::cron::reconcile_settled_day_streaks;
 use crate::db::{
     berlin_date_to_retroactive_utc_iso, build_dashboard_data, compute_day_points_by_athlete,
     compute_preview, fmt_num, fmt_pct_display, fmt_rounded, get_athlete_maxes, get_logs_for_date,
-    is_valid_ymd, is_win_settled_for_date, list_athletes, load_athlete_load_prefs,
-    load_last_logged_set, load_nav_daily_status, load_scoring_config, now_utc_iso, opt_f64_js,
-    save_athlete_load_prefs, today_berlin, ActivityLogRow, AthleteLoadPrefs, AthleteRow,
-    DashboardData, LastSetPrefill, NavDailyStatus,
+    is_valid_ymd, list_athletes, load_athlete_load_prefs, load_last_logged_set,
+    load_nav_daily_status, load_scoring_config, now_utc_iso, opt_f64_js, save_athlete_load_prefs,
+    today_berlin, ActivityLogRow, AthleteLoadPrefs, AthleteRow, DashboardData, LastSetPrefill,
+    NavDailyStatus,
 };
 use crate::routes::{
     render_daily_status_oob, render_error, render_html, render_html_with_oob,
@@ -1007,11 +1007,7 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
     } else {
         now_iso.clone()
     };
-    let is_retroactive: i64 = if is_past_date || is_win_settled_for_date(db, &target_date).await? {
-        1
-    } else {
-        0
-    };
+    let is_retroactive: i64 = if is_past_date { 1 } else { 0 };
     let mut athlete_maxes = get_athlete_maxes(db, &athletes_rows, &scoring).await?;
 
     // Snapshot athlete's pre-set daily points so we can detect crossing the daily goal

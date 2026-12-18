@@ -2,8 +2,8 @@ use crate::auth::AuthUser;
 use crate::cron::reconcile_settled_day_streaks;
 use crate::db::{
     compute_preview, fmt_num, fmt_pct_display, format_berlin_datetime, get_athlete_maxes,
-    is_valid_ymd, is_win_settled_for_date, list_athletes, load_nav_daily_status,
-    load_scoring_config, now_utc_iso, shift_logged_at_to_berlin_date, today_berlin, AthleteRow,
+    is_valid_ymd, list_athletes, load_nav_daily_status, load_scoring_config, now_utc_iso,
+    shift_logged_at_to_berlin_date, today_berlin, AthleteRow,
 };
 use crate::routes::admin::require_organizer;
 use crate::routes::{
@@ -557,7 +557,6 @@ pub async fn post_update_log(
     let is_retroactive: i64 = if old.is_retroactive != 0
         || new_date < today.as_str()
         || old.tournament_date.as_str() < today.as_str()
-        || is_win_settled_for_date(db, new_date).await?
     {
         1
     } else {

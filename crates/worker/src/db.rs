@@ -570,35 +570,6 @@ pub async fn get_logs_for_date(db: &D1Database, ymd: &str) -> Result<Vec<Activit
     .results::<ActivityLogRow>()
 }
 
-/// Returns true if `tournament_date` already has an authoritative (non-placeholder) 21:30 daily
-/// win settlement in `daily_rollovers`.
-pub async fn is_win_settled_for_date(db: &D1Database, tournament_date: &str) -> Result<bool> {
-    #[derive(Deserialize)]
-    struct WinRow {
-        scores_snapshot_json: String,
-        win_processed_at: Option<String>,
-    }
-    let row = db
-        .prepare(
-            "SELECT scores_snapshot_json, win_processed_at \
-             FROM daily_rollovers WHERE tournament_date = ?1 LIMIT 1",
-        )
-        .bind(&[JsValue::from_str(tournament_date)])?
-        .all()
-        .await?
-        .results::<WinRow>()?
-        .into_iter()
-        .next();
-    let Some(r) = row else {
-        return Ok(false);
-    };
-    let is_imported = serde_json::from_str::<serde_json::Value>(&r.scores_snapshot_json)
-        .ok()
-        .and_then(|v| v.get("imported").and_then(|b| b.as_bool()))
-        .unwrap_or(false);
-    Ok(!is_imported && r.win_processed_at.is_some())
-}
-
 pub fn compute_day_points_by_athlete(
     logs: &[ActivityLogRow],
     athlete_maxes: &[AthleteMaxes],

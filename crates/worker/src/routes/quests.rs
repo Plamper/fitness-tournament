@@ -2,8 +2,8 @@ use crate::auth::AuthUser;
 use crate::cron::reconcile_settled_day_streaks;
 use crate::db::{
     berlin_date_to_retroactive_utc_iso, date_to_excel_serial, fmt_rounded, get_logs_for_date,
-    is_win_settled_for_date, list_athletes, load_nav_daily_status, load_scoring_config,
-    now_utc_iso, today_berlin, AthleteRow, QuestRow,
+    list_athletes, load_nav_daily_status, load_scoring_config, now_utc_iso, today_berlin,
+    AthleteRow, QuestRow,
 };
 use crate::routes::dashboard::resolve_target_date;
 use crate::routes::{
@@ -619,12 +619,7 @@ pub async fn post_claim_quest(
         } else {
             now_utc_iso()
         };
-        let is_retroactive: i64 =
-            if is_past_date || is_win_settled_for_date(db, &target_date).await? {
-                1
-            } else {
-                0
-            };
+        let is_retroactive: i64 = if is_past_date { 1 } else { 0 };
         let inserted = db
             .prepare(
                 "INSERT INTO activity_logs (logged_at, tournament_date, athlete_id, entry_type, item_name, reps, modifiers, added_load_pct, effective_reps, created_by_sub, is_retroactive) \
