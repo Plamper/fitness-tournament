@@ -485,28 +485,86 @@
     <span>Manage Quests</span>
     <span>{{ quests.len() }} quests</span>
   </figcaption>
+  <p style="font-size: 0.82rem; color: var(--fg-muted); padding: 0.65rem 1rem; margin: 0; border-bottom: 1px solid var(--border-subtle);">
+    Changing sort order, type, or active status on variable quests immediately reshuffles today&rsquo;s 4 deterministic daily quests.
+  </p>
   <div class="table-scroll">
     <table>
       <thead>
         <tr>
           <th>Name</th>
           <th>Type</th>
+          <th class="num">Order</th>
           <th class="num">Points</th>
           <th>Status</th>
-          <th></th>
+          <th>Actions</th>
         </tr>
       </thead>
       <tbody>
         {% for q in quests %}
         <tr>
-          <td>{{ q.name }}</td>
+          <td>
+            <strong>{{ q.name }}</strong>
+            {% if q.is_name_locked %}<span class="badge">locked</span>{% endif %}
+            {% if q.repeatable == 1 %}<span class="badge badge-accent">repeatable</span>{% endif %}
+          </td>
           <td><span class="badge">{{ q.quest_type }}</span></td>
+          <td class="num mono">{{ q.sort_order }}</td>
           <td class="num">{{ q.points }}</td>
           <td>{% if q.is_active == 1 %}<span class="badge badge-ok">active</span>{% else %}<span class="badge badge-danger">disabled</span>{% endif %}</td>
-          <td class="num">
-            <form method="post" action="/admin/quests/{{ q.id }}/toggle">
-              <button type="submit" class="btn btn-sm btn-ghost">toggle</button>
-            </form>
+          <td>
+            <div style="display: flex; align-items: flex-start; gap: 0.45rem; flex-wrap: wrap;">
+              <form method="post" action="/admin/quests/{{ q.id }}/toggle">
+                <button type="submit" class="btn btn-sm btn-ghost">toggle</button>
+              </form>
+              <details>
+                <summary class="btn btn-sm btn-ghost" style="list-style: none; cursor: pointer;">Edit</summary>
+                <form method="post" action="/admin/quests/{{ q.id }}/update" style="display: flex; flex-direction: column; gap: 0.6rem; margin-top: 0.6rem; min-width: 280px; padding: 0.75rem; background: var(--bg-code); border: 1px solid var(--border-subtle); border-radius: 6px;">
+                  <div class="field">
+                    <label for="qe_name_{{ q.id }}">
+                      Name
+                      {% if q.is_name_locked %}<span class="badge">locked</span>{% endif %}
+                    </label>
+                    <input id="qe_name_{{ q.id }}" name="name" type="text" value="{{ q.name }}" required {% if q.is_name_locked %}readonly{% endif %}>
+                    {% if q.is_name_locked %}
+                    <span style="font-size: 0.75rem; color: var(--fg-muted);">Linked to live app tracking; name cannot be changed.</span>
+                    {% endif %}
+                  </div>
+                  <div class="field">
+                    <label for="qe_desc_{{ q.id }}">Description</label>
+                    <textarea id="qe_desc_{{ q.id }}" name="description" rows="2" required>{{ q.description }}</textarea>
+                  </div>
+                  <div class="form-grid">
+                    <div class="field">
+                      <label for="qe_pts_{{ q.id }}">Points</label>
+                      <input id="qe_pts_{{ q.id }}" name="points" type="number" min="1" value="{{ q.points }}" required>
+                    </div>
+                    <div class="field">
+                      <label for="qe_type_{{ q.id }}">Type</label>
+                      <select id="qe_type_{{ q.id }}" name="quest_type">
+                        <option value="fixed" {% if q.quest_type == "fixed" %}selected{% endif %}>Fixed Daily</option>
+                        <option value="variable" {% if q.quest_type == "variable" %}selected{% endif %}>Variable Daily</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="qe_order_{{ q.id }}">Order</label>
+                      <input id="qe_order_{{ q.id }}" name="sort_order" type="number" step="1" value="{{ q.sort_order }}" required>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label for="qe_url_{{ q.id }}">Guide URL (optional)</label>
+                    <input id="qe_url_{{ q.id }}" name="guide_url" type="url" value="{{ q.guide_url_val }}" placeholder="https://...">
+                  </div>
+                  <label class="mod-pill" style="width: fit-content;">
+                    <input type="checkbox" name="repeatable" value="1" {% if q.repeatable == 1 %}checked{% endif %}>
+                    <span>Repeatable within same day</span>
+                  </label>
+                  <div>
+                    <button type="submit" class="btn btn-sm">Save</button>
+                  </div>
+                </form>
+              </details>
+            </div>
           </td>
         </tr>
         {% endfor %}

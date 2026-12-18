@@ -114,6 +114,8 @@ struct ProfileDetailTemplate {
     can_edit: bool,
     beaten_exercises: Vec<String>,
     beat_max_quest_id: Option<i64>,
+    beat_max_quest_name: String,
+    beat_max_quest_points: i64,
     flash_msg: Option<String>,
     flash_kind: String,
 }
@@ -714,17 +716,24 @@ async fn render_profile_detail(
     let can_edit = user.is_organizer || user.athlete.as_ref().map(|a| a.id) == Some(athlete_id);
 
     #[derive(Deserialize)]
-    struct IdRow {
+    struct BeatMaxQuestRow {
         id: i64,
+        name: String,
+        points: i64,
     }
-    let beat_max_quest_id = db
-        .prepare("SELECT id FROM quests WHERE name LIKE 'Beat a Max%' AND is_active = 1 LIMIT 1")
+    let beat_max_quest = db
+        .prepare(
+            "SELECT id, name, points FROM quests WHERE is_active = 1 AND LOWER(name) LIKE '%beat%max%' LIMIT 1",
+        )
         .all()
         .await?
-        .results::<IdRow>()?
+        .results::<BeatMaxQuestRow>()?
         .into_iter()
-        .next()
-        .map(|r| r.id);
+        .next();
+    let (beat_max_quest_id, beat_max_quest_name, beat_max_quest_points) = match beat_max_quest {
+        Some(q) => (Some(q.id), q.name, q.points),
+        None => (None, "Beat a Max".to_string(), 1000),
+    };
 
     let half_goal = daily_goal * 0.5;
     let nav = NavContext::load_for_user(db, user, "profiles", Some(&scoring)).await?;
@@ -745,6 +754,8 @@ async fn render_profile_detail(
         can_edit,
         beaten_exercises,
         beat_max_quest_id,
+        beat_max_quest_name,
+        beat_max_quest_points,
         flash_msg,
         flash_kind: flash_kind.to_string(),
     };

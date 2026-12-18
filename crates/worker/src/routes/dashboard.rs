@@ -115,6 +115,8 @@ pub struct PrBannerView {
     pub delta_fmt: String,
     pub motivation: &'static str,
     pub beat_max_quest_id: Option<i64>,
+    pub beat_max_quest_name: String,
+    pub beat_max_quest_points: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1111,9 +1113,10 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
 
             if let Some(pm) = prev_max {
                 #[derive(Deserialize)]
-                struct QuestIdName {
+                struct QuestIdNamePoints {
                     id: i64,
                     name: String,
+                    points: i64,
                 }
                 #[derive(Deserialize)]
                 struct CountRow {
@@ -1121,13 +1124,17 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
                 }
                 let qrows = db
                     .prepare(
-                        "SELECT id, name FROM quests WHERE is_active = 1 AND LOWER(name) LIKE '%beat%max%' LIMIT 1",
+                        "SELECT id, name, points FROM quests WHERE is_active = 1 AND LOWER(name) LIKE '%beat%max%' LIMIT 1",
                     )
                     .all()
                     .await?
-                    .results::<QuestIdName>()?;
+                    .results::<QuestIdNamePoints>()?;
                 let mut beat_max_quest_id = None;
+                let mut beat_max_quest_name = "Beat a Max".to_string();
+                let mut beat_max_quest_points = 1000_i64;
                 if let Some(q) = qrows.into_iter().next() {
+                    beat_max_quest_name = q.name.clone();
+                    beat_max_quest_points = q.points;
                     let claimed = db
                         .prepare(
                             "SELECT COUNT(*) AS cnt FROM activity_logs \
@@ -1156,6 +1163,8 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
                     delta_fmt: fmt_rounded(reps - pm),
                     motivation: PR_MOTIVATIONS[m_idx],
                     beat_max_quest_id,
+                    beat_max_quest_name,
+                    beat_max_quest_points,
                 });
             } else {
                 initial_max_note = Some(format!(
