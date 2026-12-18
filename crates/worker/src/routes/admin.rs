@@ -1587,3 +1587,63 @@ pub async fn get_export_json(db: &D1Database, user: &AuthUser) -> Result<Respons
     )?;
     Ok(Response::from_json(&payload)?.with_headers(headers))
 }
+
+pub fn is_locked_quest_name(_name: &str) -> bool {
+    false
+}
+
+pub fn validate_quest_edit(
+    existing_name: &str,
+    _new_name: &str,
+    _description: &str,
+    _points: i64,
+) -> std::result::Result<bool, String> {
+    let _ = existing_name;
+    Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_is_locked_quest_name() {
+        assert!(is_locked_quest_name("Full Body Athlete"));
+        assert!(is_locked_quest_name("Beat a Max"));
+        assert!(is_locked_quest_name("Beat a Max (Core)"));
+        assert!(is_locked_quest_name("beat a max"));
+
+        assert!(!is_locked_quest_name("Daily Stretch"));
+        assert!(!is_locked_quest_name("Walk 5k"));
+        assert!(!is_locked_quest_name("Cold Shower"));
+    }
+
+    #[test]
+    fn test_validate_quest_edit() {
+        assert!(validate_quest_edit("Full Body Athlete", "Full Body", "Hit all 4", 500).is_err());
+        assert!(validate_quest_edit("Beat a Max", "New PR", "Beat any core max", 1000).is_err());
+
+        assert_eq!(
+            validate_quest_edit("Full Body Athlete", "Full Body Athlete", "Hit all 4", 500),
+            Ok(false)
+        );
+        assert_eq!(
+            validate_quest_edit("Beat a Max", "Beat a Max", "Beat any core max", 1000),
+            Ok(false)
+        );
+
+        assert!(validate_quest_edit("Daily Stretch", "", "Stretch 10m", 150).is_err());
+        assert!(validate_quest_edit("Daily Stretch", "Daily Stretch", "", 150).is_err());
+        assert!(validate_quest_edit("Daily Stretch", "Daily Stretch", "Stretch 10m", 0).is_err());
+        assert!(validate_quest_edit("Daily Stretch", "Daily Stretch", "Stretch 10m", -10).is_err());
+
+        assert_eq!(
+            validate_quest_edit("Daily Stretch", "Mobility 10m", "Mobility routine", 200),
+            Ok(true)
+        );
+        assert_eq!(
+            validate_quest_edit("Daily Stretch", "Daily Stretch", "Updated desc", 200),
+            Ok(false)
+        );
+    }
+}
