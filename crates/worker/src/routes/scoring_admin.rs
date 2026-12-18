@@ -177,7 +177,12 @@ async fn load_referenced_exercise_names(
 
     let log_names = db
         .prepare(
-            "SELECT DISTINCT item_name AS name FROM activity_logs WHERE entry_type = 'exercise'",
+            "SELECT e.name AS name \
+             FROM exercises e \
+             WHERE EXISTS ( \
+               SELECT 1 FROM activity_logs l \
+               WHERE l.entry_type = 'exercise' AND l.item_name = e.name \
+             )",
         )
         .all()
         .await?

@@ -93,7 +93,8 @@ struct LogsTemplate {
     has_next: bool,
     prev_page: i64,
     next_page: i64,
-    total_count: i64,
+    range_start: i64,
+    range_end: i64,
     flash_msg: Option<String>,
     flash_kind: String,
 }
@@ -107,7 +108,8 @@ struct LogsTablePartial {
     has_next: bool,
     prev_page: i64,
     next_page: i64,
-    total_count: i64,
+    range_start: i64,
+    range_end: i64,
     flash_msg: Option<String>,
     flash_kind: String,
 }
@@ -203,7 +205,7 @@ async fn query_logs(
     db: &D1Database,
     user: &AuthUser,
     filters: &LogFilters,
-) -> Result<(Vec<LogRowView>, i64)> {
+) -> Result<(Vec<LogRowView>, bool)> {
     let mut clauses = vec!["l.deleted_at IS NULL".to_string()];
     let mut binds: Vec<JsValue> = Vec::new();
     let mut idx = 1;
@@ -236,21 +238,6 @@ async fn query_logs(
 
     let where_sql = clauses.join(" AND ");
 
-    #[derive(Deserialize)]
-    struct CountRow {
-        cnt: i64,
-    }
-    let count_sql = format!("SELECT COUNT(*) AS cnt FROM activity_logs l WHERE {where_sql}");
-    let total_count = db
-        .prepare(&count_sql)
-        .bind(&binds)?
-        .all()
-        .await?
-        .results::<CountRow>()?
-        .first()
-        .map(|r| r.cnt)
-        .unwrap_or(0);
-
     let offset = (filters.page - 1) * PAGE_SIZE;
     let list_sql = format!(
         "SELECT l.id, l.logged_at, l.tournament_date, l.athlete_id, a.display_name AS athlete_name, \
@@ -260,15 +247,18 @@ async fn query_logs(
         idx + 1
     );
     let mut list_binds = binds;
-    list_binds.push(JsValue::from_f64(PAGE_SIZE as f64));
+    list_binds.push(JsValue::from_f64((PAGE_SIZE + 1) as f64));
     list_binds.push(JsValue::from_f64(offset as f64));
 
-    let raw_rows = db
+    let mut raw_rows = db
         .prepare(&list_sql)
         .bind(&list_binds)?
         .all()
         .await?
         .results::<LogQueryRow>()?;
+
+    let has_next = raw_rows.len() > PAGE_SIZE as usize;
+    raw_rows.truncate(PAGE_SIZE as usize);
 
     let today = today_berlin();
     let rows = raw_rows
@@ -276,7 +266,7 @@ async fn query_logs(
         .map(|r| map_log_row_view(r, user, &today))
         .collect();
 
-    Ok((rows, total_count))
+    Ok((rows, has_next))
 }
 
 async fn load_single_log(db: &D1Database, log_id: i64) -> Result<Option<LogQueryRow>> {
@@ -302,9 +292,10 @@ async fn render_logs_table_response(
     flash_kind: &str,
     refresh_nav_status: bool,
 ) -> Result<Response> {
-    let (rows, total_count) = query_logs(db, user, &filters).await?;
+    let (rows, has_next) = query_logs(db, user, &filters).await?;
     let has_prev = filters.page > 1;
-    let has_next = (filters.page * PAGE_SIZE) < total_count;
+    let range_start = (filters.page - 1) * PAGE_SIZE + 1;
+    let range_end = range_start + rows.len() as i64 - 1;
 
     let tpl = LogsTablePartial {
         prev_page: (filters.page - 1).max(1),
@@ -313,7 +304,8 @@ async fn render_logs_table_response(
         rows,
         has_prev,
         has_next,
-        total_count,
+        range_start,
+        range_end,
         flash_msg,
         flash_kind: flash_kind.to_string(),
     };
@@ -329,9 +321,10 @@ async fn render_logs_table_response(
 pub async fn get_logs(req: Request, db: &D1Database, user: &AuthUser) -> Result<Response> {
     let filters = parse_filters(&req);
     let athletes = list_athletes(db, false).await?;
-    let (rows, total_count) = query_logs(db, user, &filters).await?;
+    let (rows, has_next) = query_logs(db, user, &filters).await?;
     let has_prev = filters.page > 1;
-    let has_next = (filters.page * PAGE_SIZE) < total_count;
+    let range_start = (filters.page - 1) * PAGE_SIZE + 1;
+    let range_end = range_start + rows.len() as i64 - 1;
 
     let nav = NavContext::load_for_user(db, user, "logs", None).await?;
     let tpl = LogsTemplate {
@@ -343,7 +336,8 @@ pub async fn get_logs(req: Request, db: &D1Database, user: &AuthUser) -> Result<
         rows,
         has_prev,
         has_next,
-        total_count,
+        range_start,
+        range_end,
         flash_msg: None,
         flash_kind: "ok".to_string(),
     };

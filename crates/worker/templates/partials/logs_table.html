@@ -6,7 +6,11 @@
 <figure class="table-card">
   <figcaption class="table-header">
     <span>Activity Log</span>
-    <span>{{ total_count }} matching entries (page {{ filters.page }})</span>
+    {% if rows.is_empty() %}
+    <span>No matching entries (page {{ filters.page }})</span>
+    {% else %}
+    <span>Showing {{ range_start }}–{{ range_end }}{% if has_next %}+{% endif %} (page {{ filters.page }})</span>
+    {% endif %}
   </figcaption>
   <div class="table-scroll">
     <table>
