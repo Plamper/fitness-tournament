@@ -84,6 +84,19 @@ fn apply_max_event(
     changed
 }
 
+/// Return the date-accurate `AthleteMaxes` slice for `date`.
+/// On `today_ymd` (or future dates), returns `active_current_maxes` unchanged.
+pub fn maxes_for_date(
+    _date: &str,
+    _today_ymd: &str,
+    active_current_maxes: &[AthleteMaxes],
+    _all_current_maxes: &[AthleteMaxes],
+    _max_logs: &[MaxLogEvent],
+    _first_activity_by_aid: &HashMap<i64, String>,
+) -> Vec<AthleteMaxes> {
+    active_current_maxes.to_vec()
+}
+
 /// Score historical logs chronologically by replaying `max_logs` day by day so pre-import
 /// workouts are evaluated against the maxes active on the date they were performed.
 /// Logs on `today_ymd` are always scored with `active_current_maxes`.
@@ -1022,5 +1035,112 @@ mod tests {
             (nov - 95.0).abs() < 1e-6,
             "2026-11-10 should use Felix's PR 30.0 (95.0), got {nov}"
         );
+    }
+
+    #[test]
+    fn test_maxes_for_date_returns_historical_snapshot_and_today_active_only() {
+        let active_current_maxes = vec![
+            AthleteMaxes {
+                athlete_id: 1,
+                display_name: "Seb".to_string(),
+                maxes: HashMap::from([("Dips".to_string(), Some(30.0))]),
+            },
+            AthleteMaxes {
+                athlete_id: 2,
+                display_name: "Felix".to_string(),
+                maxes: HashMap::from([("Dips".to_string(), Some(30.0))]),
+            },
+            AthleteMaxes {
+                athlete_id: 3,
+                display_name: "NewJoiner".to_string(),
+                maxes: HashMap::from([("Dips".to_string(), Some(50.0))]),
+            },
+        ];
+        let mut all_current_maxes = active_current_maxes.clone();
+        all_current_maxes.push(AthleteMaxes {
+            athlete_id: 4,
+            display_name: "Retired".to_string(),
+            maxes: HashMap::from([("Dips".to_string(), Some(40.0))]),
+        });
+        let max_logs = vec![
+            MaxLogEvent {
+                athlete_id: 1,
+                exercise: "Dips".to_string(),
+                max_reps: 30.0,
+                logged_at: "2026-08-01T10:00:00Z".to_string(),
+            },
+            MaxLogEvent {
+                athlete_id: 2,
+                exercise: "Dips".to_string(),
+                max_reps: 15.0,
+                logged_at: "2026-08-01T10:00:00Z".to_string(),
+            },
+            MaxLogEvent {
+                athlete_id: 4,
+                exercise: "Dips".to_string(),
+                max_reps: 40.0,
+                logged_at: "2026-08-01T10:00:00Z".to_string(),
+            },
+            MaxLogEvent {
+                athlete_id: 2,
+                exercise: "Dips".to_string(),
+                max_reps: 30.0,
+                logged_at: "2026-11-01T10:00:00Z".to_string(),
+            },
+            MaxLogEvent {
+                athlete_id: 3,
+                exercise: "Dips".to_string(),
+                max_reps: 50.0,
+                logged_at: "2026-12-12T10:00:00Z".to_string(),
+            },
+        ];
+        let first_activity = HashMap::from([
+            (1, "2026-08-01".to_string()),
+            (2, "2026-08-01".to_string()),
+            (4, "2026-08-01".to_string()),
+            (3, "2026-12-12".to_string()),
+        ]);
+        let dips_of = |maxes: &[AthleteMaxes], aid: i64| -> Option<f64> {
+            maxes
+                .iter()
+                .find(|m| m.athlete_id == aid)
+                .and_then(|m| m.maxes.get("Dips").copied().flatten())
+        };
+
+        let aug = maxes_for_date(
+            "2026-08-15",
+            "2026-12-18",
+            &active_current_maxes,
+            &all_current_maxes,
+            &max_logs,
+            &first_activity,
+        );
+        assert_eq!(dips_of(&aug, 2), Some(15.0));
+        assert_eq!(dips_of(&aug, 4), Some(40.0));
+        assert_eq!(dips_of(&aug, 3), None);
+
+        let dec14 = maxes_for_date(
+            "2026-12-14",
+            "2026-12-18",
+            &active_current_maxes,
+            &all_current_maxes,
+            &max_logs,
+            &first_activity,
+        );
+        assert_eq!(dips_of(&dec14, 2), Some(30.0));
+        assert_eq!(dips_of(&dec14, 3), Some(50.0));
+
+        let today = maxes_for_date(
+            "2026-12-18",
+            "2026-12-18",
+            &active_current_maxes,
+            &all_current_maxes,
+            &max_logs,
+            &first_activity,
+        );
+        assert_eq!(today.len(), active_current_maxes.len());
+        assert!(today.iter().all(|m| m.athlete_id != 4));
+        assert_eq!(dips_of(&today, 2), Some(30.0));
+        assert_eq!(dips_of(&today, 3), Some(50.0));
     }
 }

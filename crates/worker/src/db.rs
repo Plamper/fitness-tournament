@@ -744,6 +744,14 @@ pub async fn load_nav_daily_status(
     )))
 }
 
+pub fn apply_settled_snapshot_overlay(
+    _points_by_id: &mut HashMap<i64, f64>,
+    _goal_met_by_id: &mut HashMap<i64, bool>,
+    _streak_processed_at: Option<&str>,
+    _snapshot_json: &str,
+) {
+}
+
 pub async fn build_dashboard_data(
     db: &D1Database,
     date: &str,
@@ -1432,5 +1440,39 @@ mod tests {
         let win_pts = compute_win_eligible_day_points_by_athlete(&logs, &maxes, &cfg);
         assert!((all_pts[&1] - 550.0).abs() < 1e-6);
         assert!((win_pts[&1] - 300.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_apply_settled_snapshot_overlay_ignores_unsettled_and_watermark() {
+        let mut points_by_id = HashMap::from([(1, 480.0), (2, 300.0)]);
+        let mut goal_met_by_id = HashMap::from([(1, false), (2, false)]);
+        let settled_json = r#"[{"athlete_id":1,"display_name":"Seb","points":540.0,"goal_met":true,"winner":false},{"athlete_id":2,"display_name":"Felix","points":310.0,"goal_met":false,"winner":false}]"#;
+
+        // 21:30 win-only row (streak_processed_at = None) must not overwrite
+        apply_settled_snapshot_overlay(&mut points_by_id, &mut goal_met_by_id, None, settled_json);
+        assert!((points_by_id[&1] - 480.0).abs() < 1e-6);
+        assert!(!goal_met_by_id[&1]);
+
+        // Imported watermark must not overwrite even when streak_processed_at is Some
+        apply_settled_snapshot_overlay(
+            &mut points_by_id,
+            &mut goal_met_by_id,
+            Some("2026-12-17T00:05:00Z"),
+            r#"{"imported": true}"#,
+        );
+        assert!((points_by_id[&1] - 480.0).abs() < 1e-6);
+        assert!(!goal_met_by_id[&1]);
+
+        // Settled non-watermark snapshot overrides both points_by_id and goal_met_by_id
+        apply_settled_snapshot_overlay(
+            &mut points_by_id,
+            &mut goal_met_by_id,
+            Some("2026-12-17T00:05:00Z"),
+            settled_json,
+        );
+        assert!((points_by_id[&1] - 540.0).abs() < 1e-6);
+        assert!(goal_met_by_id[&1]);
+        assert!((points_by_id[&2] - 310.0).abs() < 1e-6);
+        assert!(!goal_met_by_id[&2]);
     }
 }

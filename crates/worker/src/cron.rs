@@ -1,14 +1,16 @@
 use crate::db::{
     compute_day_points_by_athlete, compute_win_eligible_day_points_by_athlete, get_athlete_maxes,
     get_logs_for_date, list_athletes, load_scoring_config, now_utc_iso, today_berlin,
-    yesterday_berlin, AthleteRow,
+    yesterday_berlin, ActivityLogRow, AthleteRow,
 };
+use crate::history::MaxLogEvent;
 use crate::push::{
     build_streak_reminder_copy, build_winner_copy, enqueue_push_jobs,
     list_subscriptions_for_athletes, load_vapid_config, NotificationCopy, PushJob,
 };
 use chrono::{DateTime, NaiveDate, Timelike, Utc};
 use chrono_tz::Europe::Berlin;
+use fitness_scoring::{AthleteMaxes, ScoringConfig};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use wasm_bindgen::JsValue;
@@ -860,6 +862,31 @@ fn reconcile_snapshot_timeline(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn recompute_points_for_settled_dates(
+    logs_by_date: &BTreeMap<String, Vec<ActivityLogRow>>,
+    dates_to_score: &BTreeMap<String, Vec<i64>>,
+    _today_ymd: &str,
+    active_current_maxes: &[AthleteMaxes],
+    _all_current_maxes: &[AthleteMaxes],
+    _max_logs: &[MaxLogEvent],
+    _first_activity_by_aid: &HashMap<i64, String>,
+    scoring: &ScoringConfig,
+) -> HashMap<(i64, String), f64> {
+    let mut recomputed_points: HashMap<(i64, String), f64> = HashMap::new();
+    for (date, aids) in dates_to_score {
+        let logs = logs_by_date.get(date).map(Vec::as_slice).unwrap_or(&[]);
+        let pts_map = compute_day_points_by_athlete(logs, active_current_maxes, scoring);
+        for &aid in aids {
+            recomputed_points.insert(
+                (aid, date.clone()),
+                pts_map.get(&aid).copied().unwrap_or(0.0),
+            );
+        }
+    }
+    recomputed_points
+}
+
 /// Reconcile `daily_rollovers` snapshots, `athletes.daily_goals_met`, and `athletes.current_streak`
 /// after an organizer retroactively adds, edits, or deletes logs on past date(s).
 /// Strictly NEVER modifies `athletes.wins` or `daily_rollovers.winner_athlete_ids`.
@@ -1363,5 +1390,94 @@ mod tests {
         assert!(out_same.athlete_updates.is_empty());
         assert_eq!(out_same.updated_snapshots.len(), 1);
         assert!((out_same.updated_snapshots[0].1[0].points - 620.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_reconcile_uses_historical_maxes_after_later_pr() {
+        let scoring = ScoringConfig::default();
+        let active_current_maxes = vec![
+            AthleteMaxes {
+                athlete_id: 1,
+                display_name: "Seb".to_string(),
+                maxes: HashMap::from([("Dips".to_string(), Some(30.0))]),
+            },
+            AthleteMaxes {
+                athlete_id: 2,
+                display_name: "Felix".to_string(),
+                maxes: HashMap::from([("Dips".to_string(), Some(30.0))]),
+            },
+        ];
+        let max_logs = vec![
+            MaxLogEvent {
+                athlete_id: 1,
+                exercise: "Dips".to_string(),
+                max_reps: 30.0,
+                logged_at: "2026-08-01T10:00:00Z".to_string(),
+            },
+            MaxLogEvent {
+                athlete_id: 2,
+                exercise: "Dips".to_string(),
+                max_reps: 15.0,
+                logged_at: "2026-08-01T10:00:00Z".to_string(),
+            },
+            MaxLogEvent {
+                athlete_id: 2,
+                exercise: "Dips".to_string(),
+                max_reps: 30.0,
+                logged_at: "2026-11-01T10:00:00Z".to_string(),
+            },
+        ];
+        let first_activity =
+            HashMap::from([(1, "2026-08-01".to_string()), (2, "2026-08-01".to_string())]);
+        let logs_by_date = BTreeMap::from([(
+            "2026-08-15".to_string(),
+            vec![
+                ActivityLogRow {
+                    id: 1,
+                    logged_at: "2026-08-15T10:00:00Z".to_string(),
+                    tournament_date: "2026-08-15".to_string(),
+                    athlete_id: 2,
+                    entry_type: "exercise".to_string(),
+                    item_name: "Dips".to_string(),
+                    reps: 25.0,
+                    modifiers: "Standard".to_string(),
+                    added_load_pct: 0.0,
+                    effective_reps: 25.0,
+                    created_by_sub: None,
+                    is_retroactive: 0,
+                },
+                ActivityLogRow {
+                    id: 2,
+                    logged_at: "2026-08-15T21:55:00Z".to_string(),
+                    tournament_date: "2026-08-15".to_string(),
+                    athlete_id: 2,
+                    entry_type: "exercise".to_string(),
+                    item_name: "Dips".to_string(),
+                    reps: 5.0,
+                    modifiers: "Standard".to_string(),
+                    added_load_pct: 0.0,
+                    effective_reps: 5.0,
+                    created_by_sub: None,
+                    is_retroactive: 1,
+                },
+            ],
+        )]);
+        let dates_to_score = BTreeMap::from([("2026-08-15".to_string(), vec![2])]);
+
+        let recomputed = recompute_points_for_settled_dates(
+            &logs_by_date,
+            &dates_to_score,
+            "2026-12-18",
+            &active_current_maxes,
+            &active_current_maxes,
+            &max_logs,
+            &first_activity,
+            &scoring,
+        );
+        let pts = recomputed.get(&(2, "2026-08-15".to_string())).copied().unwrap_or(0.0);
+        assert!(
+            (pts - 570.0).abs() < 1e-6 && pts >= scoring.settings.daily_goal_points,
+            "expected Felix's 2026-08-15 points to be 570.0 (goal met), got {pts}"
+        );
     }
 }
