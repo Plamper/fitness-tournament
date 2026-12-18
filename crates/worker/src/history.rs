@@ -62,9 +62,31 @@ fn score_single_log(
     }
 }
 
+fn apply_max_event(
+    rolling_maxes: &mut [AthleteMaxes],
+    idx_by_aid: &HashMap<i64, usize>,
+    aid: i64,
+    exercise: &str,
+    val: Option<f64>,
+) -> bool {
+    let Some(&idx) = idx_by_aid.get(&aid) else {
+        return false;
+    };
+    let prev = rolling_maxes[idx].maxes.get(exercise).copied().flatten();
+    let changed = match (prev, val) {
+        (None, None) => false,
+        (Some(a), Some(b)) => (a - b).abs() > 1e-6,
+        _ => true,
+    };
+    if changed {
+        rolling_maxes[idx].maxes.insert(exercise.to_string(), val);
+    }
+    changed
+}
+
 /// Score historical logs chronologically by replaying `max_logs` day by day so pre-import
 /// workouts are evaluated against the maxes active on the date they were performed.
-/// Logs on `today_ymd` are always scored with `current_maxes`.
+/// Logs on `today_ymd` are always scored with `active_current_maxes`.
 pub fn score_logs_with_historical_maxes(
     logs: &[CompactHistLog],
     active_current_maxes: &[AthleteMaxes],
@@ -74,8 +96,6 @@ pub fn score_logs_with_historical_maxes(
     scoring: &ScoringConfig,
     today_ymd: &str,
 ) -> HistoricalScoreBundle {
-    let _ = (all_current_maxes, first_activity_by_aid);
-    let current_maxes = active_current_maxes;
     // 1. Group logs by tournament_date in ascending order, keeping original index
     let mut logs_by_date: BTreeMap<&str, Vec<(usize, &CompactHistLog)>> = BTreeMap::new();
     for (idx, log) in logs.iter().enumerate() {
@@ -85,40 +105,89 @@ pub fn score_logs_with_historical_maxes(
             .push((idx, log));
     }
 
-    // 2. Build chronological max_logs events by Berlin date and find earliest logged max per pair
-    let mut earliest_max: HashMap<(i64, &str), f64> = HashMap::new();
-    let mut events_by_date: BTreeMap<String, Vec<&MaxLogEvent>> = BTreeMap::new();
+    // 2. Build chronological max_logs events by Berlin date, tracking first positive max and any log
+    let mut first_positive: HashMap<(i64, &str), (String, f64)> = HashMap::new();
+    let mut had_any_max_log: HashSet<(i64, &str)> = HashSet::new();
+    let mut events_by_date: BTreeMap<String, Vec<(i64, String, Option<f64>)>> = BTreeMap::new();
     for ev in max_logs {
+        let d = format_berlin_date(&ev.logged_at);
+        had_any_max_log.insert((ev.athlete_id, ev.exercise.as_str()));
         if ev.max_reps > 0.0 && ev.max_reps.is_finite() {
-            earliest_max
+            first_positive
                 .entry((ev.athlete_id, ev.exercise.as_str()))
-                .or_insert(ev.max_reps);
-            let d = format_berlin_date(&ev.logged_at);
-            events_by_date.entry(d).or_default().push(ev);
+                .or_insert_with(|| (d.clone(), ev.max_reps));
+            events_by_date.entry(d).or_default().push((
+                ev.athlete_id,
+                ev.exercise.clone(),
+                Some(ev.max_reps),
+            ));
+        } else {
+            events_by_date
+                .entry(d)
+                .or_default()
+                .push((ev.athlete_id, ev.exercise.clone(), None));
         }
     }
 
-    // 3. Initialize rolling maxes to earliest recorded max (falling back to current max)
-    let mut rolling_maxes: Vec<AthleteMaxes> = current_maxes.to_vec();
-    let idx_by_aid: HashMap<i64, usize> = rolling_maxes
+    // 3. Inject Strategy C pre-first-max_logs baselines gated on first_activity_by_aid
+    let mut baseline_events_by_date: BTreeMap<String, Vec<(i64, String, Option<f64>)>> =
+        BTreeMap::new();
+    for ((aid, ex), (d0, v0)) in &first_positive {
+        if let Some(fa) = first_activity_by_aid.get(aid) {
+            if fa.as_str() < d0.as_str() {
+                baseline_events_by_date
+                    .entry(fa.clone())
+                    .or_default()
+                    .push((*aid, (*ex).to_string(), Some(*v0)));
+            }
+        }
+    }
+    for am in all_current_maxes {
+        let Some(fa) = first_activity_by_aid.get(&am.athlete_id) else {
+            continue;
+        };
+        for (ex, val_opt) in &am.maxes {
+            let Some(val) = val_opt else {
+                continue;
+            };
+            if *val > 0.0
+                && val.is_finite()
+                && !had_any_max_log.contains(&(am.athlete_id, ex.as_str()))
+            {
+                baseline_events_by_date
+                    .entry(fa.clone())
+                    .or_default()
+                    .push((am.athlete_id, ex.clone(), Some(*val)));
+            }
+        }
+    }
+
+    // 4. Initialize rolling maxes over the union of athlete IDs with empty maxes
+    let mut rolling_maxes: Vec<AthleteMaxes> = Vec::new();
+    let mut idx_by_aid: HashMap<i64, usize> = HashMap::new();
+    for (aid, name) in all_current_maxes
         .iter()
-        .enumerate()
-        .map(|(i, m)| (m.athlete_id, i))
-        .collect();
-    for ((aid, ex), first_val) in &earliest_max {
-        if let Some(&idx) = idx_by_aid.get(aid) {
-            rolling_maxes[idx]
-                .maxes
-                .insert((*ex).to_string(), Some(*first_val));
+        .chain(active_current_maxes.iter())
+        .map(|am| (am.athlete_id, am.display_name.as_str()))
+        .chain(max_logs.iter().map(|ev| (ev.athlete_id, "")))
+    {
+        if let std::collections::hash_map::Entry::Vacant(e) = idx_by_aid.entry(aid) {
+            e.insert(rolling_maxes.len());
+            rolling_maxes.push(AthleteMaxes {
+                athlete_id: aid,
+                display_name: name.to_string(),
+                maxes: HashMap::new(),
+            });
         }
     }
 
-    let current_bp = compute_base_points(scoring, current_maxes);
-    let current_sc = compute_personal_scalers(scoring, current_maxes);
+    let current_bp = compute_base_points(scoring, active_current_maxes);
+    let current_sc = compute_personal_scalers(scoring, active_current_maxes);
 
     let mut hist_bp = compute_base_points(scoring, &rolling_maxes);
     let mut hist_sc = compute_personal_scalers(scoring, &rolling_maxes);
 
+    let mut baseline_iter = baseline_events_by_date.into_iter().peekable();
     let mut event_iter = events_by_date.into_iter().peekable();
     let mut points_by_athlete_date: HashMap<(i64, String), f64> = HashMap::new();
     let mut win_eligible_by_date: HashMap<String, HashMap<i64, f64>> = HashMap::new();
@@ -129,23 +198,21 @@ pub fn score_logs_with_historical_maxes(
             (&current_bp, &current_sc)
         } else {
             let mut changed = false;
+            while let Some((ev_date, _)) = baseline_iter.peek() {
+                if ev_date.as_str() <= date {
+                    let (_, evs) = baseline_iter.next().unwrap();
+                    for (aid, ex, val) in evs {
+                        changed |= apply_max_event(&mut rolling_maxes, &idx_by_aid, aid, &ex, val);
+                    }
+                } else {
+                    break;
+                }
+            }
             while let Some((ev_date, _)) = event_iter.peek() {
                 if ev_date.as_str() <= date {
                     let (_, evs) = event_iter.next().unwrap();
-                    for ev in evs {
-                        if let Some(&idx) = idx_by_aid.get(&ev.athlete_id) {
-                            let prev = rolling_maxes[idx]
-                                .maxes
-                                .get(&ev.exercise)
-                                .copied()
-                                .flatten();
-                            if prev.map(|p| (p - ev.max_reps).abs() > 1e-6).unwrap_or(true) {
-                                rolling_maxes[idx]
-                                    .maxes
-                                    .insert(ev.exercise.clone(), Some(ev.max_reps));
-                                changed = true;
-                            }
-                        }
+                    for (aid, ex, val) in evs {
+                        changed |= apply_max_event(&mut rolling_maxes, &idx_by_aid, aid, &ex, val);
                     }
                 } else {
                     break;
@@ -303,6 +370,26 @@ pub async fn load_all_max_logs(db: &D1Database) -> Result<Vec<MaxLogEvent>> {
     .results::<MaxLogEvent>()
 }
 
+pub async fn load_first_activity_dates(db: &D1Database) -> Result<HashMap<i64, String>> {
+    #[derive(Deserialize)]
+    struct FirstActivityRow {
+        athlete_id: i64,
+        d: Option<String>,
+    }
+    let rows = db
+        .prepare(
+            "SELECT athlete_id, MIN(tournament_date) AS d \
+             FROM activity_logs WHERE deleted_at IS NULL GROUP BY athlete_id",
+        )
+        .all()
+        .await?
+        .results::<FirstActivityRow>()?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|r| r.d.map(|d| (r.athlete_id, d)))
+        .collect())
+}
+
 pub async fn load_last_settled_date(
     db: &D1Database,
     today_date: NaiveDate,
@@ -397,12 +484,14 @@ mod tests {
             },
         ];
 
+        let first_activity =
+            HashMap::from([(1, "2026-08-01".to_string()), (2, "2026-08-01".to_string())]);
         let bundle = score_logs_with_historical_maxes(
             &logs,
             &current_maxes,
             &current_maxes,
             &max_logs,
-            &HashMap::new(),
+            &first_activity,
             &scoring,
             "2026-12-17",
         );
@@ -654,10 +743,8 @@ mod tests {
                 logged_at: "2026-11-15T10:00:00Z".to_string(),
             },
         ];
-        let first_activity = HashMap::from([
-            (1, "2026-08-01".to_string()),
-            (2, "2026-08-01".to_string()),
-        ]);
+        let first_activity =
+            HashMap::from([(1, "2026-08-01".to_string()), (2, "2026-08-01".to_string())]);
         let logs = vec![
             CompactHistLog {
                 tournament_date: "2026-08-15".to_string(),
@@ -864,10 +951,8 @@ mod tests {
                 logged_at: "2026-11-01T10:00:00Z".to_string(),
             },
         ];
-        let first_activity = HashMap::from([
-            (1, "2026-08-01".to_string()),
-            (2, "2026-07-20".to_string()),
-        ]);
+        let first_activity =
+            HashMap::from([(1, "2026-08-01".to_string()), (2, "2026-07-20".to_string())]);
         let logs = vec![
             CompactHistLog {
                 tournament_date: "2026-07-25".to_string(),
