@@ -1273,9 +1273,7 @@ pub async fn post_admin_test_push(
     let goal = scoring.settings.daily_goal_points;
     let today = today_berlin();
     let copy = match kind {
-        "overtake" => {
-            build_overtake_copy(&today, "Oliver", target.id, goal + 120.0, goal + 85.0)
-        }
+        "overtake" => build_overtake_copy(&today, "Oliver", target.id, goal + 120.0, goal + 85.0),
         "win" => build_winner_copy(
             &today,
             target.id,
