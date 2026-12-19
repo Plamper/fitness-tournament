@@ -147,13 +147,13 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
         (Method::Post, "/partials/load-prefs") => {
             routes::dashboard::post_save_load_prefs(req, &db, &user).await
         }
-        (Method::Post, "/sets") => routes::dashboard::post_log_set(req, &db, &user).await,
+        (Method::Post, "/sets") => routes::dashboard::post_log_set(req, &env, &db, &user).await,
         (Method::Post, "/sets/undo") => routes::dashboard::post_undo_sets(req, &db, &user).await,
 
         (Method::Get, "/quests") => routes::quests::get_quests(req, &db, &user).await,
         (Method::Post, p) if p.starts_with("/quests/") && p.ends_with("/claim") => {
             let id_str = p.trim_start_matches("/quests/").trim_end_matches("/claim");
-            routes::quests::post_claim_quest(req, &db, &user, id_str).await
+            routes::quests::post_claim_quest(req, &env, &db, &user, id_str).await
         }
         (Method::Post, p) if p.starts_with("/quests/") && p.ends_with("/undo") => {
             let id_str = p.trim_start_matches("/quests/").trim_end_matches("/undo");
@@ -163,7 +163,7 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
             let slug = p
                 .trim_start_matches("/challenges/")
                 .trim_end_matches("/log-day");
-            routes::quests::post_log_challenge_day(req, &db, &user, slug).await
+            routes::quests::post_log_challenge_day(req, &env, &db, &user, slug).await
         }
         (Method::Post, p) if p.starts_with("/challenges/") && p.ends_with("/undo-day") => {
             let slug = p

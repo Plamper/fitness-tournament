@@ -9,6 +9,7 @@ use crate::db::{
     NavDailyStatus,
 };
 use crate::history::{load_maxes_for_date, load_settled_day_snapshot};
+use crate::push::maybe_enqueue_overtake_pushes;
 use crate::routes::{
     render_daily_status_oob, render_error, render_html, render_html_with_oob,
     render_html_with_oob_and_trigger, NavContext,
@@ -23,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use url::Url;
 use wasm_bindgen::JsValue;
-use worker::{D1Database, D1PreparedStatement, Request, Response, Result};
+use worker::{D1Database, D1PreparedStatement, Env, Request, Response, Result};
 
 #[derive(Debug, Clone)]
 pub struct LogFormView {
@@ -939,7 +940,12 @@ pub async fn post_preview(mut req: Request, db: &D1Database, user: &AuthUser) ->
     render_html_with_oob(&tpl, &oob_html, 200)
 }
 
-pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) -> Result<Response> {
+pub async fn post_log_set(
+    mut req: Request,
+    env: &Env,
+    db: &D1Database,
+    user: &AuthUser,
+) -> Result<Response> {
     let body = req.text().await?;
     let (form, modifiers) = parse_form_pairs(&body);
 
@@ -1278,6 +1284,21 @@ pub async fn post_log_set(mut req: Request, db: &D1Database, user: &AuthUser) ->
     let post_logs = get_logs_for_date(db, &target_date).await?;
     let post_day_pts = compute_day_points_by_athlete(&post_logs, &target_maxes, &scoring);
     let new_target_pts = post_day_pts.get(&athlete_id).copied().unwrap_or(0.0);
+    if !is_past_date {
+        if let Err(err) = maybe_enqueue_overtake_pushes(
+            env,
+            db,
+            &target_date,
+            athlete_id,
+            athlete_name,
+            &pre_day_pts,
+            &post_day_pts,
+        )
+        .await
+        {
+            worker::console_error!("Failed to enqueue overtake push after set log: {:?}", err);
+        }
+    }
     let daily_goal = scoring.settings.daily_goal_points;
     let daily_goal_fmt = fmt_rounded(daily_goal);
     let goal_celebration = if cur_target_pts < daily_goal && new_target_pts >= daily_goal {

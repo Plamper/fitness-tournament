@@ -5,6 +5,7 @@ use base64::Engine;
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
+use std::collections::HashMap;
 use url::Url;
 use wasm_bindgen::JsValue;
 use worker::{D1Database, Env, Result};
@@ -14,6 +15,8 @@ type HmacSha256 = Hmac<Sha256>;
 
 pub const PUSH_QUEUE_BINDING: &str = "PUSH_QUEUE";
 const MAX_QUEUE_BATCH_SIZE: usize = 100;
+const OVERTAKE_NOTIFICATION_TTL_SECS: u32 = 3 * 3600;
+const SCORE_EPS: f64 = 1e-6;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 const RECORD_SIZE: u32 = 4096;
 
@@ -509,6 +512,115 @@ pub fn build_winner_copy(
     }
 }
 
+const OVERTAKE_LEAD_TEMPLATES: &[(&str, &str)] = &[
+    (
+        "{name} just took the lead!",
+        "{name} pulled ahead ({their_pts} vs {your_pts} pts) — {gap} more to reclaim #1.",
+    ),
+    (
+        "Lead change: {name} is #1",
+        "You slipped behind {name} ({your_pts} vs {their_pts} pts). {gap} pts takes the crown back!",
+    ),
+    (
+        "{name} stole #1 from you!",
+        "{their_pts} to {your_pts} pts on today's board. Knock out {gap} pts to retake the lead!",
+    ),
+    (
+        "Crown alert: {name} passed you",
+        "You're trailing {name} by {gap} pts to regain #1 ({your_pts} vs {their_pts} pts).",
+    ),
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OvertakeEvent {
+    pub overtaken_athlete_id: i64,
+    pub overtaker_points: f64,
+    pub overtaken_points: f64,
+}
+
+/// Pure detector for lead-stolen events caused by `overtaker_id` gaining points today.
+/// Only triggers when `overtaker_id` strictly increases their score and takes sole #1
+/// from the previous leader(s), so mid-pack rank passes never spam players.
+pub fn detect_overtakes(
+    overtaker_id: i64,
+    pre_points: &HashMap<i64, f64>,
+    post_points: &HashMap<i64, f64>,
+) -> Vec<OvertakeEvent> {
+    let before_a = pre_points.get(&overtaker_id).copied().unwrap_or(0.0);
+    let after_a = post_points.get(&overtaker_id).copied().unwrap_or(0.0);
+    if after_a <= before_a + SCORE_EPS {
+        return vec![];
+    }
+
+    let pre_leader_pts = pre_points.values().copied().fold(0.0_f64, f64::max);
+    if pre_leader_pts <= SCORE_EPS {
+        return vec![];
+    }
+
+    // Require `overtaker_id` to hold sole #1 after this log (ties don't steal the lead).
+    let is_sole_leader = post_points
+        .iter()
+        .all(|(&id, &pts)| id == overtaker_id || after_a > pts + SCORE_EPS);
+    if !is_sole_leader {
+        return vec![];
+    }
+
+    let mut events = Vec::new();
+    for (&other_id, &before_b) in pre_points {
+        if other_id == overtaker_id || (before_b - pre_leader_pts).abs() >= SCORE_EPS {
+            continue;
+        }
+        let after_b = post_points.get(&other_id).copied().unwrap_or(0.0);
+        if after_b <= SCORE_EPS {
+            continue;
+        }
+        events.push(OvertakeEvent {
+            overtaken_athlete_id: other_id,
+            overtaker_points: after_a,
+            overtaken_points: after_b,
+        });
+    }
+
+    events.sort_by_key(|e| e.overtaken_athlete_id);
+    events
+}
+
+pub fn build_overtake_copy(
+    tournament_date: &str,
+    overtaker_name: &str,
+    overtaken_id: i64,
+    overtaker_points: f64,
+    overtaken_points: f64,
+) -> NotificationCopy {
+    let their_pts = fmt_rounded(overtaker_points);
+    let your_pts = fmt_rounded(overtaken_points);
+    // Whole points strictly needed to pass the new leader back.
+    let gap = fmt_rounded(((overtaker_points - overtaken_points).max(0.0) + 1.0).floor());
+
+    let idx = variant_index(
+        tournament_date,
+        overtaken_id,
+        11,
+        OVERTAKE_LEAD_TEMPLATES.len(),
+    );
+    let (title_tpl, body_tpl) = OVERTAKE_LEAD_TEMPLATES[idx];
+
+    let fill = |tpl: &str| {
+        tpl.replace("{name}", overtaker_name)
+            .replace("{their_pts}", &their_pts)
+            .replace("{your_pts}", &your_pts)
+            .replace("{gap}", &gap)
+    };
+
+    NotificationCopy {
+        title: fill(title_tpl),
+        body: fill(body_tpl),
+        url: "/".to_string(),
+        tag: format!("ft-overtake-{tournament_date}-{overtaken_id}"),
+        urgency: "normal",
+    }
+}
+
 pub fn build_wrapped_launch_copy(title: &str, slug: &str, is_test: bool) -> NotificationCopy {
     let prefix = if is_test { "[Test] " } else { "" };
     NotificationCopy {
@@ -532,17 +644,104 @@ pub async fn list_subscriptions_for_athletes(
     if athlete_ids.is_empty() {
         return Ok(vec![]);
     }
-    let all = db
-        .prepare(
-            "SELECT id, athlete_id, endpoint, p256dh, auth FROM push_subscriptions ORDER BY id ASC",
-        )
+    let placeholders: Vec<String> = (1..=athlete_ids.len()).map(|i| format!("?{i}")).collect();
+    let sql = format!(
+        "SELECT id, athlete_id, endpoint, p256dh, auth FROM push_subscriptions \
+         WHERE athlete_id IN ({}) ORDER BY id ASC",
+        placeholders.join(", ")
+    );
+    let params: Vec<JsValue> = athlete_ids
+        .iter()
+        .map(|&id| JsValue::from_f64(id as f64))
+        .collect();
+    db.prepare(&sql)
+        .bind(&params)?
         .all()
         .await?
-        .results::<PushSubscriptionRow>()?;
-    Ok(all
+        .results::<PushSubscriptionRow>()
+}
+
+/// Detect leaderboard overtakes for `tournament_date` (today) and enqueue Web Push
+/// notifications to overtaken athletes, skipping when VAPID isn't configured, no overtakes
+/// occurred, or the 21:30 daily win is already settled.
+pub async fn maybe_enqueue_overtake_pushes(
+    env: &Env,
+    db: &D1Database,
+    tournament_date: &str,
+    overtaker_id: i64,
+    overtaker_name: &str,
+    pre_points: &HashMap<i64, f64>,
+    post_points: &HashMap<i64, f64>,
+) -> Result<usize> {
+    if load_vapid_config(env).is_none() {
+        return Ok(0);
+    }
+
+    let events = detect_overtakes(overtaker_id, pre_points, post_points);
+    if events.is_empty() {
+        return Ok(0);
+    }
+
+    // Don't send overtake alerts after the 21:30 daily win is already locked in.
+    #[derive(Deserialize)]
+    struct WinSettledRow {
+        win_processed_at: Option<String>,
+    }
+    let win_settled = db
+        .prepare("SELECT win_processed_at FROM daily_rollovers WHERE tournament_date = ?1 LIMIT 1")
+        .bind(&[JsValue::from_str(tournament_date)])?
+        .all()
+        .await?
+        .results::<WinSettledRow>()?
         .into_iter()
-        .filter(|s| athlete_ids.contains(&s.athlete_id))
-        .collect())
+        .next()
+        .and_then(|r| r.win_processed_at)
+        .is_some();
+    if win_settled {
+        return Ok(0);
+    }
+
+    let overtaken_ids: Vec<i64> = events.iter().map(|e| e.overtaken_athlete_id).collect();
+    let subs = list_subscriptions_for_athletes(db, &overtaken_ids).await?;
+    if subs.is_empty() {
+        return Ok(0);
+    }
+
+    let copy_by_aid: HashMap<i64, NotificationCopy> = events
+        .into_iter()
+        .map(|ev| {
+            let copy = build_overtake_copy(
+                tournament_date,
+                overtaker_name,
+                ev.overtaken_athlete_id,
+                ev.overtaker_points,
+                ev.overtaken_points,
+            );
+            (ev.overtaken_athlete_id, copy)
+        })
+        .collect();
+
+    let jobs: Vec<PushJob> = subs
+        .into_iter()
+        .filter_map(|sub| {
+            let copy = copy_by_aid.get(&sub.athlete_id)?;
+            Some(PushJob {
+                subscription_id: sub.id,
+                athlete_id: sub.athlete_id,
+                endpoint: sub.endpoint,
+                p256dh: sub.p256dh,
+                auth: sub.auth,
+                title: copy.title.clone(),
+                body: copy.body.clone(),
+                url: copy.url.clone(),
+                tag: copy.tag.clone(),
+                ttl_secs: OVERTAKE_NOTIFICATION_TTL_SECS,
+                urgency: copy.urgency.to_string(),
+            })
+        })
+        .collect();
+
+    enqueue_push_jobs(env, jobs).await
 }
 
 pub async fn list_subscriptions_for_athlete(
@@ -1132,5 +1331,81 @@ mod tests {
         let test_wrapped = build_wrapped_launch_copy("2026 Wrapped", "test-2026-wrapped", true);
         assert!(test_wrapped.title.starts_with("[Test] "));
         assert_eq!(test_wrapped.url, "/wrapped/test-2026-wrapped");
+    }
+
+    #[test]
+    fn test_detect_overtakes() {
+        let mut pre = HashMap::new();
+        pre.insert(1, 300.0);
+        pre.insert(2, 450.0);
+        pre.insert(3, 600.0);
+        pre.insert(4, 0.0);
+
+        // Passing #2 (450) for rank #2 while #3 (600) still leads does NOT notify.
+        let mut mid_pass = pre.clone();
+        mid_pass.insert(1, 500.0);
+        assert!(detect_overtakes(1, &pre, &mid_pass).is_empty());
+
+        // Athlete 1 jumps from 300 -> 650, stealing #1: only former leader #3 is notified.
+        let mut post = pre.clone();
+        post.insert(1, 650.0);
+
+        let events = detect_overtakes(1, &pre, &post);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].overtaken_athlete_id, 3);
+        assert_eq!(events[0].overtaker_points, 650.0);
+        assert_eq!(events[0].overtaken_points, 600.0);
+
+        // Subsequent set while already sole leader (650 -> 700) does not re-trigger.
+        let mut post2 = post.clone();
+        post2.insert(1, 700.0);
+        assert!(detect_overtakes(1, &post, &post2).is_empty());
+
+        // Tying #1 (300 -> 600) does not count as stealing the lead.
+        let mut tied = pre.clone();
+        tied.insert(1, 600.0);
+        assert!(detect_overtakes(1, &pre, &tied).is_empty());
+
+        // Breaking a tie for #1 (600 -> 610) notifies former co-leader #3.
+        let mut broke_tie = tied.clone();
+        broke_tie.insert(1, 610.0);
+        let tie_events = detect_overtakes(1, &tied, &broke_tie);
+        assert_eq!(tie_events.len(), 1);
+        assert_eq!(tie_events[0].overtaken_athlete_id, 3);
+
+        // Stealing #1 from two tied co-leaders notifies both.
+        let mut co_lead_pre = HashMap::new();
+        co_lead_pre.insert(1, 200.0);
+        co_lead_pre.insert(2, 500.0);
+        co_lead_pre.insert(3, 500.0);
+        let mut co_lead_post = co_lead_pre.clone();
+        co_lead_post.insert(1, 550.0);
+        let co_events = detect_overtakes(1, &co_lead_pre, &co_lead_post);
+        assert_eq!(co_events.len(), 2);
+        assert_eq!(co_events[0].overtaken_athlete_id, 2);
+        assert_eq!(co_events[1].overtaken_athlete_id, 3);
+
+        // First score of the day with everyone else at 0 produces no notification.
+        let empty = HashMap::new();
+        let mut solo = HashMap::new();
+        solo.insert(1, 120.0);
+        assert!(detect_overtakes(1, &empty, &solo).is_empty());
+
+        // No gain produces no overtake even if the leader's points shifted down.
+        let mut dropped = pre.clone();
+        dropped.insert(3, 200.0);
+        assert!(detect_overtakes(1, &pre, &dropped).is_empty());
+    }
+
+    #[test]
+    fn test_build_overtake_copy() {
+        let lead = build_overtake_copy("2026-12-19", "Felix", 3, 650.2, 600.0);
+        assert!(lead.title.contains("Felix"));
+        assert!(lead.body.contains("650"));
+        assert!(lead.body.contains("600"));
+        assert!(lead.body.contains("51"));
+        assert_eq!(lead.url, "/");
+        assert_eq!(lead.tag, "ft-overtake-2026-12-19-3");
+        assert_eq!(lead.urgency, "normal");
     }
 }

@@ -11,8 +11,9 @@ use crate::kanidm_admin::{
     validate_email,
 };
 use crate::push::{
-    build_streak_reminder_copy, build_winner_copy, build_wrapped_launch_copy, enqueue_push_jobs,
-    list_subscriptions_for_athlete, list_subscriptions_for_athletes, load_vapid_config, PushJob,
+    build_overtake_copy, build_streak_reminder_copy, build_winner_copy, build_wrapped_launch_copy,
+    enqueue_push_jobs, list_subscriptions_for_athlete, list_subscriptions_for_athletes,
+    load_vapid_config, PushJob,
 };
 use crate::routes::{render_error, render_html, NavContext};
 use crate::wrapped::{
@@ -1272,6 +1273,9 @@ pub async fn post_admin_test_push(
     let goal = scoring.settings.daily_goal_points;
     let today = today_berlin();
     let copy = match kind {
+        "overtake" => {
+            build_overtake_copy(&today, "Oliver", target.id, goal + 120.0, goal + 85.0)
+        }
         "win" => build_winner_copy(
             &today,
             target.id,

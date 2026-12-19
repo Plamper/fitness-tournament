@@ -10,7 +10,7 @@
 
 <div class="prose">
   <p>
-    Every day (in <code>Europe/Berlin</code> time) you aim for <strong>{{ daily_goal_fmt }} points</strong> to complete your daily goal and keep your streak alive. At <strong>21:30</strong>, the highest scorer of the day earns a <strong>Win</strong> and push notifications go out to the winner plus anyone still below the daily goal. Sets logged between 21:30 and midnight still count toward your daily goal — at <strong>midnight</strong>, streaks update and the final daily snapshot is archived. Daily rotation picks <strong>{{ variable_quests_count }}</strong> variable quests, and progressive challenges award <code>{{ challenge_base_fmt }} + floor(day / {{ challenge_step_days }}) × {{ challenge_step_pts_fmt }}</code> pts.
+    Every day (in <code>Europe/Berlin</code> time) you aim for <strong>{{ daily_goal_fmt }} points</strong> to complete your daily goal and keep your streak alive. If someone steals <strong>#1</strong> from you on today&rsquo;s leaderboard before 21:30, you get a push notification. At <strong>21:30</strong>, the highest scorer of the day earns a <strong>Win</strong> and push notifications go out to the winner plus anyone still below the daily goal. Sets logged between 21:30 and midnight still count toward your daily goal — at <strong>midnight</strong>, streaks update and the final daily snapshot is archived. Daily rotation picks <strong>{{ variable_quests_count }}</strong> variable quests, and progressive challenges award <code>{{ challenge_base_fmt }} + floor(day / {{ challenge_step_days }}) × {{ challenge_step_pts_fmt }}</code> pts.
   </p>
 
   <h2 class="section-title">1. Point Formula</h2>

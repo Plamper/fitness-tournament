@@ -1,10 +1,11 @@
 use crate::auth::AuthUser;
 use crate::cron::reconcile_settled_day_streaks;
 use crate::db::{
-    berlin_date_to_retroactive_utc_iso, date_to_excel_serial, fmt_rounded, get_logs_for_date,
-    list_athletes, load_nav_daily_status, load_scoring_config, now_utc_iso, today_berlin,
-    AthleteRow, QuestRow,
+    berlin_date_to_retroactive_utc_iso, compute_day_points_by_athlete, date_to_excel_serial,
+    fmt_rounded, get_athlete_maxes, get_logs_for_date, list_athletes, load_nav_daily_status,
+    load_scoring_config, now_utc_iso, today_berlin, AthleteRow, QuestRow,
 };
+use crate::push::{load_vapid_config, maybe_enqueue_overtake_pushes};
 use crate::routes::dashboard::resolve_target_date;
 use crate::routes::{
     render_daily_status_oob, render_error, render_html, render_html_with_oob, NavContext,
@@ -17,7 +18,7 @@ use fitness_scoring::{
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use wasm_bindgen::JsValue;
-use worker::{D1Database, Request, Response, Result};
+use worker::{D1Database, Env, Request, Response, Result};
 
 #[derive(Debug, Clone)]
 pub struct PplProgress {
@@ -526,6 +527,7 @@ pub async fn get_quests(req: Request, db: &D1Database, user: &AuthUser) -> Resul
 
 pub async fn post_claim_quest(
     mut req: Request,
+    env: &Env,
     db: &D1Database,
     user: &AuthUser,
     quest_id_str: &str,
@@ -608,8 +610,22 @@ pub async fn post_claim_quest(
         }
     }
 
+    let scoring = load_scoring_config(db).await?;
     let mut inserted_id: Option<i64> = None;
     if flash_msg.is_none() {
+        let athlete_name = athletes
+            .iter()
+            .find(|a| a.id == athlete_id)
+            .map(|a| a.display_name.as_str())
+            .unwrap_or("Athlete");
+        let pre_day_pts = if !is_past_date && load_vapid_config(env).is_some() {
+            let maxes = get_athlete_maxes(db, &athletes, &scoring).await?;
+            let logs = get_logs_for_date(db, &target_date).await?;
+            Some(compute_day_points_by_athlete(&logs, &maxes, &scoring))
+        } else {
+            None
+        };
+
         #[derive(Deserialize)]
         struct IdRow {
             id: i64,
@@ -639,6 +655,27 @@ pub async fn post_claim_quest(
             .results::<IdRow>()?;
         inserted_id = inserted.first().map(|r| r.id);
 
+        if let Some(pre_pts) = pre_day_pts {
+            let mut post_pts = pre_pts.clone();
+            *post_pts.entry(athlete_id).or_insert(0.0) += quest.points as f64;
+            if let Err(err) = maybe_enqueue_overtake_pushes(
+                env,
+                db,
+                &target_date,
+                athlete_id,
+                athlete_name,
+                &pre_pts,
+                &post_pts,
+            )
+            .await
+            {
+                worker::console_error!(
+                    "Failed to enqueue overtake push after quest claim: {:?}",
+                    err
+                );
+            }
+        }
+
         let reconcile_note = if is_past_date {
             reconcile_settled_day_streaks(db, &[(athlete_id, target_date.clone())])
                 .await?
@@ -647,11 +684,6 @@ pub async fn post_claim_quest(
             None
         };
 
-        let athlete_name = athletes
-            .iter()
-            .find(|a| a.id == athlete_id)
-            .map(|a| a.display_name.as_str())
-            .unwrap_or("Athlete");
         let date_suffix = if is_past_date {
             format!(" on {target_date} (retroactive · no day win)")
         } else {
@@ -666,7 +698,6 @@ pub async fn post_claim_quest(
         ));
     }
 
-    let scoring = load_scoring_config(db).await?;
     let nav_status = load_nav_daily_status(db, user.athlete.as_ref(), Some(&scoring)).await?;
     let status_oob = render_daily_status_oob(nav_status)?;
 
@@ -860,6 +891,7 @@ pub async fn post_undo_quest(
 
 pub async fn post_log_challenge_day(
     mut req: Request,
+    env: &Env,
     db: &D1Database,
     user: &AuthUser,
     slug: &str,
@@ -923,6 +955,18 @@ pub async fn post_log_challenge_day(
     } else {
         let new_day = cur_day + 1;
         let pts = compute_challenge_day_points(&scoring.settings, new_day);
+        let athlete_name = athletes
+            .iter()
+            .find(|a| a.id == athlete_id)
+            .map(|a| a.display_name.as_str())
+            .unwrap_or("Athlete");
+        let pre_day_pts = if load_vapid_config(env).is_some() {
+            let maxes = get_athlete_maxes(db, &athletes, &scoring).await?;
+            let logs = get_logs_for_date(db, &today).await?;
+            Some(compute_day_points_by_athlete(&logs, &maxes, &scoring))
+        } else {
+            None
+        };
         let now_iso = now_utc_iso();
         db.batch(vec![
             db.prepare(
@@ -950,11 +994,26 @@ pub async fn post_log_challenge_day(
             ])?,
         ])
         .await?;
-        let athlete_name = athletes
-            .iter()
-            .find(|a| a.id == athlete_id)
-            .map(|a| a.display_name.as_str())
-            .unwrap_or("Athlete");
+        if let Some(pre_pts) = pre_day_pts {
+            let mut post_pts = pre_pts.clone();
+            *post_pts.entry(athlete_id).or_insert(0.0) += pts;
+            if let Err(err) = maybe_enqueue_overtake_pushes(
+                env,
+                db,
+                &today,
+                athlete_id,
+                athlete_name,
+                &pre_pts,
+                &post_pts,
+            )
+            .await
+            {
+                worker::console_error!(
+                    "Failed to enqueue overtake push after challenge day: {:?}",
+                    err
+                );
+            }
+        }
         Some(format!(
             "Logged Day {} ({} burpees, +{} pts) for {}",
             new_day,
