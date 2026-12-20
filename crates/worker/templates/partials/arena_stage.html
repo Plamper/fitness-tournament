@@ -1,0 +1,105 @@
+<section id="arena-stage" class="arena-frame" hx-preserve="true" aria-label="Colosseum boss arena (visual prototype)">
+  <div id="arena-canvas" class="arena-canvas"></div>
+  <div class="arena-hud" aria-live="polite">
+    <div class="arena-hud-top">
+      <div class="boss-plate">
+        <span class="boss-name">IRON GOLEM</span>
+        <span class="boss-intent" data-arena-intent>
+          <svg class="px-icon" viewBox="0 0 16 16" width="12" height="12" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true">
+            <rect x="12" y="1" width="3" height="3"/>
+            <rect x="10" y="3" width="3" height="3"/>
+            <rect x="8" y="5" width="3" height="3"/>
+            <rect x="6" y="7" width="3" height="3"/>
+            <rect x="3" y="6" width="2" height="2"/>
+            <rect x="4" y="8" width="2" height="2"/>
+            <rect x="5" y="9" width="2" height="2"/>
+            <rect x="6" y="10" width="2" height="2"/>
+            <rect x="8" y="11" width="2" height="2"/>
+            <rect x="2" y="11" width="3" height="3"/>
+          </svg>
+          <span>SLAM</span>
+        </span>
+      </div>
+      <div class="boss-hp" role="progressbar" aria-label="Boss HP" aria-valuemin="0" aria-valuemax="10000" aria-valuenow="10000">
+        <div class="boss-hp-drain" data-arena-hp-drain style="width: 100%;"></div>
+        <div class="boss-hp-fill" data-arena-hp-fill style="width: 100%;"></div>
+        <span class="boss-hp-text" data-arena-hp-text>10,000 / 10,000</span>
+      </div>
+      <div class="boss-armor" data-arena-armor aria-label="Boss armor segments">
+        <i class="seg is-on"></i>
+        <i class="seg is-on"></i>
+        <i class="seg is-on"></i>
+        <i class="seg is-on"></i>
+      </div>
+    </div>
+
+    <div class="arena-ticker" data-arena-ticker hidden></div>
+    <div class="arena-banner" data-arena-banner hidden>VICTORY</div>
+
+    <div class="arena-loadout" aria-label="Quick cosmetic strikes">
+      <button type="button" class="loadout-card loadout-card--thunder" data-arena-card="thunder_strike">
+        <div>
+          <span class="loadout-sub">SLOT I</span>
+          <span class="loadout-name">THUNDER</span>
+        </div>
+      </button>
+      <button type="button" class="loadout-card loadout-card--frost" data-arena-card="frost_shatter">
+        <div>
+          <span class="loadout-sub">SLOT II</span>
+          <span class="loadout-name">FROST</span>
+        </div>
+      </button>
+    </div>
+  </div>
+</section>
+
+<div class="arena-cta-bar">
+  <button type="button"
+          class="btn arena-cta-btn"
+          data-drawer-open
+          aria-controls="log-drawer"
+          aria-expanded="false">
+    ⚔ ATTACK · LOG A SET
+  </button>
+</div>
+
+{% if nav.is_organizer %}
+<details id="arena-dev-panel" class="px-panel arena-dev">
+  <summary><span class="arena-dev-badge">[DEV]</span> Arena Visual Controls</summary>
+  <div class="arena-dev-body">
+    <div class="arena-dev-grid">
+      <button type="button" class="btn btn-sm" data-arena-action="hit">Normal Hit</button>
+      <button type="button" class="btn btn-sm" data-arena-action="crit">PR Crit</button>
+      <button type="button" class="btn btn-sm btn-ghost" data-arena-action="block">Block Shield</button>
+      <button type="button" class="btn btn-sm btn-ghost" data-arena-action="armor_break">Armor Break</button>
+      <button type="button" class="btn btn-sm btn-danger" data-arena-action="phase2">Phase 2</button>
+      <button type="button" class="btn btn-sm btn-danger" data-arena-action="kill">Kill Boss</button>
+      <button type="button" class="btn btn-sm btn-ghost" data-arena-action="reset">Reset</button>
+    </div>
+
+    <div class="arena-dev-row">
+      <select data-arena-cosmetic aria-label="Cosmetic Attack-FX preset">
+        <option value="default_strike">Default Strike</option>
+        <option value="thunder_strike">Thunder Strike</option>
+        <option value="crimson_slash">Crimson Slash</option>
+        <option value="frost_shatter">Frost Shatter</option>
+        <option value="void_rift">Void Rift</option>
+      </select>
+      <button type="button" class="btn btn-sm" data-arena-replay>Play 3-Hit Replay</button>
+    </div>
+
+    <div class="arena-dev-row">
+      <div class="arena-dev-toggles">
+        <label class="arena-dev-toggle"><input type="checkbox" data-arena-fx="bloom" checked><span>Bloom</span></label>
+        <label class="arena-dev-toggle"><input type="checkbox" data-arena-fx="rays" checked><span>God Rays</span></label>
+        <label class="arena-dev-toggle"><input type="checkbox" data-arena-fx="tiltShift" checked><span>Tilt-Shift</span></label>
+      </div>
+      <div class="arena-dev-dpr" role="group" aria-label="Canvas DPR">
+        <button type="button" class="btn btn-sm btn-ghost" data-arena-res="1">1&times;</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-arena-res="2">2&times;</button>
+      </div>
+      <span class="arena-dev-fps">FPS: <strong data-arena-fps>--</strong></span>
+    </div>
+  </div>
+</details>
+{% endif %}

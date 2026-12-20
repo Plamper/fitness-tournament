@@ -33,6 +33,7 @@ struct LoginTemplate {
 fn is_public_asset(path: &str) -> bool {
     path.starts_with("/assets/css/")
         || path.starts_with("/assets/icons/")
+        || path.starts_with("/assets/arena/")
         || path == "/assets/js/htmx.min.js"
         || path == "/assets/js/ui.js"
         || path == "/assets/js/wrapped.js"
@@ -420,6 +421,8 @@ mod tests {
         for allowed in [
             "/assets/css/style.css",
             "/assets/icons/icon-192.png",
+            "/assets/arena/arena.js",
+            "/assets/arena/eisen_golem_p1.png",
             "/assets/js/htmx.min.js",
             "/assets/js/ui.js",
             "/assets/js/wrapped.js",

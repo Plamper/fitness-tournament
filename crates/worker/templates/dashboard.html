@@ -1,7 +1,17 @@
 {% extends "base.html" %}
 {% block title %}Dashboard — Fitness Tournament{% endblock %}
+{% block body_class %}theme-pixel{% endblock %}
+
+{% block head_extra %}
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="/assets/css/arena-theme.css">
+  <link rel="preload" as="image" href="/assets/arena/arena_bg_colosseum.png">
+  <script type="module" src="/assets/arena/arena.js"></script>
+{% endblock %}
 
 {% block content %}
+{% include "partials/arena_stage.html" %}
+
 {% for wb in wrapped_banners %}
 <aside class="wrapped-banner {% if wb.is_test %}wrapped-banner--test{% endif %}"
        data-wrapped-banner-id="{{ wb.edition_id }}"
@@ -39,14 +49,31 @@
 </aside>
 {% endfor %}
 
-<div class="card card-logger">
-  <div class="card-title">Log a Set</div>
-  <div id="log-set-form-wrap">
-    {% include "partials/log_form.html" %}
-  </div>
-</div>
-
 <div id="dashboard-body">
   {% include "partials/dashboard_body.html" %}
 </div>
+
+<div id="log-drawer-backdrop" class="px-drawer-backdrop" data-drawer-close aria-hidden="true"></div>
+<aside id="log-drawer"
+       class="px-drawer"
+       role="dialog"
+       aria-modal="true"
+       aria-labelledby="log-drawer-title"
+       aria-hidden="true">
+  <div class="px-drawer-sheet">
+    <div class="px-drawer-handle" aria-hidden="true"></div>
+    <div class="px-drawer-head">
+      <h2 id="log-drawer-title" class="px-drawer-title">⚔ LOG A SET — STRIKE THE BOSS</h2>
+      <button type="button"
+              class="btn btn-sm btn-ghost px-drawer-close"
+              data-drawer-close
+              aria-label="Close Log a Set drawer">&times;</button>
+    </div>
+    <div class="px-drawer-body">
+      <div id="log-set-form-wrap">
+        {% include "partials/log_form.html" %}
+      </div>
+    </div>
+  </div>
+</aside>
 {% endblock %}
