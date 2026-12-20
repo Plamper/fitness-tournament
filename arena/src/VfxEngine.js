@@ -253,10 +253,10 @@ export class VfxEngine {
     this.scene.shake?.(preset.shake[0], preset.shake[1] * mult);
     this.scene.screenFlash?.(
       preset.flash.color,
-      Math.min(0.95, preset.flash.alpha * mult),
+      Math.min(0.36, preset.flash.alpha * mult),
       preset.flash.ms
     );
-    this.scene.bloomPulse?.(preset.bloom * mult);
+    this.scene.bloomPulse?.(Math.min(0.45, preset.bloom * mult));
   }
 
   _explodeSparks(x, y, { count, speed, gravity, palette, isCrit = false }) {

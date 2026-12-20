@@ -10,6 +10,14 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(', ');
 
+const COSMETIC_ICONS = {
+  default_strike: '/assets/arena/ui_icon_sword.png',
+  thunder_strike: '/assets/arena/ui_icon_gem.png',
+  crimson_slash: '/assets/arena/ui_icon_flame.png',
+  frost_shatter: '/assets/arena/ui_icon_shield.png',
+  void_rift: '/assets/arena/ui_icon_trophy.png',
+};
+
 const CATALOGS = {
   armor: ARMORS,
   weapon: WEAPONS,
@@ -40,8 +48,9 @@ export function mountArmory() {
       drawer.querySelectorAll(`[data-equip-slot="${slot}"]`).forEach((slotEl) => {
         if (item) {
           const img = slotEl.querySelector('img');
-          if (img && item.icon) {
-            img.src = item.icon;
+          const icon = item.icon || (slot === 'cosmetic' ? COSMETIC_ICONS[id] : null);
+          if (img && icon) {
+            img.src = icon;
             img.alt = item.label || id;
           }
           const label = slotEl.querySelector('[data-equip-label]');

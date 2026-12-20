@@ -1310,6 +1310,19 @@
   user-select: none;
 }
 
+.theme-pixel .arena-dev-toggle input[type="checkbox"] {
+  appearance: auto;
+  -webkit-appearance: checkbox;
+  accent-color: var(--px-emerald);
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+
+.theme-pixel input[type="date"] {
+  color-scheme: light;
+}
+
 .theme-pixel .arena-dev-toggle:has(input:checked) {
   border-color: var(--px-emerald);
   background: #1d4a39;
