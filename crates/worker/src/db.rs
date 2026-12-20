@@ -330,6 +330,12 @@ struct ScoringSettingsRow {
     challenge_step_days: i64,
     challenge_step_points: f64,
     daily_variable_quests_count: i64,
+    machine_rep_tier1_max: f64,
+    machine_rep_tier1_pts: f64,
+    machine_rep_tier2_max: f64,
+    machine_rep_tier2_pts: f64,
+    machine_load_slope: f64,
+    machine_load_cap_bw: f64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -365,7 +371,9 @@ pub async fn load_scoring_config(db: &D1Database) -> Result<ScoringConfig> {
                 "SELECT daily_goal_points, added_load_factor, high_rep_min_reps, \
                  high_rep_min_max_ratio, high_rep_slope, high_rep_offset, \
                  base_points_round_step, challenge_base_points, challenge_step_days, \
-                 challenge_step_points, daily_variable_quests_count \
+                 challenge_step_points, daily_variable_quests_count, \
+                 machine_rep_tier1_max, machine_rep_tier1_pts, machine_rep_tier2_max, \
+                 machine_rep_tier2_pts, machine_load_slope, machine_load_cap_bw \
                  FROM scoring_settings WHERE id = 1 LIMIT 1",
             ),
             db.prepare(
@@ -397,6 +405,12 @@ pub async fn load_scoring_config(db: &D1Database) -> Result<ScoringConfig> {
                 challenge_step_days: r.challenge_step_days.max(1),
                 challenge_step_points: r.challenge_step_points,
                 daily_variable_quests_count: (r.daily_variable_quests_count.max(1)) as usize,
+                machine_rep_tier1_max: r.machine_rep_tier1_max,
+                machine_rep_tier1_pts: r.machine_rep_tier1_pts,
+                machine_rep_tier2_max: r.machine_rep_tier2_max,
+                machine_rep_tier2_pts: r.machine_rep_tier2_pts,
+                machine_load_slope: r.machine_load_slope,
+                machine_load_cap_bw: r.machine_load_cap_bw,
             })
             .unwrap_or_default()
     } else {
@@ -420,10 +434,10 @@ pub async fn load_scoring_config(db: &D1Database) -> Result<ScoringConfig> {
         .map(|r| ExerciseConfig {
             id: r.id,
             name: r.name,
-            kind: if r.kind == "variation" {
-                ExerciseKind::Variation
-            } else {
-                ExerciseKind::Core
+            kind: match r.kind.as_str() {
+                "variation" => ExerciseKind::Variation,
+                "machine" => ExerciseKind::Machine,
+                _ => ExerciseKind::Core,
             },
             base_points_mode: if r.base_points_mode == "fixed" {
                 BasePointsMode::Fixed
@@ -635,7 +649,7 @@ pub fn build_points_matrix(
         .map(|a| a.display_name.clone())
         .collect();
     let matrix_rows: Vec<MatrixRow> = scoring
-        .active_exercises()
+        .active_calisthenics_exercises()
         .into_iter()
         .map(|ex| {
             let bp = base_points.get(&ex.name).copied().unwrap_or(0.0);
@@ -1032,7 +1046,11 @@ pub async fn build_dashboard_data(
                         String::new()
                     };
                     let load_note = if log.added_load_pct > 0.0 {
-                        format!(" +{}%", fmt_pct_display(log.added_load_pct * 100.0))
+                        if scoring.is_machine_exercise(&log.item_name) {
+                            format!(" @ {}% BW", fmt_pct_display(log.added_load_pct * 100.0))
+                        } else {
+                            format!(" +{}%", fmt_pct_display(log.added_load_pct * 100.0))
+                        }
                     } else {
                         String::new()
                     };
@@ -1379,6 +1397,26 @@ mod tests {
         );
         assert!(alex_per_set.is_none());
         assert!(alex_total.is_none());
+
+        // Machine logs add directly via effective_reps * 1.0 * 1.0 and are excluded from points matrix
+        assert!(!rows.iter().any(|r| r.exercise == "Machine Legs"));
+        let mut logs_with_machine = logs;
+        logs_with_machine.push(ActivityLogRow {
+            id: 5,
+            logged_at: "2026-12-16T10:20:00Z".to_string(),
+            tournament_date: "2026-12-16".to_string(),
+            athlete_id: 1,
+            entry_type: "exercise".to_string(),
+            item_name: "Machine Legs".to_string(),
+            reps: 10.0,
+            modifiers: "Standard".to_string(),
+            added_load_pct: 1.0,
+            effective_reps: 34.2,
+            created_by_sub: None,
+            is_retroactive: 0,
+        });
+        let totals_m = compute_day_points_by_athlete(&logs_with_machine, &maxes, &cfg);
+        assert!((totals_m[&1] - (245.0 + 34.2)).abs() < 1e-6);
     }
 
     #[test]

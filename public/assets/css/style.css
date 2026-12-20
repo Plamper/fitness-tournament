@@ -2241,8 +2241,56 @@ label {
   margin-bottom: 1rem;
 }
 
-.card-logger .card-title {
+.logger-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
   margin-bottom: 0.6rem;
+}
+
+.card-logger .card-title {
+  margin-bottom: 0;
+}
+
+.logger-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg);
+}
+
+.logger-mode-btn {
+  min-height: 24px;
+  padding: 0.12rem 0.5rem;
+  border-radius: 4px;
+  border: none;
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.logger-mode-btn:hover {
+  color: var(--fg);
+}
+
+.logger-mode-btn.is-selected {
+  background: rgba(196, 178, 138, 0.18);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.load-tray--machine {
+  margin-top: 0.6rem;
 }
 
 @media (max-width: 680px) {
@@ -2251,8 +2299,13 @@ label {
     margin-bottom: 0.85rem;
   }
 
-  .card-logger .card-title {
+  .logger-card-header {
     margin-bottom: 0.45rem;
+  }
+
+  .logger-mode-btn {
+    min-height: 28px;
+    padding: 0.14rem 0.48rem;
   }
 
   .date-go-btn {

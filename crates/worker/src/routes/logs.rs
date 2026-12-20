@@ -522,18 +522,23 @@ pub async fn post_update_log(
             .filter(|v| v.is_finite() && *v >= 0.0)
             .unwrap_or(0.0);
         let load_frac = load_pct_val / 100.0;
+        let clean_modifiers = if scoring.is_machine_exercise(new_item_name) {
+            vec!["Standard".to_string()]
+        } else {
+            modifiers
+        };
         let target_maxes = load_maxes_for_date(db, new_date, &today, &scoring).await?;
         let (eff_reps, _, _, _) = compute_preview(
             new_athlete_id,
             new_item_name,
             new_reps,
             1,
-            &modifiers,
+            &clean_modifiers,
             load_frac,
             &target_maxes,
             &scoring,
         );
-        (modifiers.join(", "), load_frac, eff_reps)
+        (clean_modifiers.join(", "), load_frac, eff_reps)
     } else {
         ("Standard".to_string(), 0.0, new_reps)
     };

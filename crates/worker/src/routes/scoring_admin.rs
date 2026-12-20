@@ -27,6 +27,12 @@ pub struct SettingsFormView {
     pub challenge_step_days: i64,
     pub challenge_step_points: String,
     pub daily_variable_quests_count: usize,
+    pub machine_rep_tier1_max: String,
+    pub machine_rep_tier1_pts: String,
+    pub machine_rep_tier2_max: String,
+    pub machine_rep_tier2_pts: String,
+    pub machine_load_slope: String,
+    pub machine_load_cap_bw: String,
 }
 
 #[derive(Debug, Clone)]
@@ -64,6 +70,20 @@ pub struct VariationExerciseAdminView {
 }
 
 #[derive(Debug, Clone)]
+pub struct MachineExerciseAdminView {
+    pub id: i64,
+    pub name: String,
+    pub base_exercise: String,
+    pub has_push: bool,
+    pub has_pull: bool,
+    pub has_legs: bool,
+    pub has_core: bool,
+    pub sort_order: i64,
+    pub is_active: bool,
+    pub can_delete: bool,
+}
+
+#[derive(Debug, Clone)]
 pub struct ModifierAdminView {
     pub id: i64,
     pub name: String,
@@ -81,10 +101,12 @@ struct AdminScoringTemplate {
     settings: SettingsFormView,
     core_exercises: Vec<CoreExerciseAdminView>,
     variation_exercises: Vec<VariationExerciseAdminView>,
+    machine_exercises: Vec<MachineExerciseAdminView>,
     core_names: Vec<String>,
     modifiers: Vec<ModifierAdminView>,
     next_core_sort_order: i64,
     next_var_sort_order: i64,
+    next_machine_sort_order: i64,
     next_mod_sort_order: i64,
     flash_msg: Option<String>,
     flash_kind: String,
@@ -161,15 +183,17 @@ async fn load_referenced_exercise_names(
     }
     let mut blocked = HashSet::new();
 
-    // Dependent variations
+    // Dependent variations and machine anchors
     for ex in &scoring.exercises {
-        if ex.kind == ExerciseKind::Variation {
+        if ex.kind == ExerciseKind::Variation || ex.kind == ExerciseKind::Machine {
             if let Some(b) = &ex.base_exercise {
                 blocked.insert(b.clone());
             }
-            if let Some(sb) = &ex.secondary_base_exercise {
-                if !sb.trim().is_empty() {
-                    blocked.insert(sb.clone());
+            if ex.kind == ExerciseKind::Variation {
+                if let Some(sb) = &ex.secondary_base_exercise {
+                    if !sb.trim().is_empty() {
+                        blocked.insert(sb.clone());
+                    }
                 }
             }
         }
@@ -237,6 +261,12 @@ async fn render_scoring_admin(
         challenge_step_days: s.challenge_step_days,
         challenge_step_points: fmt_input_f64(s.challenge_step_points),
         daily_variable_quests_count: s.daily_variable_quests_count,
+        machine_rep_tier1_max: fmt_input_f64(s.machine_rep_tier1_max),
+        machine_rep_tier1_pts: fmt_input_f64(s.machine_rep_tier1_pts),
+        machine_rep_tier2_max: fmt_input_f64(s.machine_rep_tier2_max),
+        machine_rep_tier2_pts: fmt_input_f64(s.machine_rep_tier2_pts),
+        machine_load_slope: fmt_input_f64(s.machine_load_slope),
+        machine_load_cap_bw: fmt_input_f64(s.machine_load_cap_bw),
     };
 
     let core_list = scoring.core_exercises();
@@ -289,6 +319,35 @@ async fn render_scoring_admin(
         })
         .collect();
 
+    let mut machine_list: Vec<&_> = scoring
+        .exercises
+        .iter()
+        .filter(|e| e.kind == ExerciseKind::Machine)
+        .collect();
+    machine_list.sort_by_key(|e| (e.sort_order, e.id));
+    let next_machine_sort_order = machine_list
+        .iter()
+        .map(|e| e.sort_order)
+        .max()
+        .unwrap_or(30)
+        + 1;
+
+    let machine_exercises: Vec<MachineExerciseAdminView> = machine_list
+        .into_iter()
+        .map(|ex| MachineExerciseAdminView {
+            id: ex.id,
+            name: ex.name.clone(),
+            base_exercise: ex.base_exercise.clone().unwrap_or_default(),
+            has_push: ex.categories.contains(&MovementCategory::Push),
+            has_pull: ex.categories.contains(&MovementCategory::Pull),
+            has_legs: ex.categories.contains(&MovementCategory::Legs),
+            has_core: ex.categories.contains(&MovementCategory::Core),
+            sort_order: ex.sort_order,
+            is_active: ex.is_active,
+            can_delete: !referenced.contains(&ex.name),
+        })
+        .collect();
+
     let mut mod_list: Vec<&_> = scoring.modifiers.iter().collect();
     mod_list.sort_by_key(|m| (m.sort_order, m.id));
     let next_mod_sort_order = mod_list.iter().map(|m| m.sort_order).max().unwrap_or(0) + 1;
@@ -315,10 +374,12 @@ async fn render_scoring_admin(
         settings,
         core_exercises,
         variation_exercises,
+        machine_exercises,
         core_names,
         modifiers,
         next_core_sort_order,
         next_var_sort_order,
+        next_machine_sort_order,
         next_mod_sort_order,
         flash_msg,
         flash_kind: flash_kind.to_string(),
@@ -377,6 +438,15 @@ pub async fn post_update_settings(
         if !(1..=20).contains(&vq_count) {
             return Err("Daily variable quests count must be between 1 and 20.".to_string());
         }
+        let m_t1_max = parse_nonneg_f64(&form, "machine_rep_tier1_max")?;
+        let _ = parse_nonneg_f64(&form, "machine_rep_tier1_pts")?;
+        let m_t2_max = parse_nonneg_f64(&form, "machine_rep_tier2_max")?;
+        if m_t2_max < m_t1_max {
+            return Err("Machine rep tier 2 max must be >= tier 1 max.".to_string());
+        }
+        let _ = parse_nonneg_f64(&form, "machine_rep_tier2_pts")?;
+        let _ = parse_nonneg_f64(&form, "machine_load_slope")?;
+        let _ = parse_nonneg_f64(&form, "machine_load_cap_bw")?;
         Ok(())
     })();
 
@@ -398,6 +468,12 @@ pub async fn post_update_settings(
         .trim()
         .parse::<i64>()
         .unwrap();
+    let m_t1_max = parse_nonneg_f64(&form, "machine_rep_tier1_max").unwrap();
+    let m_t1_pts = parse_nonneg_f64(&form, "machine_rep_tier1_pts").unwrap();
+    let m_t2_max = parse_nonneg_f64(&form, "machine_rep_tier2_max").unwrap();
+    let m_t2_pts = parse_nonneg_f64(&form, "machine_rep_tier2_pts").unwrap();
+    let m_slope = parse_nonneg_f64(&form, "machine_load_slope").unwrap();
+    let m_cap_bw = parse_nonneg_f64(&form, "machine_load_cap_bw").unwrap();
     let now_iso = now_utc_iso();
 
     db.prepare(
@@ -405,8 +481,10 @@ pub async fn post_update_settings(
             id, daily_goal_points, added_load_factor, high_rep_min_reps,
             high_rep_min_max_ratio, high_rep_slope, high_rep_offset,
             base_points_round_step, challenge_base_points, challenge_step_days,
-            challenge_step_points, daily_variable_quests_count, updated_at
-         ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+            challenge_step_points, daily_variable_quests_count,
+            machine_rep_tier1_max, machine_rep_tier1_pts, machine_rep_tier2_max,
+            machine_rep_tier2_pts, machine_load_slope, machine_load_cap_bw, updated_at
+         ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
          ON CONFLICT(id) DO UPDATE SET
             daily_goal_points = ?1,
             added_load_factor = ?2,
@@ -419,7 +497,13 @@ pub async fn post_update_settings(
             challenge_step_days = ?9,
             challenge_step_points = ?10,
             daily_variable_quests_count = ?11,
-            updated_at = ?12",
+            machine_rep_tier1_max = ?12,
+            machine_rep_tier1_pts = ?13,
+            machine_rep_tier2_max = ?14,
+            machine_rep_tier2_pts = ?15,
+            machine_load_slope = ?16,
+            machine_load_cap_bw = ?17,
+            updated_at = ?18",
     )
     .bind(&[
         JsValue::from_f64(daily_goal),
@@ -433,6 +517,12 @@ pub async fn post_update_settings(
         JsValue::from_f64(ch_step_days as f64),
         JsValue::from_f64(ch_step_pts),
         JsValue::from_f64(vq_count as f64),
+        JsValue::from_f64(m_t1_max),
+        JsValue::from_f64(m_t1_pts),
+        JsValue::from_f64(m_t2_max),
+        JsValue::from_f64(m_t2_pts),
+        JsValue::from_f64(m_slope),
+        JsValue::from_f64(m_cap_bw),
         JsValue::from_str(&now_iso),
     ])?
     .run()
@@ -485,6 +575,7 @@ pub async fn post_add_exercise(
 
     let kind = match form.get("kind").map(String::as_str) {
         Some("variation") => "variation",
+        Some("machine") => "machine",
         _ => "core",
     };
     let sort_order = form
@@ -530,6 +621,29 @@ pub async fn post_add_exercise(
             )
             .bind(&[JsValue::from_str(name), JsValue::from_str(&now_iso)])?,
         ])
+        .await?;
+    } else if kind == "machine" {
+        let base_ex = form.get("base_exercise").map(|s| s.trim()).unwrap_or("");
+        if !scoring.is_core_exercise(base_ex) {
+            return render_scoring_admin(
+                db,
+                user,
+                Some("Machine category anchor must reference a valid core exercise.".to_string()),
+                "error",
+            )
+            .await;
+        }
+        db.prepare(
+            "INSERT INTO exercises (name, kind, base_points_mode, fixed_base_points, base_exercise, variation_scaler, secondary_base_exercise, secondary_weight, categories, sort_order, is_active) \
+             VALUES (?1, 'machine', 'fixed', 1.0, ?2, 1.0, NULL, NULL, ?3, ?4, 1)",
+        )
+        .bind(&[
+            JsValue::from_str(name),
+            JsValue::from_str(base_ex),
+            JsValue::from_str(&categories_csv),
+            JsValue::from_f64(sort_order as f64),
+        ])?
+        .run()
         .await?;
     } else {
         let base_ex = form.get("base_exercise").map(|s| s.trim()).unwrap_or("");
@@ -687,6 +801,29 @@ pub async fn post_update_exercise(
                 JsValue::from_str(new_name),
                 JsValue::from_str(mode),
                 opt_f64_js(fixed_pts),
+                JsValue::from_str(&categories_csv),
+                JsValue::from_f64(sort_order as f64),
+                JsValue::from_f64(exercise_id as f64),
+            ])?,
+        );
+    } else if existing.kind == ExerciseKind::Machine {
+        let base_ex = form.get("base_exercise").map(|s| s.trim()).unwrap_or("");
+        if !scoring.is_core_exercise(base_ex) {
+            return render_scoring_admin(
+                db,
+                user,
+                Some("Machine category anchor must reference a valid core exercise.".to_string()),
+                "error",
+            )
+            .await;
+        }
+        stmts.push(
+            db.prepare(
+                "UPDATE exercises SET name = ?1, base_points_mode = 'fixed', fixed_base_points = 1.0, base_exercise = ?2, variation_scaler = 1.0, secondary_base_exercise = NULL, secondary_weight = NULL, categories = ?3, sort_order = ?4 WHERE id = ?5",
+            )
+            .bind(&[
+                JsValue::from_str(new_name),
+                JsValue::from_str(base_ex),
                 JsValue::from_str(&categories_csv),
                 JsValue::from_f64(sort_order as f64),
                 JsValue::from_f64(exercise_id as f64),

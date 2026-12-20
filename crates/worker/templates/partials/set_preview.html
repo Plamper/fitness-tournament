@@ -1,13 +1,24 @@
 <div class="preview-box">
   <div class="preview-row">
     <span class="preview-metric">
-      Eff. Reps: <strong>{{ preview.eff_reps_fmt }}</strong>
-      {% if preview.high_rep_bonus %}<span class="badge badge-ok">fatigue bonus</span>{% endif %}
-      {% match preview.beats_max_prev %}
-        {% when Some with (prev) %}<span class="badge badge-pr inline-icon"><svg class="icon" aria-hidden="true"><use href="#icon-trophy"/></svg> PR! (&gt;{{ prev }})</span>{% when None %}{% endmatch %}
+      {% if preview.is_machine %}
+        Machine · <strong>{{ preview.load_mult_fmt }}×</strong> load
+      {% else %}
+        Eff. Reps: <strong>{{ preview.eff_reps_fmt }}</strong>
+        {% if preview.high_rep_bonus %}<span class="badge badge-ok">fatigue bonus</span>{% endif %}
+        {% match preview.beats_max_prev %}
+          {% when Some with (prev) %}<span class="badge badge-pr inline-icon"><svg class="icon" aria-hidden="true"><use href="#icon-trophy"/></svg> PR! (&gt;{{ prev }})</span>{% when None %}{% endmatch %}
+      {% endif %}
     </span>
     <span class="preview-pts">
-      {% if preview.has_max %}
+      {% if preview.is_machine %}
+        {% match preview.machine_missing_msg %}
+          {% when Some with (msg) %}
+            <span style="color: var(--danger);">{{ msg }}</span>
+          {% when None %}
+            {% if preview.sets > 1 %}{{ preview.per_set_fmt }}/set · {% endif %}<strong>+{{ preview.total_pts_fmt }} pts</strong>
+        {% endmatch %}
+      {% else if preview.has_max %}
         {% if preview.sets > 1 %}{{ preview.per_set_fmt }}/set · {% endif %}<strong>+{{ preview.total_pts_fmt }} pts</strong>
       {% else %}
         <span style="color: var(--danger);">Set core max in <a href="/profiles">Profiles</a></span>
