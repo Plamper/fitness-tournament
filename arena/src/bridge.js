@@ -1,20 +1,69 @@
+import { ARMORS, DEFAULT_EQUIPMENT, SHIELDS, WEAPONS } from './config.js';
+import { COSMETICS } from './cosmetics.js';
+
+const STORAGE_KEY = 'ft_arena_gear_v1';
+
 const VALID_ACTIONS = new Set([
   'hit',
   'crit',
   'block',
+  'boss_attack',
   'armor_break',
   'phase2',
   'kill',
   'reset',
 ]);
 
+function normalizeEquipment(raw) {
+  const base = { ...DEFAULT_EQUIPMENT };
+  if (!raw || typeof raw !== 'object') return base;
+  if (typeof raw.armor === 'string' && raw.armor in ARMORS) base.armor = raw.armor;
+  if (typeof raw.weapon === 'string' && raw.weapon in WEAPONS) base.weapon = raw.weapon;
+  if (typeof raw.shield === 'string' && raw.shield in SHIELDS) base.shield = raw.shield;
+  if (typeof raw.cosmetic === 'string' && raw.cosmetic in COSMETICS) {
+    base.cosmetic = raw.cosmetic;
+  }
+  return base;
+}
+
+function loadEquipment() {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_EQUIPMENT };
+    return normalizeEquipment(JSON.parse(raw));
+  } catch {
+    return { ...DEFAULT_EQUIPMENT };
+  }
+}
+
+function saveEquipment(eq) {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(eq));
+  } catch {
+    // Ignore storage quota or privacy-mode failures.
+  }
+}
+
 let scene = null;
 let hud = null;
 let pendingQueue = [];
-let currentCosmetic = 'default_strike';
+let currentEquipment = loadEquipment();
+let currentCosmetic = currentEquipment.cosmetic;
+let equipListeners = new Set();
 let postFx = { bloom: true, rays: true, tiltShift: true };
 let gameHooks = { setResolution: null };
 let listenerInstalled = false;
+
+function notifyEquipChange() {
+  const snapshot = { ...currentEquipment };
+  equipListeners.forEach((fn) => {
+    try {
+      fn(snapshot);
+    } catch (err) {
+      console.warn('[ArenaStage] onEquipChange listener error:', err);
+    }
+  });
+}
 
 function ensureGlobalApi() {
   if (!window.ArenaStage) {
@@ -42,6 +91,7 @@ export function attach(arenaScene) {
   scene.onDeath = () => hud?.onDeath?.();
 
   scene.setCosmetic?.(currentCosmetic);
+  scene.setEquipment?.({ ...currentEquipment });
   scene.setPostFx?.({ ...postFx });
 
   const api = ensureGlobalApi();
@@ -90,13 +140,43 @@ export function installGlobalBridge() {
     },
 
     setCosmetic(id) {
-      if (typeof id !== 'string' || !id.trim()) return;
-      currentCosmetic = id.trim();
+      if (typeof id !== 'string') return;
+      const trimmed = id.trim();
+      if (!trimmed || !(trimmed in COSMETICS)) return;
+      currentCosmetic = trimmed;
+      currentEquipment = { ...currentEquipment, cosmetic: currentCosmetic };
+      saveEquipment(currentEquipment);
       scene?.setCosmetic?.(currentCosmetic);
+      notifyEquipChange();
     },
 
     getCosmetic() {
       return currentCosmetic;
+    },
+
+    setEquipment(partialEq) {
+      if (!partialEq || typeof partialEq !== 'object') return;
+      const merged = normalizeEquipment({ ...currentEquipment, ...partialEq });
+      currentEquipment = merged;
+      currentCosmetic = merged.cosmetic;
+      saveEquipment(currentEquipment);
+      scene?.setEquipment?.({ ...currentEquipment });
+      if ('cosmetic' in partialEq) {
+        scene?.setCosmetic?.(currentCosmetic);
+      }
+      notifyEquipChange();
+    },
+
+    getEquipment() {
+      return { ...currentEquipment };
+    },
+
+    onEquipChange(fn) {
+      if (typeof fn !== 'function') return () => {};
+      equipListeners.add(fn);
+      return () => {
+        equipListeners.delete(fn);
+      };
     },
 
     setPostFx(opts) {
@@ -131,6 +211,9 @@ export function installGlobalBridge() {
     listenerInstalled = true;
     document.body.addEventListener('arena:action', (e) => {
       window.ArenaStage.triggerAction(e.detail || {});
+    });
+    document.body.addEventListener('arena:equip', (e) => {
+      window.ArenaStage.setEquipment(e.detail || {});
     });
   }
 }

@@ -159,6 +159,11 @@ export function createHud() {
         pulseClass(armorWrap, 'is-pulse', 420);
         return { shouldPhase2: false, shouldKill: false };
       }
+      case 'boss_attack': {
+        const { intent } = getEls();
+        pulseClass(intent, 'is-pulse', 420);
+        return { shouldPhase2: false, shouldKill: false };
+      }
       case 'armor_break': {
         if (state.armor > 0) {
           state.armor -= 1;

@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { ArenaStage } from './ArenaStage.js';
+import { mountArmory } from './armory.js';
 import { installGlobalBridge, setGameHooks, setHud } from './bridge.js';
 import { DPR_CAP } from './config.js';
 import { mountDevPanel } from './devpanel.js';
@@ -19,6 +20,7 @@ function boot() {
   setHud(hud);
   mountDevPanel();
   mountLogDrawer();
+  mountArmory();
 
   let currentDpr = Math.min(window.devicePixelRatio || 1, DPR_CAP);
 

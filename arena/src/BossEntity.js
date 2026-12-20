@@ -32,8 +32,7 @@ export class BossEntity {
     this.shadowBaseScaleY = 1;
 
     this._motion = {
-      bob: 0,
-      shift: 0,
+      attackX: 0,
       knock: 0,
       shadowBreath: 1,
       corePulse: 1,
@@ -42,47 +41,60 @@ export class BossEntity {
     this._idleTweens = [];
     this._actionTweens = [];
     this._flashTimer = null;
+    this._attackDoneCleanup = null;
+    this._attacking = false;
     this._timers = new Set();
+
+    this._registerAnimations();
 
     // Ground contact shadow (glow tinted black in WebGL; hidden in Canvas since tint is WebGL-only)
     this.shadow = scene.add
       .image(0, 0, 'glow')
       .setOrigin(0.5, 0.5)
-      .setTint(0x000000)
       .setAlpha(0.58)
       .setDepth(DEPTH.SHADOW)
       .setVisible(this.isWebGL);
 
+    if (this.isWebGL) {
+      this.shadow.setTint(0x000000);
+    }
+
     // Blurred additive rim copy ONLY — the main sprite NEVER gets a filter
     this.rim = scene.add
-      .image(0, 0, 'eisen_golem_p1')
+      .sprite(0, 0, 'eisen_golem_p1_idle')
       .setOrigin(0.5, 1)
-      .setTint(0xff8a2a)
+      .setFlipX(true)
       .setBlendMode(Phaser.BlendModes.ADD)
       .setAlpha(this.rimBaseAlpha)
       .setDepth(DEPTH.RIM)
       .setVisible(this.isWebGL);
 
     if (this.isWebGL) {
+      this.rim.setTint(0xff8a2a);
       this.rim.enableFilters();
       this.rim.filters.internal.addBlur(0, 2, 2, 1).setPaddingOverride(null);
     }
 
-    // Crisp pixel-art hero sprite — NO filters ever
+    // Crisp pixel-art hero boss sprite — NO filters ever (flipped LEFT to face Hero)
     this.sprite = scene.add
-      .image(0, 0, 'eisen_golem_p1')
+      .sprite(0, 0, 'eisen_golem_p1_idle')
       .setOrigin(0.5, 1)
+      .setFlipX(true)
       .setVertexRoundMode('full')
-      .setDepth(DEPTH.BOSS);
+      .setDepth(DEPTH.BOSS)
+      .play('golem_p1_idle');
 
     // Molten chest core glow
     this.core = scene.add
       .image(0, 0, 'glow')
       .setOrigin(0.5, 0.5)
       .setBlendMode(Phaser.BlendModes.ADD)
-      .setTint(0xffa040)
       .setAlpha(this.coreBaseAlpha)
       .setDepth(DEPTH.CORE);
+
+    if (this.isWebGL) {
+      this.core.setTint(0xffa040);
+    }
 
     // Phase 2 rising warm ember aura
     this._auraZoneRect = new Phaser.Geom.Rectangle(-40, -120, 80, 120);
@@ -105,6 +117,26 @@ export class BossEntity {
         },
       })
       .setDepth(DEPTH.CORE);
+  }
+
+  _registerAnimations() {
+    const anims = this.scene.anims;
+    const defs = [
+      { key: 'golem_p1_idle', sheet: 'eisen_golem_p1_idle', frameRate: 5.5, repeat: -1 },
+      { key: 'golem_p1_attack', sheet: 'eisen_golem_p1_attack', frameRate: 9, repeat: 0 },
+      { key: 'golem_p2_idle', sheet: 'eisen_golem_p2_idle', frameRate: 6.5, repeat: -1 },
+      { key: 'golem_p2_attack', sheet: 'eisen_golem_p2_attack', frameRate: 10, repeat: 0 },
+    ];
+    for (const def of defs) {
+      if (!anims.exists(def.key)) {
+        anims.create({
+          key: def.key,
+          frames: anims.generateFrameNumbers(def.sheet, { start: 0, end: 3 }),
+          frameRate: def.frameRate,
+          repeat: def.repeat,
+        });
+      }
+    }
   }
 
   _schedule(fn, delayMs) {
@@ -153,12 +185,12 @@ export class BossEntity {
   }
 
   _applySizing() {
-    const p1 = this._getNativeSize('eisen_golem_p1');
+    const p1 = this._getNativeSize('eisen_golem_p1_idle');
     const targetH = p1.height * this.px;
-    const currentKey = this.phase === 2 ? 'eisen_golem_p2' : 'eisen_golem_p1';
+    const currentKey = this.phase === 2 ? 'eisen_golem_p2_idle' : 'eisen_golem_p1_idle';
     const cur = this._getNativeSize(currentKey);
 
-    this.baseScale = targetH / cur.height;
+    this.baseScale = targetH / Math.max(1, cur.height);
     this.dispW = cur.width * this.baseScale;
     this.dispH = targetH;
 
@@ -190,42 +222,12 @@ export class BossEntity {
     const reduced = Boolean(this.scene.reducedMotion);
 
     if (reduced) {
-      this._motion.bob = 0;
-      this._motion.shift = 0;
       this._motion.shadowBreath = 1;
       this._motion.corePulse = 1;
       return;
     }
 
-    // Stepped 1-art-pixel vertical bob
-    this._motion.bob = 0;
-    this._idleTweens.push(
-      this.scene.tweens.add({
-        targets: this._motion,
-        bob: -this.px,
-        duration: 1400,
-        ease: 'Stepped',
-        easeParams: [1],
-        yoyo: true,
-        repeat: -1,
-      })
-    );
-
-    // Subtle +-1 art-pixel horizontal weight shift
-    this._motion.shift = -this.px;
-    this._idleTweens.push(
-      this.scene.tweens.add({
-        targets: this._motion,
-        shift: { from: -this.px, to: this.px },
-        duration: 3200,
-        ease: 'Stepped',
-        easeParams: [2],
-        yoyo: true,
-        repeat: -1,
-      })
-    );
-
-    // Smooth shadow & core breathing
+    // Smooth shadow & core breathing (boss body uses real frame-by-frame animation)
     this._motion.shadowBreath = 1;
     this._idleTweens.push(
       this.scene.tweens.add({
@@ -253,7 +255,8 @@ export class BossEntity {
 
   _getCoreOffset() {
     const norm = this.phase === 2 ? CORE_NORM_P2 : CORE_NORM_P1;
-    const nx = norm[0];
+    // Flip X coordinate because sprite is flipped horizontally to face LEFT
+    const nx = 1 - norm[0];
     const ny = norm[1];
     return {
       x: (nx - 0.5) * this.dispW,
@@ -262,8 +265,8 @@ export class BossEntity {
   }
 
   _syncTransforms() {
-    const sx = this.baseX + this._motion.shift + this._motion.knock;
-    const sy = this.baseY + this._motion.bob;
+    const sx = this.baseX + this._motion.attackX + this._motion.knock;
+    const sy = this.baseY;
 
     this.sprite.setPosition(sx, sy);
 
@@ -271,7 +274,10 @@ export class BossEntity {
     const rimYOffset = this.dispH * 0.0175;
     this.rim.setPosition(sx, sy + rimYOffset);
 
-    this.shadow.setPosition(this.baseX + this._motion.shift * 0.45 + this._motion.knock * 0.65, this.baseY - 2);
+    this.shadow.setPosition(
+      this.baseX + (this._motion.attackX + this._motion.knock) * 0.65,
+      this.baseY - 2
+    );
     this.shadow.setScale(
       this.shadowBaseScaleX * this._motion.shadowBreath,
       this.shadowBaseScaleY * this._motion.shadowBreath
@@ -377,11 +383,110 @@ export class BossEntity {
     this.vfx?.spawnDebris?.(center.x, center.y, 18);
   }
 
+  playAttack(targetX, onImpact) {
+    if (this.dead || this.destroyed || this.transitioning) {
+      return Promise.resolve();
+    }
+
+    if (this._attackDoneCleanup) {
+      this._attackDoneCleanup();
+      this._attackDoneCleanup = null;
+    }
+
+    this._attacking = true;
+    const isP2 = this.phase === 2;
+    const attackAnim = isP2 ? 'golem_p2_attack' : 'golem_p1_attack';
+    const idleAnim = isP2 ? 'golem_p2_idle' : 'golem_p1_idle';
+    const idleSheet = isP2 ? 'eisen_golem_p2_idle' : 'eisen_golem_p1_idle';
+    const impactDelay = isP2 ? 200 : 230;
+
+    const distToHero = this.baseX - (targetX ?? this.baseX);
+    const lungeDelta = this.scene.reducedMotion
+      ? 0
+      : -Math.min(this.px * 26, Math.max(this.px * 12, distToHero * 0.28));
+
+    this.scene.tweens.killTweensOf(this._motion, 'attackX');
+    this.sprite.play(attackAnim);
+
+    return new Promise((resolve) => {
+      let resolved = false;
+      let impactFired = false;
+
+      const finish = () => {
+        if (resolved) return;
+        resolved = true;
+        if (this._attackDoneCleanup) {
+          this._attackDoneCleanup();
+          this._attackDoneCleanup = null;
+        }
+        this._attacking = false;
+        this._motion.attackX = 0;
+        if (!this.destroyed && !this.dead && !this.transitioning) {
+          this.sprite.setTexture(idleSheet).setFlipX(true).play(idleAnim);
+          this._syncTransforms();
+        }
+        resolve();
+      };
+
+      // Lunge slightly LEFT toward the hero
+      this._trackActionTween(
+        this.scene.tweens.add({
+          targets: this._motion,
+          attackX: lungeDelta,
+          duration: impactDelay,
+          ease: 'Quad.easeIn',
+          onUpdate: () => this._syncTransforms(),
+        })
+      );
+
+      // Slam frame impact
+      this._schedule(() => {
+        if (this.dead || this.destroyed || impactFired) return;
+        impactFired = true;
+
+        onImpact?.();
+        this.scene.shake?.(140, 0.005);
+        const impactX = this.sprite.x - this.dispW * 0.42;
+        this.vfx?.spawnDebris?.(impactX, this.baseY - 4 * this.px, 10);
+
+        // Return smoothly to baseX
+        this._trackActionTween(
+          this.scene.tweens.add({
+            targets: this._motion,
+            attackX: 0,
+            duration: 260,
+            ease: 'Sine.easeOut',
+            onUpdate: () => this._syncTransforms(),
+          })
+        );
+      }, impactDelay);
+
+      const completeEvent = Phaser.Animations.Events.ANIMATION_COMPLETE_KEY + attackAnim;
+      const onAnimComplete = () => {
+        this._attackDoneCleanup = null;
+        this._schedule(finish, 80);
+      };
+      this.sprite.once(completeEvent, onAnimComplete);
+      this._attackDoneCleanup = () => {
+        this.sprite?.off?.(completeEvent, onAnimComplete);
+      };
+
+      // Safety fallback in case animation event is interrupted
+      this._schedule(finish, impactDelay + 360);
+    });
+  }
+
   toPhase2() {
     if (this.phase === 2 || this.dead || this.destroyed) {
       return Promise.resolve();
     }
 
+    if (this._attackDoneCleanup) {
+      this._attackDoneCleanup();
+      this._attackDoneCleanup = null;
+    }
+
+    this._attacking = false;
     this.transitioning = true;
     this.scene.hitStop?.(90);
     this.hitFlash(220);
@@ -396,13 +501,16 @@ export class BossEntity {
         }
 
         this.phase = 2;
-        this.sprite.setTexture('eisen_golem_p2');
-        this.rim.setTexture('eisen_golem_p2');
-        this.rim.setTint(0xff5a1a);
+        this._motion.attackX = 0;
+        this.sprite.setTexture('eisen_golem_p2_idle').setFlipX(true).play('golem_p2_idle');
+        this.rim.setTexture('eisen_golem_p2_idle').setFlipX(true);
+        if (this.isWebGL) {
+          this.rim.setTint(0xff5a1a);
+          this.core.setTint(0xff6a1a);
+        }
         this.rimBaseAlpha = 0.58;
         this.rim.setAlpha(this.rimBaseAlpha);
 
-        this.core.setTint(0xff6a1a);
         this.coreBaseAlpha = 0.92;
         this.coreSizeMul = 1.25;
 
@@ -432,9 +540,16 @@ export class BossEntity {
       return Promise.resolve();
     }
 
+    if (this._attackDoneCleanup) {
+      this._attackDoneCleanup();
+      this._attackDoneCleanup = null;
+    }
+
+    this._attacking = false;
     this.dead = true;
     this.transitioning = false;
     this._stopIdle();
+    this.sprite.stop();
     this.hitFlash(140);
 
     const center = this.getCenter();
@@ -483,6 +598,11 @@ export class BossEntity {
   reset() {
     if (this.destroyed) return;
 
+    if (this._attackDoneCleanup) {
+      this._attackDoneCleanup();
+      this._attackDoneCleanup = null;
+    }
+
     for (const id of this._timers) {
       window.clearTimeout(id);
     }
@@ -496,17 +616,21 @@ export class BossEntity {
     this.phase = 1;
     this.dead = false;
     this.transitioning = false;
+    this._attacking = false;
 
-    this._motion.bob = 0;
-    this._motion.shift = 0;
+    this._motion.attackX = 0;
     this._motion.knock = 0;
     this._motion.shadowBreath = 1;
     this._motion.corePulse = 1;
 
-    this.sprite.clearTint().setTexture('eisen_golem_p1');
-    this.rim.setTexture('eisen_golem_p1').setTint(0xff8a2a);
+    if (this.isWebGL) {
+      this.sprite.clearTint();
+      this.rim.setTint(0xff8a2a);
+      this.core.setTint(0xffa040);
+    }
+    this.sprite.setTexture('eisen_golem_p1_idle').setFlipX(true).play('golem_p1_idle');
+    this.rim.setTexture('eisen_golem_p1_idle').setFlipX(true);
     this.rimBaseAlpha = 0.34;
-    this.core.setTint(0xffa040);
     this.coreBaseAlpha = 0.65;
     this.coreSizeMul = 1;
 
@@ -561,6 +685,16 @@ export class BossEntity {
   update(time, _dtMs) {
     if (this.destroyed) return;
 
+    // Keep blurred rim silhouette synced frame-by-frame with animated boss sprite
+    if (
+      this.isWebGL &&
+      this.sprite.frame &&
+      (this.rim.texture.key !== this.sprite.texture.key ||
+        this.rim.frame.name !== this.sprite.frame.name)
+    ) {
+      this.rim.setTexture(this.sprite.texture.key, this.sprite.frame.name).setFlipX(true);
+    }
+
     this._syncTransforms();
 
     if (this.dead) return;
@@ -583,6 +717,11 @@ export class BossEntity {
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
+
+    if (this._attackDoneCleanup) {
+      this._attackDoneCleanup();
+      this._attackDoneCleanup = null;
+    }
 
     for (const id of this._timers) {
       window.clearTimeout(id);

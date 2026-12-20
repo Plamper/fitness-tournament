@@ -2,12 +2,21 @@ import Phaser from 'phaser';
 import {
   DEPTH,
   FLOOR_Y_NORM,
+  HERO_X_NORM_DESKTOP,
+  HERO_X_NORM_MOBILE,
+  BOSS_X_NORM_DESKTOP,
+  BOSS_X_NORM_MOBILE,
   BG_BRAZIER_FLAMES,
+  SPRITESHEETS,
+  WEAPONS,
+  SHIELDS,
+  DEFAULT_EQUIPMENT,
   DEFAULT_VALUES,
   REPLAY_AUTO,
 } from './config.js';
 import { createProceduralTextures, makeCrisp } from './textures.js';
 import { COSMETICS } from './cosmetics.js';
+import { PlayerEntity } from './PlayerEntity.js';
 import { BossEntity } from './BossEntity.js';
 import { VfxEngine } from './VfxEngine.js';
 import { attach, detach } from './bridge.js';
@@ -32,6 +41,7 @@ export class ArenaStage extends Phaser.Scene {
     this.vignette = null;
 
     this.activeCosmeticId = Object.keys(COSMETICS)[0] || 'default_strike';
+    this._equipment = { ...DEFAULT_EQUIPMENT };
 
     this._camX = 0;
     this._camY = 0;
@@ -81,10 +91,22 @@ export class ArenaStage extends Phaser.Scene {
 
   preload() {
     this.load.setPath(import.meta.env.BASE_URL);
-    this.load.image('eisen_golem_p1', 'eisen_golem_p1.png');
-    this.load.image('eisen_golem_p2', 'eisen_golem_p2.png');
     this.load.image('arena_bg_colosseum', 'arena_bg_colosseum.png');
-    this.load.image('arena_fg_brazier', 'arena_fg_brazier.png');
+
+    for (const s of Object.values(SPRITESHEETS)) {
+      this.load.spritesheet(s.key, s.file, {
+        frameWidth: s.frameWidth,
+        frameHeight: s.frameHeight,
+      });
+    }
+
+    for (const w of Object.values(WEAPONS)) {
+      this.load.image(w.key, w.file);
+    }
+
+    for (const sh of Object.values(SHIELDS)) {
+      this.load.image(sh.key, sh.file);
+    }
   }
 
   create() {
@@ -95,14 +117,27 @@ export class ArenaStage extends Phaser.Scene {
     this._mql?.addEventListener?.('change', this._onMotionChange);
 
     const { pixelKeys } = createProceduralTextures(this);
+    const sheetKeys = Object.values(SPRITESHEETS).map((s) => s.key);
+    const weaponKeys = Object.values(WEAPONS).map((w) => w.key);
+    const shieldKeys = Object.values(SHIELDS).map((sh) => sh.key);
+
     makeCrisp(
       this,
-      'eisen_golem_p1',
-      'eisen_golem_p2',
       'arena_bg_colosseum',
-      'arena_fg_brazier',
+      ...sheetKeys,
+      ...weaponKeys,
+      ...shieldKeys,
       ...pixelKeys
     );
+
+    if (!this.anims.exists('brazier_burn')) {
+      this.anims.create({
+        key: 'brazier_burn',
+        frames: this.anims.generateFrameNumbers('arena_fg_brazier_anim', { start: 0, end: 2 }),
+        frameRate: 7,
+        repeat: -1,
+      });
+    }
 
     // 1. Background sharp & tilt-shift blurred copy (WebGL only)
     this.bgSharp = this.add
@@ -210,26 +245,29 @@ export class ArenaStage extends Phaser.Scene {
         .setData('phase', index * 2.1)
     );
 
-    // 6. Boss Entity & VFX Engine (wired mutually)
+    // 6. Player & Boss Entities + VFX Engine (wired mutually)
+    this.player = new PlayerEntity(this);
     this.boss = new BossEntity(this, null);
     this.vfx = new VfxEngine(this, this.boss);
     this.boss.vfx = this.vfx;
 
-    // 7. Foreground framing braziers, flame halos, and warm floor pools
+    // 7. Foreground framing animated braziers, flame halos, and warm floor pools
     this.fgLeft = this.add
-      .image(0, 0, 'arena_fg_brazier')
+      .sprite(0, 0, 'arena_fg_brazier_anim')
       .setOrigin(0.5, 1)
       .setVertexRoundMode('full')
       .setScrollFactor(1.35)
-      .setDepth(DEPTH.FG);
+      .setDepth(DEPTH.FG)
+      .play('brazier_burn');
 
     this.fgRight = this.add
-      .image(0, 0, 'arena_fg_brazier')
+      .sprite(0, 0, 'arena_fg_brazier_anim')
       .setOrigin(0.5, 1)
       .setFlipX(true)
       .setVertexRoundMode('full')
       .setScrollFactor(1.35)
-      .setDepth(DEPTH.FG);
+      .setDepth(DEPTH.FG)
+      .play({ key: 'brazier_burn', startFrame: 1 });
 
     this.fgHalos = [0, 1].map((index) =>
       this.add
@@ -395,18 +433,22 @@ export class ArenaStage extends Phaser.Scene {
     this._dustBackZone.setTo(-padX, -padY, W + padX * 2, H + padY * 2);
     this._dustFrontZone.setTo(-padX, -padY, W + padX * 2, H + padY * 2);
 
-    // Boss crisp pixel sizing — leave clear headroom below the top HP bar
-    const golemFrame = this.textures.getFrame('eisen_golem_p1');
-    const golemNatW = golemFrame ? golemFrame.width : 96;
-    const golemNatH = golemFrame ? golemFrame.height : 128;
+    // Side-by-side crisp pixel sizing based on eisen_golem_p1_idle frame height (110)
+    const golemFrame = this.textures.getFrame('eisen_golem_p1_idle');
+    const golemNatH = golemFrame ? golemFrame.height : 110;
 
-    const targetRatio = W > H * 1.4 ? 0.54 : 0.50;
-    let px = Math.max(1, Math.round((H * targetRatio) / golemNatH));
-    while (px > 1 && (golemNatW * px > W * 0.58 || golemNatH * px > H * 0.60)) {
+    let px = Math.max(1, Math.round((H * 0.50) / golemNatH));
+    while (px > 1 && 82 * px > W * 0.42) {
       px -= 1;
     }
 
-    this.boss.layout({ x: W * 0.5, floorY, px });
+    const isNarrow = W < 640;
+    const heroX = W * (isNarrow ? HERO_X_NORM_MOBILE : HERO_X_NORM_DESKTOP);
+    const bossX = W * (isNarrow ? BOSS_X_NORM_MOBILE : BOSS_X_NORM_DESKTOP);
+
+    this.player.layout({ x: heroX, floorY, px });
+    this.player.setEquipment(this._equipment, { silent: true });
+    this.boss.layout({ x: bossX, floorY, px });
     this.vfx.setMetrics({ px, floorY, width: W, height: H });
 
     // Background brazier halos
@@ -421,13 +463,12 @@ export class ArenaStage extends Phaser.Scene {
     });
 
     // Foreground braziers (tucked slightly outward on narrow screens so mobile center stays clear)
-    const fgFrame = this.textures.getFrame('arena_fg_brazier');
-    const fgNatW = fgFrame ? fgFrame.width : 64;
-    const fgNatH = fgFrame ? fgFrame.height : 96;
+    const fgFrame = this.textures.getFrame('arena_fg_brazier_anim');
+    const fgNatW = fgFrame ? fgFrame.width : 43;
+    const fgNatH = fgFrame ? fgFrame.height : 76;
     const fgScale = Math.max(1, Math.round((H * 0.34) / fgNatH));
     const fgDispW = fgNatW * fgScale;
     const fgDispH = fgNatH * fgScale;
-    const isNarrow = W < 640;
     const fgOffsetX = isNarrow ? fgDispW * 0.10 : Math.min(W * 0.08, fgDispW * 0.58);
     const fgY = H + H * 0.05;
 
@@ -498,6 +539,7 @@ export class ArenaStage extends Phaser.Scene {
       halo.setAlpha(flick);
     }
 
+    this.player.update(time, delta);
     this.boss.update(time, delta);
     this.vfx.update(delta);
   }
@@ -603,22 +645,30 @@ export class ArenaStage extends Phaser.Scene {
     switch (type) {
       case 'hit': {
         const damage = payload.damage ?? DEFAULT_VALUES.hit;
-        await this.vfx.playAttackVfx(cosmeticId, { isCrit: false });
-        this.boss.hitFlash(70);
-        this.boss.knockback();
-        this.vfx.spawnDamageNumber({
-          x: head.x + Phaser.Math.FloatBetween(-18, 18),
-          y: head.y,
-          text: `-${damage}`,
-          color: '#fff4d0',
-          isCrit: false,
-          actor: payload.actor || '',
+        let impactPromise = null;
+        let impactResult = null;
+
+        await this.player.playAttackLunge(this.boss.getCenter().x, () => {
+          impactPromise = this.vfx.playAttackVfx(cosmeticId, { isCrit: false });
+          this.boss.hitFlash(70);
+          this.boss.knockback();
+          const bossHead = this.boss.getHead();
+          this.vfx.spawnDamageNumber({
+            x: bossHead.x + Phaser.Math.FloatBetween(-18, 18),
+            y: bossHead.y,
+            text: `-${damage}`,
+            color: '#fff4d0',
+            isCrit: false,
+            actor: payload.actor || '',
+          });
+          impactResult = this.onImpact?.({ ...payload, type: 'hit', damage, cosmetic: cosmeticId });
         });
-        const result = this.onImpact?.({ ...payload, type: 'hit', damage, cosmetic: cosmeticId });
-        if (result?.shouldPhase2) {
+
+        if (impactPromise) await impactPromise;
+        if (impactResult?.shouldPhase2) {
           await this.boss.toPhase2();
           this.onPhaseChange?.(2);
-        } else if (result?.shouldKill) {
+        } else if (impactResult?.shouldKill) {
           this.onDeath?.();
           await this.boss.death();
         }
@@ -627,22 +677,30 @@ export class ArenaStage extends Phaser.Scene {
 
       case 'crit': {
         const damage = payload.damage ?? DEFAULT_VALUES.crit;
-        await this.vfx.playAttackVfx(cosmeticId, { isCrit: true });
-        this.boss.hitFlash(95);
-        this.boss.knockback();
-        this.vfx.spawnDamageNumber({
-          x: head.x + Phaser.Math.FloatBetween(-16, 16),
-          y: head.y - 8,
-          text: `${damage}!`,
-          color: '#ffd24c',
-          isCrit: true,
-          actor: payload.actor || '',
+        let impactPromise = null;
+        let impactResult = null;
+
+        await this.player.playAttackLunge(this.boss.getCenter().x, () => {
+          impactPromise = this.vfx.playAttackVfx(cosmeticId, { isCrit: true });
+          this.boss.hitFlash(95);
+          this.boss.knockback();
+          const bossHead = this.boss.getHead();
+          this.vfx.spawnDamageNumber({
+            x: bossHead.x + Phaser.Math.FloatBetween(-16, 16),
+            y: bossHead.y - 8,
+            text: `${damage}!`,
+            color: '#ffd24c',
+            isCrit: true,
+            actor: payload.actor || '',
+          });
+          impactResult = this.onImpact?.({ ...payload, type: 'crit', damage, cosmetic: cosmeticId });
         });
-        const result = this.onImpact?.({ ...payload, type: 'crit', damage, cosmetic: cosmeticId });
-        if (result?.shouldPhase2) {
+
+        if (impactPromise) await impactPromise;
+        if (impactResult?.shouldPhase2) {
           await this.boss.toPhase2();
           this.onPhaseChange?.(2);
-        } else if (result?.shouldKill) {
+        } else if (impactResult?.shouldKill) {
           this.onDeath?.();
           await this.boss.death();
         }
@@ -651,19 +709,47 @@ export class ArenaStage extends Phaser.Scene {
 
       case 'block': {
         const blocked = payload.damage ?? DEFAULT_VALUES.block;
-        const bounds = this.boss.getBounds();
-        this.vfx.spawnShieldDome(bounds.centerX, bounds.bottom);
-        this.boss.hitFlash(55);
-        this.shake(80, 0.0025);
-        this.vfx.spawnDamageNumber({
-          x: head.x,
-          y: head.y,
-          text: `BLOCKED ${blocked}`,
-          color: '#9ff4ff',
-          isCrit: false,
-          actor: payload.actor || '',
+        const heroCenter = this.player.getCenter();
+        const heroBounds = this.player.getBounds();
+        const heroHead = this.player.getHead();
+
+        this.player.playBlockStance();
+        this.vfx.spawnShieldDome(heroCenter.x, heroBounds.bottom);
+
+        await this.boss.playAttack(heroCenter.x, () => {
+          this.shake(140, 0.004);
+          this.vfx.spawnDamageNumber({
+            x: heroCenter.x,
+            y: heroHead.y,
+            text: `+${blocked} BLOCK`,
+            color: '#9fe6ff',
+            isCrit: false,
+            actor: payload.actor || '',
+          });
+          this.onImpact?.({ ...payload, type: 'block', damage: blocked, cosmetic: cosmeticId });
         });
-        this.onImpact?.({ ...payload, type: 'block', damage: blocked, cosmetic: cosmeticId });
+        break;
+      }
+
+      case 'boss_attack': {
+        const damage = payload.damage ?? DEFAULT_VALUES.bossAttack;
+        const heroCenter = this.player.getCenter();
+        const heroHead = this.player.getHead();
+
+        await this.boss.playAttack(heroCenter.x, () => {
+          this.player.playHitRecoil();
+          this.shake(190, 0.007);
+          this.screenFlash(0xff6a2a, 0.22, 130);
+          this.vfx.spawnDamageNumber({
+            x: heroCenter.x,
+            y: heroHead.y,
+            text: `-${damage}`,
+            color: '#ff8a7a',
+            isCrit: false,
+            actor: 'GOLEM',
+          });
+          this.onImpact?.({ ...payload, type: 'boss_attack', damage, cosmetic: cosmeticId });
+        });
         break;
       }
 
@@ -752,6 +838,16 @@ export class ArenaStage extends Phaser.Scene {
     return this.activeCosmeticId;
   }
 
+  setEquipment(eq = {}) {
+    if (!eq || typeof eq !== 'object') return;
+    this._equipment = { ...this._equipment, ...eq };
+    this.player?.setEquipment(this._equipment);
+  }
+
+  getEquipment() {
+    return this.player ? this.player.getEquipment() : { ...this._equipment };
+  }
+
   getFps() {
     return Math.round(this._fps);
   }
@@ -790,6 +886,7 @@ export class ArenaStage extends Phaser.Scene {
     this.input.off(Phaser.Input.Events.POINTER_MOVE, this._onPointerMove);
     this._mql?.removeEventListener?.('change', this._onMotionChange);
 
+    this.player?.destroy();
     this.boss?.destroy();
     this.vfx?.destroy();
 

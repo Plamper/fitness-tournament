@@ -89,6 +89,21 @@ export function mountDevPanel() {
       }
     });
 
+    const cosmeticSelect = panel.querySelector('[data-arena-cosmetic]');
+    const syncCosmeticSelect = (eq) => {
+      if (!cosmeticSelect) return;
+      const next = eq?.cosmetic || window.ArenaStage?.getCosmetic?.();
+      if (next && cosmeticSelect.value !== next) {
+        cosmeticSelect.value = next;
+      }
+    };
+    syncCosmeticSelect();
+    const unsubEquip = window.ArenaStage?.onEquipChange?.(syncCosmeticSelect);
+
+    if (import.meta.hot && typeof unsubEquip === 'function') {
+      import.meta.hot.dispose(unsubEquip);
+    }
+
     const fpsEl = panel.querySelector('[data-arena-fps]');
     if (fpsEl) {
       const isVisible = () => {
