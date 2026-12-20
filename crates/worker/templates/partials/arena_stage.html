@@ -55,11 +55,20 @@
 
 <div class="arena-cta-bar">
   <button type="button"
-          class="btn arena-cta-btn"
+          class="btn arena-cta-btn arena-cta-btn--primary"
           data-drawer-open
           aria-controls="log-drawer"
           aria-expanded="false">
-    ⚔ ATTACK · LOG A SET
+    <img class="px-ui-icon" src="/assets/arena/ui_icon_sword.png" alt="">
+    <span>ATTACK &middot; LOG A SET</span>
+  </button>
+  <button type="button"
+          class="btn arena-cta-btn arena-cta-btn--secondary"
+          data-armory-open
+          aria-controls="armory-drawer"
+          aria-expanded="false">
+    <img class="px-ui-icon" src="/assets/arena/ui_icon_armor.png" alt="">
+    <span>ARMORY &middot; GEAR</span>
   </button>
 </div>
 
@@ -71,6 +80,7 @@
       <button type="button" class="btn btn-sm" data-arena-action="hit">Normal Hit</button>
       <button type="button" class="btn btn-sm" data-arena-action="crit">PR Crit</button>
       <button type="button" class="btn btn-sm btn-ghost" data-arena-action="block">Block Shield</button>
+      <button type="button" class="btn btn-sm btn-danger" data-arena-action="boss_attack">Boss Attack</button>
       <button type="button" class="btn btn-sm btn-ghost" data-arena-action="armor_break">Armor Break</button>
       <button type="button" class="btn btn-sm btn-danger" data-arena-action="phase2">Phase 2</button>
       <button type="button" class="btn btn-sm btn-danger" data-arena-action="kill">Kill Boss</button>
