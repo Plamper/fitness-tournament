@@ -53,8 +53,13 @@
             pkgs.binaryen
             pkgs.wrangler
             pkgs.sqlite
-            pkgs.python3
+            (pkgs.python3.withPackages (ps: [
+              ps.google-genai
+              ps.python-dotenv
+              ps.pillow
+            ]))
             pkgs.pkg-config
+            pkgs.nodejs
           ];
 
           RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
