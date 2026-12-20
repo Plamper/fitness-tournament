@@ -10,3 +10,6 @@ result*
 !.envrc
 !.env.example
 !.dev.vars.example
+assets/raw/
+arena/node_modules/
+public/assets/arena/
