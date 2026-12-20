@@ -682,7 +682,7 @@ async fn render_profile_detail(
 
     // Personal "Points per Rep" cheat sheet sorted descending
     let mut cheat_items: Vec<(f64, CheatSheetRow)> = scoring
-        .active_exercises()
+        .active_calisthenics_exercises()
         .into_iter()
         .map(|ex| {
             let bp = base_points.get(&ex.name).copied().unwrap_or(0.0);

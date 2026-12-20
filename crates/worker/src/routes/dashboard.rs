@@ -34,6 +34,7 @@ pub struct LogFormView {
     pub is_own_athlete: bool,
     pub selected_exercise: String,
     pub is_hang: bool,
+    pub is_machine: bool,
     pub sets: i64,
     pub reps: String,
     pub load_mode: String,
@@ -47,6 +48,7 @@ pub struct LogFormView {
     pub selected_modifiers: Vec<String>,
     pub core_exercises: Vec<String>,
     pub variation_exercises: Vec<String>,
+    pub machine_exercises: Vec<String>,
     pub modifiers: Vec<(String, String)>,
     pub today: String,
     pub target_date: String,
@@ -70,6 +72,9 @@ impl LogFormView {
 
 #[derive(Debug, Clone)]
 pub struct SetPreviewView {
+    pub is_machine: bool,
+    pub load_mult_fmt: String,
+    pub machine_missing_msg: Option<String>,
     pub eff_reps_fmt: String,
     pub per_set_fmt: String,
     pub total_pts_fmt: String,
@@ -360,6 +365,7 @@ fn build_log_form_view(
     scoring: &ScoringConfig,
 ) -> LogFormView {
     let is_hang = selected_exercise == "Hang (sec)";
+    let is_machine = scoring.is_machine_exercise(&selected_exercise);
     let pct_clean = added_load_pct.max(0.0);
     let bodyweight_kg = if is_own_athlete {
         saved_prefs
@@ -373,7 +379,13 @@ fn build_log_form_view(
     } else {
         None
     };
-    let load_mode = if pct_clean > 1e-6 && bodyweight_kg.is_none() && preferred_mode == Some("kg") {
+    let load_mode = if is_machine {
+        if pct_clean <= 1e-6 || bodyweight_kg.is_some() {
+            "kg"
+        } else {
+            "pct"
+        }
+    } else if pct_clean > 1e-6 && bodyweight_kg.is_none() && preferred_mode == Some("kg") {
         "pct"
     } else {
         normalize_load_mode(preferred_mode)
@@ -385,9 +397,25 @@ fn build_log_form_view(
 
     let pct_display = fmt_pct_display(pct_clean);
     let kg_display = fmt_num(added_load_kg);
-    let load_active = pct_clean > 1e-6;
+    let load_active = is_machine || pct_clean > 1e-6;
 
-    let (load_badge_label, load_computed_label) = if load_mode == "kg" {
+    let (load_badge_label, load_computed_label) = if is_machine && load_mode == "kg" {
+        if added_load_kg > 1e-6 {
+            if bodyweight_kg.is_some() {
+                (
+                    format!("Load: {kg_display} kg ({pct_display}%)"),
+                    format!("= {pct_display}% BW"),
+                )
+            } else {
+                (
+                    format!("Load: {kg_display} kg"),
+                    "Enter bodyweight".to_string(),
+                )
+            }
+        } else {
+            ("Load".to_string(), "Enter weight".to_string())
+        }
+    } else if load_mode == "kg" {
         if added_load_kg > 1e-6 {
             if bodyweight_kg.is_some() {
                 (
@@ -403,6 +431,8 @@ fn build_log_form_view(
         } else {
             ("+ Load".to_string(), "= 0% BW".to_string())
         }
+    } else if is_machine {
+        (format!("Load: {pct_display}%"), String::new())
     } else if load_active {
         (format!("Load: +{pct_display}%"), String::new())
     } else {
@@ -416,6 +446,7 @@ fn build_log_form_view(
         is_own_athlete,
         selected_exercise,
         is_hang,
+        is_machine,
         sets,
         reps,
         load_mode: load_mode.to_string(),
@@ -434,6 +465,11 @@ fn build_log_form_view(
             .collect(),
         variation_exercises: scoring
             .active_variation_exercises()
+            .into_iter()
+            .map(|e| e.name.clone())
+            .collect(),
+        machine_exercises: scoring
+            .active_machine_exercises()
             .into_iter()
             .map(|e| e.name.clone())
             .collect(),
@@ -463,6 +499,7 @@ async fn build_set_preview(
     sets: i64,
     reps: f64,
     load_pct_val: f64,
+    missing_bodyweight: bool,
     modifiers: &[String],
     athlete_maxes: &[AthleteMaxes],
     logs_for_target_opt: Option<&[ActivityLogRow]>,
@@ -470,17 +507,53 @@ async fn build_set_preview(
     today: &str,
     scoring: &ScoringConfig,
 ) -> Result<SetPreviewView> {
+    let is_machine = scoring.is_machine_exercise(exercise);
+    let machine_missing_msg = if is_machine {
+        if missing_bodyweight {
+            Some("Enter bodyweight (kg)".to_string())
+        } else if load_pct_val <= 1e-6 {
+            Some("Enter machine weight (> 0)".to_string())
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let clean_modifiers_owned;
+    let effective_modifiers = if is_machine {
+        clean_modifiers_owned = vec!["Standard".to_string()];
+        clean_modifiers_owned.as_slice()
+    } else {
+        modifiers
+    };
+
     let added_load_pct = load_pct_val.max(0.0) / 100.0;
-    let (eff_reps, per_set, total, high_rep_bonus) = compute_preview(
+    let breakdown = fitness_scoring::score_set(
+        scoring,
         athlete_id,
         exercise,
         reps,
-        sets,
-        modifiers,
+        effective_modifiers,
         added_load_pct,
         athlete_maxes,
-        scoring,
     );
+    let (eff_reps, per_set, total, high_rep_bonus) = if machine_missing_msg.is_some() {
+        (0.0, None, None, false)
+    } else {
+        let ps = breakdown.points;
+        let tot = ps.map(|p| p * (sets.max(1) as f64));
+        (
+            breakdown.effective_reps,
+            ps,
+            tot,
+            breakdown.high_rep_bonus_applied,
+        )
+    };
+    let load_mult_fmt = if machine_missing_msg.is_some() {
+        "—".to_string()
+    } else {
+        format!("{:.2}", breakdown.load_scaler)
+    };
 
     let is_retroactive_date = target_date < today;
     let snapshot_pts = if is_retroactive_date {
@@ -515,12 +588,12 @@ async fn build_set_preview(
     let already_goal_met = cur_today >= daily_goal;
     let proj_goal_met = proj_today >= daily_goal;
 
-    let reps_to_goal = if !already_goal_met {
+    let reps_to_goal = if !already_goal_met && machine_missing_msg.is_none() {
         reps_needed_for_points(
             scoring,
             athlete_id,
             exercise,
-            modifiers,
+            effective_modifiers,
             added_load_pct,
             daily_goal - cur_today,
             athlete_maxes,
@@ -537,7 +610,7 @@ async fn build_set_preview(
     let bonus_threshold = high_rep_bonus_threshold(
         scoring,
         exercise,
-        modifiers,
+        effective_modifiers,
         added_load_pct,
         athlete_base_max,
     );
@@ -564,6 +637,9 @@ async fn build_set_preview(
     };
 
     Ok(SetPreviewView {
+        is_machine,
+        load_mult_fmt,
+        machine_missing_msg,
         eff_reps_fmt: fmt_rounded(eff_reps * (sets as f64)),
         per_set_fmt: per_set.map(fmt_rounded).unwrap_or_else(|| "—".to_string()),
         total_pts_fmt: total.map(fmt_rounded).unwrap_or_else(|| "—".to_string()),
@@ -670,6 +746,7 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
         default_sets,
         default_reps_val,
         default_load_pct,
+        false,
         &default_mods,
         &athlete_maxes,
         None,
@@ -761,11 +838,56 @@ pub async fn get_log_form_partial(
     let (default_exercise, default_sets, default_reps, _, default_load_pct, default_mods) =
         resolve_log_form_defaults(last_set, &scoring);
 
-    let selected_exercise = params
+    let requested_mode = params.get("mode").map(String::as_str);
+    let requested_exercise = params
         .get("exercise")
-        .cloned()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or(default_exercise);
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
+
+    let (selected_exercise, added_load_pct, selected_modifiers) =
+        match (requested_exercise, requested_mode) {
+            (Some(ex), _) => {
+                let load =
+                    parse_nonneg_f64(params.get("added_load_pct")).unwrap_or(default_load_pct);
+                let mods = if scoring.is_machine_exercise(ex) {
+                    vec!["Standard".to_string()]
+                } else {
+                    params
+                        .get("modifiers")
+                        .map(|s| parse_modifiers(s))
+                        .unwrap_or(default_mods)
+                };
+                (ex.to_string(), load, mods)
+            }
+            (None, Some("machine")) => {
+                let ex = if scoring.is_machine_exercise(&default_exercise) {
+                    default_exercise
+                } else {
+                    scoring
+                        .default_machine_exercise_name()
+                        .unwrap_or_else(|| scoring.default_exercise_name())
+                        .to_string()
+                };
+                (ex, 0.0, vec!["Standard".to_string()])
+            }
+            (None, Some("calisthenics")) => {
+                let ex = if scoring.is_machine_exercise(&default_exercise) {
+                    scoring.default_exercise_name().to_string()
+                } else {
+                    default_exercise
+                };
+                (ex, 0.0, vec!["Standard".to_string()])
+            }
+            (None, _) => {
+                let load =
+                    parse_nonneg_f64(params.get("added_load_pct")).unwrap_or(default_load_pct);
+                let mods = params
+                    .get("modifiers")
+                    .map(|s| parse_modifiers(s))
+                    .unwrap_or(default_mods);
+                (default_exercise, load, mods)
+            }
+        };
     let sets = params
         .get("sets")
         .and_then(|s| s.parse::<i64>().ok())
@@ -776,11 +898,6 @@ pub async fn get_log_form_partial(
         .cloned()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or(default_reps);
-    let added_load_pct = parse_nonneg_f64(params.get("added_load_pct")).unwrap_or(default_load_pct);
-    let selected_modifiers = params
-        .get("modifiers")
-        .map(|s| parse_modifiers(s))
-        .unwrap_or(default_mods);
 
     let is_own_athlete = user.athlete.as_ref().map(|a| a.id) == Some(athlete_id);
     let saved_prefs = if is_own_athlete {
@@ -808,6 +925,7 @@ pub async fn get_log_form_partial(
         sets,
         reps_val,
         added_load_pct,
+        false,
         &selected_modifiers,
         &target_maxes,
         None,
@@ -903,9 +1021,9 @@ pub async fn post_preview(mut req: Request, db: &D1Database, user: &AuthUser) ->
         .and_then(|s| s.parse::<f64>().ok())
         .unwrap_or(0.0)
         .max(0.0);
-    let load_pct_val = match resolve_load_from_form(&form) {
-        ResolvedLoad::Pct(p) => p,
-        ResolvedLoad::MissingBodyweight => 0.0,
+    let (load_pct_val, missing_bodyweight) = match resolve_load_from_form(&form) {
+        ResolvedLoad::Pct(p) => (p, false),
+        ResolvedLoad::MissingBodyweight => (0.0, true),
     };
 
     let today = today_berlin();
@@ -926,6 +1044,7 @@ pub async fn post_preview(mut req: Request, db: &D1Database, user: &AuthUser) ->
         sets,
         reps,
         load_pct_val,
+        missing_bodyweight,
         &modifiers,
         &target_maxes,
         None,
@@ -966,6 +1085,12 @@ pub async fn post_log_set(
         .map(String::as_str)
         .unwrap_or_else(|| scoring.default_exercise_name())
         .trim();
+    let is_machine = scoring.is_machine_exercise(exercise);
+    let modifiers = if is_machine {
+        vec!["Standard".to_string()]
+    } else {
+        modifiers
+    };
     let sets: i64 = form
         .get("sets")
         .and_then(|s| s.parse().ok())
@@ -997,13 +1122,15 @@ pub async fn post_log_set(
             let data =
                 build_dashboard_data(db, &today, user.athlete.as_ref().map(|a| a.id), &scoring)
                     .await?;
+            let msg = if is_machine {
+                "Enter your bodyweight (kg) to calculate machine load."
+            } else {
+                "Enter your bodyweight (kg) in the Load picker to calculate added load."
+            };
             let tpl = DashboardBodyPartial {
                 daily_goal_fmt: fmt_rounded(scoring.settings.daily_goal_points),
                 data,
-                flash_msg: Some(
-                    "Enter your bodyweight (kg) in the Load picker to calculate added load."
-                        .to_string(),
-                ),
+                flash_msg: Some(msg.to_string()),
                 flash_kind: "error".to_string(),
                 pr_banner: None,
                 goal_celebration: None,
@@ -1013,13 +1140,32 @@ pub async fn post_log_set(
             return render_html(&tpl, 200);
         }
     };
+    if is_machine && added_load_pct_val <= 1e-6 {
+        let today = today_berlin();
+        let data =
+            build_dashboard_data(db, &today, user.athlete.as_ref().map(|a| a.id), &scoring).await?;
+        let tpl = DashboardBodyPartial {
+            daily_goal_fmt: fmt_rounded(scoring.settings.daily_goal_points),
+            data,
+            flash_msg: Some("Enter the machine weight (> 0) to log a machine set.".to_string()),
+            flash_kind: "error".to_string(),
+            pr_banner: None,
+            goal_celebration: None,
+            undo: None,
+            repeat: None,
+        };
+        return render_html(&tpl, 200);
+    }
     let added_load_pct: f64 = added_load_pct_val / 100.0;
 
     if user.athlete.as_ref().map(|a| a.id) == Some(athlete_id) {
-        let mode_update = form
-            .get("load_mode")
-            .map(String::as_str)
-            .filter(|m| *m == "kg" || *m == "pct");
+        let mode_update = if is_machine {
+            None
+        } else {
+            form.get("load_mode")
+                .map(String::as_str)
+                .filter(|m| *m == "kg" || *m == "pct")
+        };
         let bw_update = parse_positive_f64(form.get("bodyweight_kg"))
             .filter(|v| *v <= 1000.0)
             .map(Some);
@@ -1354,6 +1500,7 @@ pub async fn post_log_set(
         sets,
         reps,
         added_load_pct_val,
+        false,
         &modifiers,
         &target_maxes,
         Some(&post_logs),
@@ -1560,9 +1707,9 @@ pub async fn post_undo_sets(
         .and_then(|s| s.parse::<f64>().ok())
         .unwrap_or(10.0)
         .max(0.0);
-    let form_load = match resolve_load_from_form(&form) {
-        ResolvedLoad::Pct(p) => p,
-        ResolvedLoad::MissingBodyweight => 0.0,
+    let (form_load, form_missing_bw) = match resolve_load_from_form(&form) {
+        ResolvedLoad::Pct(p) => (p, false),
+        ResolvedLoad::MissingBodyweight => (0.0, true),
     };
     let (_, form_mods) = parse_form_pairs(&body);
 
@@ -1573,6 +1720,7 @@ pub async fn post_undo_sets(
         form_sets,
         form_reps,
         form_load,
+        form_missing_bw,
         &form_mods,
         &target_maxes,
         Some(&post_logs),
@@ -1741,6 +1889,29 @@ mod tests {
         assert!(!other_form.is_kg_mode());
         assert_eq!(other_form.bodyweight_kg_fmt, "");
         assert_eq!(other_form.load_badge_label, "Load: +250%");
+
+        // Machine mode forces load tray open, defaults to kg when bodyweight is known or load is 0,
+        // and omits the '+' prefix in machine load readouts.
+        let mach_form = build_log_form_view(
+            vec![],
+            1,
+            false,
+            true,
+            "Machine Legs".to_string(),
+            3,
+            "10".to_string(),
+            100.0,
+            Some(&prefs),
+            vec!["Standard".to_string()],
+            "2026-12-17".to_string(),
+            "2026-12-17".to_string(),
+            &scoring,
+        );
+        assert!(mach_form.is_machine);
+        assert!(mach_form.load_active);
+        assert!(mach_form.is_kg_mode());
+        assert_eq!(mach_form.load_computed_label, "= 100% BW");
+        assert_eq!(mach_form.machine_exercises.len(), 4);
 
         let repeat = RepeatPayload {
             athlete_id: 1,

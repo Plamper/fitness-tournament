@@ -1547,16 +1547,18 @@ pub fn compute_wrapped_data(
                     }
 
                     // Detect high-rep fatigue bonus via scoring crate (without duplicating math)
-                    let (no_bonus_eff, _, _, _, _, _) = compute_effective_reps(
-                        scoring,
-                        &log.item_name,
-                        log.reps,
-                        &mods,
-                        log.added_load_pct,
-                        None,
-                    );
-                    if no_bonus_eff > 0.0 && log.effective_reps > no_bonus_eff + 1e-2 {
-                        high_rep_bonuses += 1;
+                    if !scoring.is_machine_exercise(&log.item_name) {
+                        let (no_bonus_eff, _, _, _, _, _) = compute_effective_reps(
+                            scoring,
+                            &log.item_name,
+                            log.reps,
+                            &mods,
+                            log.added_load_pct,
+                            None,
+                        );
+                        if no_bonus_eff > 0.0 && log.effective_reps > no_bonus_eff + 1e-2 {
+                            high_rep_bonuses += 1;
+                        }
                     }
 
                     let cats = exercise_categories(scoring, &log.item_name);

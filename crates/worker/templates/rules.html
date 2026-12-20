@@ -30,6 +30,19 @@
     <li><strong>Added Load</strong>: <code>load_scaler = 1 + (added_load_pct_bw × {{ added_load_factor }})</code>.</li>
     <li><strong>High-Rep Effort Bonus</strong>: If a single set has at least <code>{{ high_rep_min_reps }}</code> reps AND reaches at least <code>{{ high_rep_min_pct }}%</code> of your scaled personal max ({{ cap_summary }}), reps are boosted by <code>1 + ((reps / scaled_max) × {{ high_rep_slope }} − {{ high_rep_offset }})</code>.</li>
   </ul>
+
+  <h2 class="section-title">3. Machine Exercises</h2>
+  <p>Toggle the <strong>Log a Set</strong> card to <strong>Machines</strong> to log gym machines and cables by movement category. Machine sets ignore calisthenics modifiers and the fatigue bonus, count toward the <strong>Full Body Athlete</strong> quest, and use a capped effort-and-load formula so beginners earn fair points at lighter weights:</p>
+  <p class="mono" style="padding: 0.65rem 0.9rem; background: var(--bg-code); border: 1px solid var(--border-subtle); border-radius: 6px;">
+    effort(r) = min(r, {{ machine_tier1_max }}) × {{ machine_tier1_pts }} + min(max(r − {{ machine_tier1_max }}, 0), {{ machine_tier2_max }} − {{ machine_tier1_max }}) × {{ machine_tier2_pts }}<br>
+    load_mult = 1 + {{ machine_load_slope }} × min((weight / BW) × √anchor_scaler, {{ machine_load_cap_bw }}) &nbsp;(max {{ machine_max_mult_fmt }}×)<br>
+    Points = effort(r) × load_mult &nbsp;(hard cap {{ machine_max_pts_fmt }} pts/set)
+  </p>
+  <ul>
+    {% for m in machine_categories %}
+    <li><strong>{{ m.name }}</strong> (anchor: <code>{{ m.anchor_exercise }}</code>, categories: <code>{{ m.categories_label }}</code>)</li>
+    {% endfor %}
+  </ul>
 </div>
 
 <figure class="table-card">

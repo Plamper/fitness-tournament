@@ -15,6 +15,12 @@ struct RuleExerciseRow {
     current_base_points: String,
 }
 
+struct RuleMachineRow {
+    name: String,
+    anchor_exercise: String,
+    categories_label: String,
+}
+
 #[derive(Template)]
 #[template(path = "rules.html")]
 struct RulesTemplate {
@@ -34,6 +40,15 @@ struct RulesTemplate {
     dynamic_core_count: usize,
     composite_summary: String,
     cap_summary: String,
+    machine_tier1_max: String,
+    machine_tier1_pts: String,
+    machine_tier2_max: String,
+    machine_tier2_pts: String,
+    machine_load_slope: String,
+    machine_load_cap_bw: String,
+    machine_max_pts_fmt: String,
+    machine_max_mult_fmt: String,
+    machine_categories: Vec<RuleMachineRow>,
     exercises: Vec<RuleExerciseRow>,
     modifiers: Vec<(String, String)>,
     matrix_athletes: Vec<String>,
@@ -123,6 +138,25 @@ pub async fn get_rules(db: &D1Database, user: &AuthUser) -> Result<Response> {
     };
 
     let s = &scoring.settings;
+    let machine_max_effort = s.machine_rep_tier1_max * s.machine_rep_tier1_pts
+        + (s.machine_rep_tier2_max - s.machine_rep_tier1_max).max(0.0) * s.machine_rep_tier2_pts;
+    let machine_max_mult = 1.0 + s.machine_load_slope * s.machine_load_cap_bw;
+    let machine_max_pts = machine_max_effort * machine_max_mult;
+    let machine_categories: Vec<RuleMachineRow> = scoring
+        .active_machine_exercises()
+        .into_iter()
+        .map(|m| RuleMachineRow {
+            name: m.name.clone(),
+            anchor_exercise: m.base_exercise.clone().unwrap_or_else(|| "—".to_string()),
+            categories_label: m
+                .categories
+                .iter()
+                .map(|c| c.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+        })
+        .collect();
+
     let nav = NavContext::load_for_user(db, user, "rules", Some(&scoring)).await?;
     let tpl = RulesTemplate {
         nav,
@@ -141,6 +175,15 @@ pub async fn get_rules(db: &D1Database, user: &AuthUser) -> Result<Response> {
         dynamic_core_count,
         composite_summary,
         cap_summary,
+        machine_tier1_max: fmt_num(s.machine_rep_tier1_max),
+        machine_tier1_pts: fmt_num(s.machine_rep_tier1_pts),
+        machine_tier2_max: fmt_num(s.machine_rep_tier2_max),
+        machine_tier2_pts: fmt_num(s.machine_rep_tier2_pts),
+        machine_load_slope: fmt_num(s.machine_load_slope),
+        machine_load_cap_bw: fmt_num(s.machine_load_cap_bw),
+        machine_max_pts_fmt: fmt_num(machine_max_pts),
+        machine_max_mult_fmt: fmt_num(machine_max_mult),
+        machine_categories,
         exercises,
         modifiers: active_mods
             .into_iter()

@@ -59,6 +59,30 @@
       <label for="s_vq_cnt">Daily Variable Quests</label>
       <input id="s_vq_cnt" name="daily_variable_quests_count" type="number" step="1" min="1" max="20" value="{{ settings.daily_variable_quests_count }}" required>
     </div>
+    <div class="field">
+      <label for="s_m_t1_max">Machine Tier 1 Max Reps</label>
+      <input id="s_m_t1_max" name="machine_rep_tier1_max" type="number" step="any" min="0" value="{{ settings.machine_rep_tier1_max }}" required>
+    </div>
+    <div class="field">
+      <label for="s_m_t1_pts">Machine Tier 1 Pts/Rep</label>
+      <input id="s_m_t1_pts" name="machine_rep_tier1_pts" type="number" step="any" min="0" value="{{ settings.machine_rep_tier1_pts }}" required>
+    </div>
+    <div class="field">
+      <label for="s_m_t2_max">Machine Tier 2 Max Reps</label>
+      <input id="s_m_t2_max" name="machine_rep_tier2_max" type="number" step="any" min="0" value="{{ settings.machine_rep_tier2_max }}" required>
+    </div>
+    <div class="field">
+      <label for="s_m_t2_pts">Machine Tier 2 Pts/Rep</label>
+      <input id="s_m_t2_pts" name="machine_rep_tier2_pts" type="number" step="any" min="0" value="{{ settings.machine_rep_tier2_pts }}" required>
+    </div>
+    <div class="field">
+      <label for="s_m_slope">Machine Load Slope</label>
+      <input id="s_m_slope" name="machine_load_slope" type="number" step="any" min="0" value="{{ settings.machine_load_slope }}" required>
+    </div>
+    <div class="field">
+      <label for="s_m_cap">Machine Load Cap (× BW)</label>
+      <input id="s_m_cap" name="machine_load_cap_bw" type="number" step="any" min="0" value="{{ settings.machine_load_cap_bw }}" required>
+    </div>
     <div class="field" style="align-self: end;">
       <button type="submit" class="btn">Save Parameters</button>
     </div>
@@ -304,6 +328,106 @@
       </div>
       <div class="field" style="align-self: end;">
         <button type="submit" class="btn">Add Variation</button>
+      </div>
+    </form>
+  </details>
+</figure>
+
+<figure class="table-card scoring-table">
+  <figcaption class="table-header">
+    <span>Machine Categories</span>
+    <span>{{ machine_exercises.len() }} total</span>
+  </figcaption>
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Anchor Core</th>
+          <th>Categories</th>
+          <th>Order</th>
+          <th>Status</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ex in machine_exercises %}
+        <tr>
+          <td>
+            <form id="mach-ex-{{ ex.id }}" method="post" action="/admin/scoring/exercises/{{ ex.id }}/update" style="display: contents;">
+              <input type="text" name="name" value="{{ ex.name }}" required aria-label="Name for {{ ex.name }}" style="min-width: 135px;">
+            </form>
+          </td>
+          <td>
+            <select form="mach-ex-{{ ex.id }}" name="base_exercise" aria-label="Anchor exercise for {{ ex.name }}">
+              {% for cname in core_names %}
+              <option value="{{ cname }}" {% if cname.as_str() == ex.base_exercise.as_str() %}selected{% endif %}>{{ cname }}</option>
+              {% endfor %}
+            </select>
+          </td>
+          <td>
+            <div class="cat-checks">
+              <label class="cat-check"><input form="mach-ex-{{ ex.id }}" type="checkbox" name="categories" value="push" {% if ex.has_push %}checked{% endif %}>Push</label>
+              <label class="cat-check"><input form="mach-ex-{{ ex.id }}" type="checkbox" name="categories" value="pull" {% if ex.has_pull %}checked{% endif %}>Pull</label>
+              <label class="cat-check"><input form="mach-ex-{{ ex.id }}" type="checkbox" name="categories" value="legs" {% if ex.has_legs %}checked{% endif %}>Legs</label>
+              <label class="cat-check"><input form="mach-ex-{{ ex.id }}" type="checkbox" name="categories" value="core" {% if ex.has_core %}checked{% endif %}>Core</label>
+            </div>
+          </td>
+          <td>
+            <input form="mach-ex-{{ ex.id }}" type="number" step="1" name="sort_order" value="{{ ex.sort_order }}" aria-label="Sort order for {{ ex.name }}" style="width: 60px;">
+          </td>
+          <td>
+            {% if ex.is_active %}<span class="badge badge-ok">active</span>{% else %}<span class="badge badge-danger">disabled</span>{% endif %}
+          </td>
+          <td class="num">
+            <div class="row-actions">
+              <button form="mach-ex-{{ ex.id }}" type="submit" class="btn btn-sm">Save</button>
+              <form method="post" action="/admin/scoring/exercises/{{ ex.id }}/toggle">
+                <button type="submit" class="btn btn-sm btn-ghost">Toggle</button>
+              </form>
+              {% if ex.can_delete %}
+              <form method="post" action="/admin/scoring/exercises/{{ ex.id }}/delete">
+                <button type="submit" class="btn btn-sm btn-danger">Del</button>
+              </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <details style="padding: 0.75rem 1rem; border-top: 1px solid var(--border-subtle);">
+    <summary style="cursor: pointer; font-size: 0.85rem; color: var(--fg-muted);">+ Add Machine Category</summary>
+    <form method="post" action="/admin/scoring/exercises" class="form-grid" style="margin-top: 0.75rem;">
+      <input type="hidden" name="kind" value="machine">
+      <div class="field">
+        <label for="nmch_name">Name</label>
+        <input id="nmch_name" name="name" type="text" required placeholder="e.g. Machine Shoulders">
+      </div>
+      <div class="field">
+        <label for="nmch_base">Anchor Core</label>
+        <select id="nmch_base" name="base_exercise">
+          {% for cname in core_names %}
+          <option value="{{ cname }}">{{ cname }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="nmch_order">Order</label>
+        <input id="nmch_order" name="sort_order" type="number" step="1" value="{{ next_machine_sort_order }}">
+      </div>
+      <div class="field">
+        <label>Categories</label>
+        <div class="cat-checks" style="padding-top: 0.35rem;">
+          <label class="cat-check"><input type="checkbox" name="categories" value="push">Push</label>
+          <label class="cat-check"><input type="checkbox" name="categories" value="pull">Pull</label>
+          <label class="cat-check"><input type="checkbox" name="categories" value="legs">Legs</label>
+          <label class="cat-check"><input type="checkbox" name="categories" value="core">Core</label>
+        </div>
+      </div>
+      <div class="field" style="align-self: end;">
+        <button type="submit" class="btn">Add Machine Category</button>
       </div>
     </form>
   </details>

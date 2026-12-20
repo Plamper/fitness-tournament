@@ -425,14 +425,22 @@
     return modeInput && modeInput.value === "kg" ? "kg" : "pct";
   }
 
+  function isMachineMode() {
+    var tray = document.getElementById("load-tray");
+    return Boolean(tray && tray.getAttribute("data-machine-mode") === "1");
+  }
+
   function saveLoadPrefs(params) {
     var tray = document.getElementById("load-tray");
     if (!tray || tray.getAttribute("data-is-own-athlete") !== "1") return;
     var body = new URLSearchParams();
-    if (params.load_mode) body.set("load_mode", params.load_mode);
+    if (params.load_mode && !isMachineMode()) {
+      body.set("load_mode", params.load_mode);
+    }
     if (Object.prototype.hasOwnProperty.call(params, "bodyweight_kg")) {
       body.set("bodyweight_kg", params.bodyweight_kg);
     }
+    if (!body.toString()) return;
     fetch("/partials/load-prefs", {
       method: "POST",
       credentials: "same-origin",
@@ -483,13 +491,17 @@
     }
 
     if (computedEl) {
+      var machineMode = isMachineMode();
       computedEl.hidden = mode !== "kg";
       if (mode === "kg") {
         if (kg > 0 && hasBw) {
-          computedEl.textContent = "= +" + pctStr + "% BW";
+          computedEl.textContent = (machineMode ? "= " : "= +") + pctStr + "% BW";
           computedEl.classList.remove("is-warn");
         } else if (kg > 0 && !hasBw) {
           computedEl.textContent = "Enter bodyweight";
+          computedEl.classList.add("is-warn");
+        } else if (machineMode) {
+          computedEl.textContent = "Enter weight";
           computedEl.classList.add("is-warn");
         } else {
           computedEl.textContent = "= 0% BW";

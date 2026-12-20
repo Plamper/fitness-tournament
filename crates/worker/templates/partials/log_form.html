@@ -1,3 +1,25 @@
+<div class="logger-card-header">
+  <div class="card-title">Log a Set</div>
+  {% if !form.machine_exercises.is_empty() %}
+  <div class="logger-mode-toggle" role="group" aria-label="Training mode">
+    <button type="button"
+            class="logger-mode-btn {% if !form.is_machine %}is-selected{% endif %}"
+            aria-pressed="{% if !form.is_machine %}true{% else %}false{% endif %}"
+            hx-get="/partials/log-form?mode=calisthenics"
+            hx-target="#log-set-form-wrap"
+            hx-swap="innerHTML"
+            hx-include="#athlete_id, #tournament_date, #reps, #sets">Calisthenics</button>
+    <button type="button"
+            class="logger-mode-btn {% if form.is_machine %}is-selected{% endif %}"
+            aria-pressed="{% if form.is_machine %}true{% else %}false{% endif %}"
+            hx-get="/partials/log-form?mode=machine"
+            hx-target="#log-set-form-wrap"
+            hx-swap="innerHTML"
+            hx-include="#athlete_id, #tournament_date, #reps, #sets">Machines</button>
+  </div>
+  {% endif %}
+</div>
+
 <form id="log-set-form"
       hx-post="/sets"
       hx-target="#dashboard-body"
@@ -8,9 +30,14 @@
       hx-disinherit="hx-indicator hx-disabled-elt hx-sync">
   <div class="logger-grid">
     <div class="field logger-exercise">
-      <label for="exercise">Exercise</label>
+      <label for="exercise">{% if form.is_machine %}Machine Category{% else %}Exercise{% endif %}</label>
       <select id="exercise" name="exercise"
               hx-post="/partials/preview" hx-trigger="change" hx-target="#set-preview" hx-include="closest form">
+        {% if form.is_machine %}
+          {% for ex in form.machine_exercises %}
+          <option value="{{ ex }}" {% if ex.as_str() == form.selected_exercise.as_str() %}selected{% endif %}>{{ ex }}</option>
+          {% endfor %}
+        {% else %}
         <optgroup label="Core Exercises">
           {% for ex in form.core_exercises %}
           <option value="{{ ex }}" {% if ex.as_str() == form.selected_exercise.as_str() %}selected{% endif %}>{{ ex }}</option>
@@ -21,6 +48,7 @@
           <option value="{{ ex }}" {% if ex.as_str() == form.selected_exercise.as_str() %}selected{% endif %}>{{ ex }}</option>
           {% endfor %}
         </optgroup>
+        {% endif %}
       </select>
     </div>
 
@@ -105,6 +133,7 @@
     </div>
   </div>
 
+  {% if !form.is_machine %}
   <div class="mod-pills" aria-label="Exercise Modifiers and Added Load">
     {% for (mod_name, mod_label) in form.modifiers %}
       {% if mod_name.as_str() != "Standard" %}
@@ -125,16 +154,18 @@
       <span data-load-badge>{{ form.load_badge_label }}</span>
     </button>
   </div>
+  {% endif %}
 
   <div id="load-tray"
-       class="load-tray"
+       class="load-tray {% if form.is_machine %}load-tray--machine{% endif %}"
        data-is-own-athlete="{% if form.is_own_athlete %}1{% else %}0{% endif %}"
+       data-machine-mode="{% if form.is_machine %}1{% else %}0{% endif %}"
        {% if !form.load_active %}hidden{% endif %}>
     <input type="hidden" id="load_mode" name="load_mode" value="{{ form.load_mode }}"
            hx-post="/partials/preview" hx-trigger="change" hx-target="#set-preview" hx-include="closest form">
 
     <div class="load-tray-header">
-      <div class="load-mode-toggle" role="group" aria-label="Added load input unit">
+      <div class="load-mode-toggle" role="group" aria-label="Load input unit">
         <button type="button"
                 class="load-mode-btn {% if !form.is_kg_mode() %}is-selected{% endif %}"
                 data-load-mode-btn="pct"
@@ -151,42 +182,51 @@
 
     <div class="load-tray-inline" data-load-panel="pct" {% if form.is_kg_mode() %}hidden{% endif %}>
       <div class="load-chips">
-        {% for pct in [0, 5, 10, 15, 20, 25] %}
-        <button type="button"
-                class="load-chip {% if form.is_pct_chip_selected(pct) %}is-selected{% endif %}"
-                data-set-target="#added_load_pct"
-                data-set-value="{{ pct }}">{% if *pct == 0 %}0%{% else %}+{{ pct }}%{% endif %}</button>
-        {% endfor %}
+        {% if form.is_machine %}
+          {% for pct in [25, 50, 75, 100, 125] %}
+          <button type="button"
+                  class="load-chip {% if form.is_pct_chip_selected(pct) %}is-selected{% endif %}"
+                  data-set-target="#added_load_pct"
+                  data-set-value="{{ pct }}">{{ pct }}%</button>
+          {% endfor %}
+        {% else %}
+          {% for pct in [0, 5, 10, 15, 20, 25] %}
+          <button type="button"
+                  class="load-chip {% if form.is_pct_chip_selected(pct) %}is-selected{% endif %}"
+                  data-set-target="#added_load_pct"
+                  data-set-value="{{ pct }}">{% if *pct == 0 %}0%{% else %}+{{ pct }}%{% endif %}</button>
+          {% endfor %}
+        {% endif %}
       </div>
       <div class="stepper-row stepper-row--load">
-        <button type="button" class="stepper-btn" data-step-target="#added_load_pct" data-step="-5" aria-label="Decrease load 5 percent">−5%</button>
+        <button type="button" class="stepper-btn" data-step-target="#added_load_pct" data-step="{% if form.is_machine %}-10{% else %}-5{% endif %}" aria-label="Decrease load">−{% if form.is_machine %}10{% else %}5{% endif %}%</button>
         <input id="added_load_pct" name="added_load_pct" type="number" inputmode="decimal" step="any" min="0" value="{{ form.added_load_pct_fmt }}"
                class="stepper-input stepper-input--compact"
-               aria-label="Added load percent of bodyweight"
+               aria-label="Load percent of bodyweight"
                hx-post="/partials/preview" hx-trigger="input changed delay:150ms" hx-target="#set-preview" hx-include="closest form">
-        <button type="button" class="stepper-btn" data-step-target="#added_load_pct" data-step="5" aria-label="Increase load 5 percent">+5%</button>
+        <button type="button" class="stepper-btn" data-step-target="#added_load_pct" data-step="{% if form.is_machine %}10{% else %}5{% endif %}" aria-label="Increase load">+{% if form.is_machine %}10{% else %}5{% endif %}%</button>
       </div>
     </div>
 
     <div class="load-kg-grid" data-load-panel="kg" {% if !form.is_kg_mode() %}hidden{% endif %}>
       <div class="field load-kg-field">
-        <label for="added_load_kg">Added weight (kg)</label>
+        <label for="added_load_kg">{% if form.is_machine %}Machine weight (kg){% else %}Added weight (kg){% endif %}</label>
         <div class="stepper-row stepper-row--kg">
           <button type="button" class="stepper-btn stepper-btn--big"
                   data-step-target="#added_load_kg" data-step="-5"
-                  aria-label="Decrease added weight 5 kg">−5</button>
+                  aria-label="Decrease weight 5 kg">−5</button>
           <button type="button" class="stepper-btn"
-                  data-step-target="#added_load_kg" data-step="-0.5"
-                  aria-label="Decrease added weight 0.5 kg">−0.5</button>
+                  data-step-target="#added_load_kg" data-step="{% if form.is_machine %}-2.5{% else %}-0.5{% endif %}"
+                  aria-label="Decrease weight">−{% if form.is_machine %}2.5{% else %}0.5{% endif %}</button>
           <input id="added_load_kg" name="added_load_kg" type="number" inputmode="decimal" step="any" min="0" value="{{ form.added_load_kg_fmt }}"
                  class="stepper-input stepper-input--compact"
                  hx-post="/partials/preview" hx-trigger="input changed delay:150ms" hx-target="#set-preview" hx-include="closest form">
           <button type="button" class="stepper-btn"
-                  data-step-target="#added_load_kg" data-step="0.5"
-                  aria-label="Increase added weight 0.5 kg">+0.5</button>
+                  data-step-target="#added_load_kg" data-step="{% if form.is_machine %}2.5{% else %}0.5{% endif %}"
+                  aria-label="Increase weight">+{% if form.is_machine %}2.5{% else %}0.5{% endif %}</button>
           <button type="button" class="stepper-btn stepper-btn--big"
                   data-step-target="#added_load_kg" data-step="5"
-                  aria-label="Increase added weight 5 kg">+5</button>
+                  aria-label="Increase weight 5 kg">+5</button>
         </div>
       </div>
 
@@ -220,6 +260,6 @@
            hx-post="/partials/preview" hx-trigger="change" hx-target="#set-preview" hx-include="closest form">
   </div>
   {% else %}
-  <input type="hidden" name="athlete_id" value="{{ form.default_athlete_id }}">
+  <input type="hidden" id="athlete_id" name="athlete_id" value="{{ form.default_athlete_id }}">
   {% endif %}
 </form>

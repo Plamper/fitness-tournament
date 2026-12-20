@@ -13,6 +13,31 @@ pub const DEFAULT_CHALLENGE_BASE_POINTS: f64 = 100.0;
 pub const DEFAULT_CHALLENGE_STEP_DAYS: i64 = 10;
 pub const DEFAULT_CHALLENGE_STEP_POINTS: f64 = 50.0;
 pub const DEFAULT_DAILY_VARIABLE_QUESTS_COUNT: usize = 4;
+pub const DEFAULT_MACHINE_REP_TIER1_MAX: f64 = 5.0;
+pub const DEFAULT_MACHINE_REP_TIER1_PTS: f64 = 3.0;
+pub const DEFAULT_MACHINE_REP_TIER2_MAX: f64 = 15.0;
+pub const DEFAULT_MACHINE_REP_TIER2_PTS: f64 = 0.8;
+pub const DEFAULT_MACHINE_LOAD_SLOPE: f64 = 0.8;
+pub const DEFAULT_MACHINE_LOAD_CAP_BW: f64 = 1.25;
+
+fn default_machine_rep_tier1_max() -> f64 {
+    DEFAULT_MACHINE_REP_TIER1_MAX
+}
+fn default_machine_rep_tier1_pts() -> f64 {
+    DEFAULT_MACHINE_REP_TIER1_PTS
+}
+fn default_machine_rep_tier2_max() -> f64 {
+    DEFAULT_MACHINE_REP_TIER2_MAX
+}
+fn default_machine_rep_tier2_pts() -> f64 {
+    DEFAULT_MACHINE_REP_TIER2_PTS
+}
+fn default_machine_load_slope() -> f64 {
+    DEFAULT_MACHINE_LOAD_SLOPE
+}
+fn default_machine_load_cap_bw() -> f64 {
+    DEFAULT_MACHINE_LOAD_CAP_BW
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScoringSettings {
@@ -27,6 +52,18 @@ pub struct ScoringSettings {
     pub challenge_step_days: i64,
     pub challenge_step_points: f64,
     pub daily_variable_quests_count: usize,
+    #[serde(default = "default_machine_rep_tier1_max")]
+    pub machine_rep_tier1_max: f64,
+    #[serde(default = "default_machine_rep_tier1_pts")]
+    pub machine_rep_tier1_pts: f64,
+    #[serde(default = "default_machine_rep_tier2_max")]
+    pub machine_rep_tier2_max: f64,
+    #[serde(default = "default_machine_rep_tier2_pts")]
+    pub machine_rep_tier2_pts: f64,
+    #[serde(default = "default_machine_load_slope")]
+    pub machine_load_slope: f64,
+    #[serde(default = "default_machine_load_cap_bw")]
+    pub machine_load_cap_bw: f64,
 }
 
 impl Default for ScoringSettings {
@@ -43,6 +80,12 @@ impl Default for ScoringSettings {
             challenge_step_days: DEFAULT_CHALLENGE_STEP_DAYS,
             challenge_step_points: DEFAULT_CHALLENGE_STEP_POINTS,
             daily_variable_quests_count: DEFAULT_DAILY_VARIABLE_QUESTS_COUNT,
+            machine_rep_tier1_max: DEFAULT_MACHINE_REP_TIER1_MAX,
+            machine_rep_tier1_pts: DEFAULT_MACHINE_REP_TIER1_PTS,
+            machine_rep_tier2_max: DEFAULT_MACHINE_REP_TIER2_MAX,
+            machine_rep_tier2_pts: DEFAULT_MACHINE_REP_TIER2_PTS,
+            machine_load_slope: DEFAULT_MACHINE_LOAD_SLOPE,
+            machine_load_cap_bw: DEFAULT_MACHINE_LOAD_CAP_BW,
         }
     }
 }
@@ -52,6 +95,7 @@ impl Default for ScoringSettings {
 pub enum ExerciseKind {
     Core,
     Variation,
+    Machine,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -373,6 +417,62 @@ impl Default for ScoringConfig {
                 &[MovementCategory::Pull],
                 20,
             ),
+            ExerciseConfig {
+                id: 19,
+                name: "Machine Push".to_string(),
+                kind: ExerciseKind::Machine,
+                base_points_mode: BasePointsMode::Fixed,
+                fixed_base_points: Some(1.0),
+                base_exercise: Some("Push-ups".to_string()),
+                variation_scaler: 1.0,
+                secondary_base_exercise: None,
+                secondary_weight: None,
+                categories: vec![MovementCategory::Push],
+                sort_order: 31,
+                is_active: true,
+            },
+            ExerciseConfig {
+                id: 20,
+                name: "Machine Pull".to_string(),
+                kind: ExerciseKind::Machine,
+                base_points_mode: BasePointsMode::Fixed,
+                fixed_base_points: Some(1.0),
+                base_exercise: Some("Pull-ups".to_string()),
+                variation_scaler: 1.0,
+                secondary_base_exercise: None,
+                secondary_weight: None,
+                categories: vec![MovementCategory::Pull],
+                sort_order: 32,
+                is_active: true,
+            },
+            ExerciseConfig {
+                id: 21,
+                name: "Machine Legs".to_string(),
+                kind: ExerciseKind::Machine,
+                base_points_mode: BasePointsMode::Fixed,
+                fixed_base_points: Some(1.0),
+                base_exercise: Some("Squats".to_string()),
+                variation_scaler: 1.0,
+                secondary_base_exercise: None,
+                secondary_weight: None,
+                categories: vec![MovementCategory::Legs],
+                sort_order: 33,
+                is_active: true,
+            },
+            ExerciseConfig {
+                id: 22,
+                name: "Machine Core".to_string(),
+                kind: ExerciseKind::Machine,
+                base_points_mode: BasePointsMode::Fixed,
+                fixed_base_points: Some(1.0),
+                base_exercise: Some("Knee Raises".to_string()),
+                variation_scaler: 1.0,
+                secondary_base_exercise: None,
+                secondary_weight: None,
+                categories: vec![MovementCategory::Core],
+                sort_order: 34,
+                is_active: true,
+            },
         ];
 
         let modifiers = vec![
@@ -457,9 +557,25 @@ impl ScoringConfig {
         out
     }
 
-    pub fn active_exercises(&self) -> Vec<&ExerciseConfig> {
+    pub fn active_machine_exercises(&self) -> Vec<&ExerciseConfig> {
+        let mut out: Vec<&ExerciseConfig> = self
+            .exercises
+            .iter()
+            .filter(|e| e.is_active && e.kind == ExerciseKind::Machine)
+            .collect();
+        out.sort_by_key(|e| (e.sort_order, e.id));
+        out
+    }
+
+    pub fn active_calisthenics_exercises(&self) -> Vec<&ExerciseConfig> {
         let mut out = self.active_core_exercises();
         out.extend(self.active_variation_exercises());
+        out
+    }
+
+    pub fn active_exercises(&self) -> Vec<&ExerciseConfig> {
+        let mut out = self.active_calisthenics_exercises();
+        out.extend(self.active_machine_exercises());
         out
     }
 
@@ -477,6 +593,19 @@ impl ScoringConfig {
         self.find_exercise(name)
             .map(|e| e.kind == ExerciseKind::Core)
             .unwrap_or(false)
+    }
+
+    pub fn is_machine_exercise(&self, name: &str) -> bool {
+        self.find_exercise(name)
+            .map(|e| e.kind == ExerciseKind::Machine)
+            .unwrap_or(false)
+    }
+
+    pub fn default_machine_exercise_name(&self) -> Option<&str> {
+        self.active_machine_exercises()
+            .into_iter()
+            .next()
+            .map(|e| e.name.as_str())
     }
 
     pub fn find_modifier(&self, raw: &str) -> Option<&ModifierConfig> {
@@ -575,6 +704,10 @@ pub fn resolve_exercise_spec<'a>(config: &'a ScoringConfig, exercise: &str) -> (
             ExerciseKind::Variation => {
                 let base = ex.base_exercise.as_deref().unwrap_or("Unknown");
                 (base, ex.variation_scaler)
+            }
+            ExerciseKind::Machine => {
+                let base = ex.base_exercise.as_deref().unwrap_or("Unknown");
+                (base, 1.0)
             }
         }
     } else {
@@ -705,6 +838,15 @@ pub fn compute_base_points(
         result.insert(ex.name.clone(), val);
     }
 
+    // 4. Machine exercises store final computed points directly in effective_reps.
+    for ex in config
+        .exercises
+        .iter()
+        .filter(|e| e.kind == ExerciseKind::Machine)
+    {
+        result.insert(ex.name.clone(), 1.0);
+    }
+
     result
 }
 
@@ -775,9 +917,90 @@ pub fn compute_personal_scalers(
             };
             scalers.insert((athlete.athlete_id, ex.name.clone()), scaler);
         }
+
+        // Machine exercises apply their anchor scaler inside compute_machine_set_points,
+        // so the top-level personal_scaler stays 1.0.
+        for ex in config
+            .exercises
+            .iter()
+            .filter(|e| e.kind == ExerciseKind::Machine)
+        {
+            scalers.insert((athlete.athlete_id, ex.name.clone()), Some(1.0));
+        }
     }
 
     scalers
+}
+
+/// Resolve the anchor core exercise personal scaler for a machine exercise.
+///
+/// Falls back to the athlete's average positive core personal scaler, then `1.0`
+/// if no core maxes are set yet.
+pub fn machine_anchor_personal_scaler(
+    config: &ScoringConfig,
+    athlete_id: i64,
+    exercise: &str,
+    athletes: &[AthleteMaxes],
+) -> f64 {
+    let scalers = compute_personal_scalers(config, athletes);
+    let anchor = config
+        .find_exercise(exercise)
+        .and_then(|e| e.base_exercise.as_deref());
+    if let Some(anchor_name) = anchor {
+        if let Some(ps) = scalers
+            .get(&(athlete_id, anchor_name.to_string()))
+            .copied()
+            .flatten()
+        {
+            if ps.is_finite() && ps > 0.0 {
+                return ps;
+            }
+        }
+    }
+
+    let mut sum = 0.0;
+    let mut count = 0usize;
+    for ex in config
+        .exercises
+        .iter()
+        .filter(|e| e.kind == ExerciseKind::Core)
+    {
+        if let Some(ps) = scalers
+            .get(&(athlete_id, ex.name.clone()))
+            .copied()
+            .flatten()
+        {
+            if ps.is_finite() && ps > 0.0 {
+                sum += ps;
+                count += 1;
+            }
+        }
+    }
+    if count > 0 {
+        sum / (count as f64)
+    } else {
+        1.0
+    }
+}
+
+/// Hybrid A2 scoring for a single machine set.
+///
+/// Returns `(points, load_multiplier)`.
+pub fn compute_machine_set_points(
+    settings: &ScoringSettings,
+    reps: f64,
+    load_pct_bw: f64,
+    anchor_personal_scaler: f64,
+) -> (f64, f64) {
+    let r = reps.max(0.0);
+    let t1 = settings.machine_rep_tier1_max.max(0.0);
+    let t2 = settings.machine_rep_tier2_max.max(t1);
+    let effort = r.min(t1) * settings.machine_rep_tier1_pts
+        + (r - t1).max(0.0).min(t2 - t1) * settings.machine_rep_tier2_pts;
+    let eff_load = (load_pct_bw.max(0.0) * anchor_personal_scaler.max(1.0).sqrt())
+        .min(settings.machine_load_cap_bw.max(0.0));
+    let load_mult = 1.0 + settings.machine_load_slope.max(0.0) * eff_load;
+    (effort * load_mult, load_mult)
 }
 
 /// Compute Effective Reps for a single logged set (port of `Logs!G`).
@@ -860,6 +1083,24 @@ pub fn score_set(
     athletes: &[AthleteMaxes],
 ) -> SetScoreBreakdown {
     let (base_exercise, _) = resolve_exercise_spec(config, exercise);
+    if config.is_machine_exercise(exercise) {
+        let anchor_ps = machine_anchor_personal_scaler(config, athlete_id, exercise, athletes);
+        let (pts, load_mult) =
+            compute_machine_set_points(&config.settings, reps, added_load_pct_bw, anchor_ps);
+        return SetScoreBreakdown {
+            base_exercise: base_exercise.to_string(),
+            variation_scaler: 1.0,
+            modifier_multiplier: 1.0,
+            load_scaler: load_mult,
+            scaled_max: 0.0,
+            high_rep_bonus_applied: false,
+            effective_reps: pts,
+            base_points: 1.0,
+            personal_scaler: Some(1.0),
+            points: Some(pts),
+        };
+    }
+
     let athlete_base_max = athletes
         .iter()
         .find(|a| a.athlete_id == athlete_id)
@@ -988,6 +1229,9 @@ pub fn high_rep_bonus_threshold(
     added_load_pct_bw: f64,
     athlete_base_max: Option<f64>,
 ) -> Option<u32> {
+    if config.is_machine_exercise(exercise) {
+        return None;
+    }
     let (_, _, _, _, scaled_max, _) = compute_effective_reps(
         config,
         exercise,
@@ -1018,7 +1262,12 @@ pub fn reps_needed_for_points(
     if target_points <= 0.0 {
         return Some(0);
     }
-    for r in 1..=2000 {
+    let max_reps = if config.is_machine_exercise(exercise) {
+        (config.settings.machine_rep_tier2_max.ceil() as u32).max(1)
+    } else {
+        2000
+    };
+    for r in 1..=max_reps {
         let b = score_set(
             config,
             athlete_id,
@@ -1771,6 +2020,143 @@ mod tests {
         assert_eq!(
             reps_needed_for_points(&cfg, 1, "Squats", &[], 0.0, 1e9, &athletes),
             None
+        );
+    }
+
+    #[test]
+    fn test_machine_hybrid_a2_workouts_and_invariants() {
+        let cfg = ScoringConfig::default();
+        let athletes = fixture_athletes();
+        let bw = 80.0;
+
+        let score_m = |aid: i64, ex: &str, reps: f64, kg: f64| -> SetScoreBreakdown {
+            score_set(
+                &cfg,
+                aid,
+                ex,
+                reps,
+                &["Explosive".to_string(), "Unilateral".to_string()], // ignored for machines
+                kg / bw,
+                &athletes,
+            )
+        };
+
+        // Felix P = athlete_id 4 (Push 58, Pull 19, Squats 200, Knee Raises 34)
+        let w1_sets: Vec<(&str, f64, f64)> = vec![
+            ("Machine Legs", 15.0, 90.0),
+            ("Machine Legs", 10.0, 140.0),
+            ("Machine Legs", 10.0, 160.0),
+            ("Machine Legs", 7.0, 160.0),
+            ("Machine Legs", 10.0, 70.0),
+            ("Machine Legs", 10.0, 80.0),
+            ("Machine Legs", 10.0, 80.0),
+            ("Machine Legs", 10.0, 90.0),
+            ("Machine Legs", 8.0, 90.0),
+            ("Machine Legs", 7.0, 90.0),
+            ("Machine Legs", 10.0, 70.0),
+            ("Machine Legs", 10.0, 70.0),
+            ("Machine Legs", 8.0, 70.0),
+            ("Machine Legs", 12.0, 165.0),
+            ("Machine Legs", 12.0, 165.0),
+            ("Machine Legs", 12.0, 165.0),
+        ];
+        let w1_total: f64 = w1_sets
+            .iter()
+            .map(|(ex, r, kg)| score_m(4, ex, *r, *kg).points.unwrap())
+            .sum();
+        assert!((w1_total - 572.1).abs() < 0.2, "got {w1_total}");
+
+        let w2_sets: Vec<(&str, f64, f64)> = vec![
+            ("Machine Pull", 10.0, 90.0),
+            ("Machine Pull", 7.0, 105.0),
+            ("Machine Pull", 9.0, 95.0),
+            ("Machine Core", 10.0, 35.0),
+            ("Machine Core", 10.0, 35.0),
+            ("Machine Core", 10.0, 35.0),
+            ("Machine Push", 15.0, 12.5),
+        ];
+        let w2_total: f64 = w2_sets
+            .iter()
+            .map(|(ex, r, kg)| score_m(4, ex, *r, *kg).points.unwrap())
+            .sum();
+        assert!((w2_total - 217.1).abs() < 0.2, "got {w2_total}");
+
+        let w3_sets: Vec<(&str, f64, f64)> = vec![
+            ("Machine Push", 9.0, 75.0),
+            ("Machine Push", 6.0, 85.0),
+            ("Machine Push", 6.0, 80.0),
+            ("Machine Push", 9.0, 90.0),
+            ("Machine Push", 6.0, 100.0),
+            ("Machine Push", 6.0, 95.0),
+            ("Machine Legs", 12.0, 165.0),
+            ("Machine Legs", 12.0, 165.0),
+            ("Machine Legs", 12.0, 165.0),
+            ("Machine Core", 15.0, 86.5),
+            ("Machine Core", 15.0, 86.5),
+            ("Machine Core", 15.0, 86.5),
+        ];
+        let w3_total: f64 = w3_sets
+            .iter()
+            .map(|(ex, r, kg)| score_m(4, ex, *r, *kg).points.unwrap())
+            .sum();
+        assert!((w3_total - 450.5).abs() < 0.2, "got {w3_total}");
+
+        // Beginner vs strong parity: Paul (Pull-ups 4, ps=6.25 -> sqrt=2.5) at 40 kg vs Seb (ps=1.0) at 80 kg vs lazy 20 kg
+        let paul_40 = score_m(7, "Machine Pull", 10.0, 40.0);
+        let seb_80 = score_m(1, "Machine Pull", 10.0, 80.0);
+        let seb_20 = score_m(1, "Machine Pull", 10.0, 20.0);
+        assert!((paul_40.points.unwrap() - 38.0).abs() < 1e-6);
+        assert!((seb_80.points.unwrap() - 34.2).abs() < 1e-6);
+        assert!((seb_20.points.unwrap() - 22.8).abs() < 1e-6);
+        assert_eq!(paul_40.modifier_multiplier, 1.0);
+        assert!(!paul_40.high_rep_bonus_applied);
+        assert_eq!(paul_40.base_points, 1.0);
+        assert_eq!(paul_40.personal_scaler, Some(1.0));
+        assert_eq!(paul_40.effective_reps, paul_40.points.unwrap());
+
+        // 1-rep spam and 40-rep cap / 46.0 hard ceiling
+        let one_rep_seb = score_m(1, "Machine Legs", 1.0, 80.0);
+        let one_rep_felix = score_m(4, "Machine Legs", 1.0, 80.0);
+        assert!((one_rep_seb.points.unwrap() - 6.0).abs() < 1e-6);
+        assert!((one_rep_felix.points.unwrap() - 5.4).abs() < 1e-6);
+        let ego_40 = score_m(4, "Machine Legs", 40.0, 240.0);
+        assert!((ego_40.points.unwrap() - 46.0).abs() < 1e-6);
+
+        // No fatigue bonus threshold for machines; reps_needed caps at tier2_max
+        assert_eq!(
+            high_rep_bonus_threshold(&cfg, "Machine Legs", &[], 1.0, Some(200.0)),
+            None
+        );
+        assert_eq!(
+            reps_needed_for_points(&cfg, 4, "Machine Legs", &[], 1.0, 100.0, &athletes),
+            None
+        );
+        assert!(
+            reps_needed_for_points(&cfg, 4, "Machine Legs", &[], 1.0, 30.0, &athletes).is_some()
+        );
+
+        // Missing max fallbacks: Alex (id 9, all None -> 1.0) and Ecki (id 11, Knee Raises None -> avg core scaler)
+        let alex_m = score_m(9, "Machine Pull", 10.0, 80.0);
+        assert!((alex_m.points.unwrap() - 34.2).abs() < 1e-6);
+        let ecki_anchor = machine_anchor_personal_scaler(&cfg, 11, "Machine Core", &athletes);
+        assert!(ecki_anchor > 1.5);
+
+        // Movement categories count toward Full Body Athlete
+        assert_eq!(
+            exercise_categories(&cfg, "Machine Push"),
+            vec![MovementCategory::Push]
+        );
+        assert_eq!(
+            exercise_categories(&cfg, "Machine Pull"),
+            vec![MovementCategory::Pull]
+        );
+        assert_eq!(
+            exercise_categories(&cfg, "Machine Legs"),
+            vec![MovementCategory::Legs]
+        );
+        assert_eq!(
+            exercise_categories(&cfg, "Machine Core"),
+            vec![MovementCategory::Core]
         );
     }
 }
