@@ -78,7 +78,8 @@ export function createHud() {
       phase.textContent = state.dead ? 'DEFEATED' : state.phase >= 2 ? 'PHASE II' : 'PHASE I';
     }
     if (intent) {
-      intent.textContent = state.phase >= 2 ? 'ENRAGED' : INTENTS[state.intentIdx % INTENTS.length];
+      const label = intent.querySelector('span') || intent;
+      label.textContent = state.phase >= 2 ? 'ENRAGED' : INTENTS[state.intentIdx % INTENTS.length];
     }
   }
 

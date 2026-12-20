@@ -98,7 +98,7 @@ export function mountDevPanel() {
       const updateFps = () => {
         if (!isVisible()) return;
         const fps = window.ArenaStage?.getFps?.();
-        fpsEl.textContent = Number.isFinite(fps) ? `${Math.round(fps)} FPS` : '-- FPS';
+        fpsEl.textContent = Number.isFinite(fps) ? `${Math.round(fps)}` : '--';
       };
       updateFps();
       const timer = window.setInterval(updateFps, 500);

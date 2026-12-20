@@ -648,8 +648,8 @@
 .theme-pixel .arena-frame {
   position: relative;
   width: 100%;
-  height: clamp(240px, 42svh, 480px);
-  min-height: 240px;
+  height: clamp(260px, 46svh, 520px);
+  min-height: 260px;
   contain: layout paint;
   overflow: hidden;
   background: #0b0907 url(/assets/arena/arena_bg_colosseum.png) center bottom / cover no-repeat;
@@ -2016,7 +2016,7 @@
 /* ── Responsive Breakpoints ───────────────────────────────────────────────── */
 @media (min-width: 720px) {
   .theme-pixel .arena-dev-grid {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(7, minmax(0, 1fr));
   }
 }
 

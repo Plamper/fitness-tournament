@@ -370,14 +370,14 @@ export class ArenaStage extends Phaser.Scene {
     const bgDispW = bgNatW * coverScale;
     const bgDispH = bgNatH * coverScale;
     const bgX = W * 0.5;
-    const bgY = H + H * 0.04;
+    const bgY = H + Math.max(H * 0.04, (bgDispH - H) * 0.16);
 
     this.bgSharp.setPosition(bgX, bgY).setScale(coverScale);
     this.bgBlur.setPosition(bgX, bgY).setScale(coverScale);
 
     const bgLeft = bgX - bgDispW * 0.5;
     const bgTop = bgY - bgDispH;
-    const floorY = bgTop + bgDispH * FLOOR_Y_NORM;
+    const floorY = Math.min(H * 0.87, bgTop + bgDispH * FLOOR_Y_NORM);
 
     // Atmosphere layers
     this.mist.setPosition(W * 0.5, H * 0.5).setDisplaySize(W * 1.08, H * 1.08);
@@ -395,13 +395,14 @@ export class ArenaStage extends Phaser.Scene {
     this._dustBackZone.setTo(-padX, -padY, W + padX * 2, H + padY * 2);
     this._dustFrontZone.setTo(-padX, -padY, W + padX * 2, H + padY * 2);
 
-    // Boss crisp pixel sizing
+    // Boss crisp pixel sizing — leave clear headroom below the top HP bar
     const golemFrame = this.textures.getFrame('eisen_golem_p1');
     const golemNatW = golemFrame ? golemFrame.width : 96;
     const golemNatH = golemFrame ? golemFrame.height : 128;
 
-    let px = Math.max(1, Math.round((H * 0.50) / golemNatH));
-    while (px > 1 && golemNatW * px > W * 0.56) {
+    const targetRatio = W > H * 1.4 ? 0.54 : 0.50;
+    let px = Math.max(1, Math.round((H * targetRatio) / golemNatH));
+    while (px > 1 && (golemNatW * px > W * 0.58 || golemNatH * px > H * 0.60)) {
       px -= 1;
     }
 
