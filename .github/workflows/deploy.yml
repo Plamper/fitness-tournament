@@ -52,6 +52,9 @@ jobs:
       - name: Run workspace unit tests
         run: nix develop .#ci --command cargo test --workspace
 
+      - name: Build HD-2D Arena bundle
+        run: nix develop .#ci --command bash -c "cd arena && npm ci && npm run build"
+
       - name: Build Rust Worker WASM bundle
         run: nix develop .#ci --command worker-build --release crates/worker
 

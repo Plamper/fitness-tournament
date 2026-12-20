@@ -135,3 +135,14 @@ nix develop --command wrangler d1 migrations apply fitness-tournament --local
 nix develop --command wrangler d1 execute fitness-tournament --local --file=data/seed.sql
 nix develop --command wrangler dev --port 8787 --ip 127.0.0.1
 ```
+
+---
+
+## 7. HD-2D Boss Arena Prototype (`arena/`)
+
+- **Subproject & Build**: `arena/` is an isolated Vite + Phaser 4.3.0 ES module subproject (`arena/node_modules/`, `public/assets/arena/`, and `assets/raw/` are gitignored). Run `cd arena && npm run dev` for standalone preview (`http://localhost:5173/assets/arena/`) or `cd arena && npm run build` to emit `public/assets/arena/arena.js` and copy `assets/sprites/*.png`.
+- **CI Integration**: `flake.nix` includes `pkgs.nodejs` in `devShells.ci`, and `.github/workflows/deploy.yml` runs `cd arena && npm ci && npm run build` before `worker-build --release crates/worker`.
+- **Worker Allowlist**: `crates/worker/src/lib.rs` allows `/assets/arena/` as public static assets (the only Rust change for this prototype). No backend game logic, scoring changes, or D1 migrations exist.
+- **Homepage Scope & Theme**: `crates/worker/templates/dashboard.html` sets `body.theme-pixel` and loads `public/assets/css/arena-theme.css` (100% scoped to `.theme-pixel`). Other pages keep the existing Kanagawa design. On the homepage prototype, 0-radius stepped pixel corners intentionally override the default radius rule.
+- **Bottom Workout Drawer & HTMX Bridge**: `#arena-stage` is marked `hx-preserve="true"` above `#dashboard-body` so HTMX swaps never reset the WebGL context. The existing `#log-set-form-wrap` lives inside the slide-up `#log-drawer` bottom sheet (`data-drawer-open` / `data-drawer-close`). `arena/src/bridge.js` exposes `window.ArenaStage.triggerAction(payload)` and listens on `document.body` for `CustomEvent('arena:action')`; successful `#log-set-form` HTMX submissions close the drawer and dispatch a cosmetic `hit` event.
+- **Sprite Generation**: `scripts/generate_asset.py` supports `--aspect-ratio`, repeatable `--reference`, `--save-raw`, `--from-raw`, `--pixel-width`, `--colors`, `--soft-alpha`, `--no-despill`, and a fixed `--no-magenta` (skips chroma-keying). Validate transparent sprite edges with `scripts/check_sprite_edges.py`.

@@ -87,6 +87,7 @@
             pkgs.binaryen
             pkgs.wrangler
             pkgs.pkg-config
+            pkgs.nodejs
           ];
 
           WASM_BINDGEN_BIN = "${pkgs.wasm-bindgen-cli_0_2_130}/bin/wasm-bindgen";
