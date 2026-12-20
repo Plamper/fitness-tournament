@@ -265,9 +265,16 @@
               <span class="wr-pr-to">{{ imp_end_fmt }}</span>
               <span class="wr-pill wr-pill--ok">+{{ imp_pct_fmt }}%</span>
             </div>
-            <p class="wr-subcopy wr-anim" style="--d: 220ms">
-              +{{ imp_delta_fmt }} reps max gain · <strong>{{ pr_count }}</strong> new core PR{% if pr_count != 1 %}s{% endif %} logged in this period.
-            </p>
+            <div class="wr-stat-grid wr-anim" style="--d: 220ms">
+              <div class="wr-stat-box">
+                <span class="wr-stat-val wr-val-gold" data-countup="{{ pr_count }}">{{ pr_count }}</span>
+                <span class="wr-stat-lbl">New Core PR{% if pr_count != 1 %}s{% endif %} Logged</span>
+              </div>
+              <div class="wr-stat-box">
+                <span class="wr-stat-val wr-val-ok">+{{ imp_delta_fmt }}</span>
+                <span class="wr-stat-lbl">{% if imp_exercise == "Hang (sec)" %}Sec{% else %}Reps{% endif %} Max Gain</span>
+              </div>
+            </div>
             <div class="wr-chart-card wr-anim" style="--d: 300ms">
               <div class="wr-chart-head">
                 <span>{{ imp_exercise }} Max Trajectory</span>
