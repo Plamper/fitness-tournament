@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Arena Stage — Standalone Dev Preview</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Press+Start+2P&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="theme-pixel">
+    <!-- Mirrors crates/worker/templates/partials/arena_stage.html for standalone Vite dev preview -->
+    <main class="arena-preview-shell">
+      <section id="arena-stage" class="arena-stage" aria-label="Boss Arena Stage">
+        <div class="arena-frame">
+          <div id="arena-canvas" class="arena-canvas"></div>
+
+          <div class="arena-hud">
+            <div class="arena-hud-top">
+              <div class="boss-plate">
+                <div class="boss-plate-head">
+                  <span class="boss-name">IRON GOLEM</span>
+                  <span class="boss-phase" data-arena-phase>PHASE I</span>
+                  <span class="boss-intent" data-arena-intent>SLAM</span>
+                </div>
+
+                <div
+                  class="boss-hp"
+                  role="progressbar"
+                  aria-label="Boss HP"
+                  aria-valuemin="0"
+                  aria-valuemax="10000"
+                  aria-valuenow="10000"
+                >
+                  <div class="boss-hp-drain" data-arena-hp-drain style="width: 100%"></div>
+                  <div class="boss-hp-fill" data-arena-hp-fill style="width: 100%"></div>
+                  <span class="boss-hp-text" data-arena-hp-text>10,000 / 10,000</span>
+                </div>
+
+                <div class="boss-armor" data-arena-armor aria-label="Boss Armor">
+                  <span class="seg is-on"></span>
+                  <span class="seg is-on"></span>
+                  <span class="seg is-on"></span>
+                  <span class="seg is-on"></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="arena-ticker" data-arena-ticker hidden></div>
+            <div class="arena-banner" data-arena-banner hidden></div>
+          </div>
+        </div>
+
+        <div class="arena-loadout" aria-label="Strike Loadout">
+          <button type="button" class="loadout-card" data-arena-card="default_strike">
+            <span class="loadout-name">STRIKE</span>
+          </button>
+          <button type="button" class="loadout-card" data-arena-card="thunder_strike">
+            <span class="loadout-name">THUNDER</span>
+          </button>
+          <button type="button" class="loadout-card" data-arena-card="crimson_slash">
+            <span class="loadout-name">CRIMSON</span>
+          </button>
+          <button type="button" class="loadout-card" data-arena-card="frost_shatter">
+            <span class="loadout-name">FROST</span>
+          </button>
+        </div>
+
+        <details id="arena-dev-panel" class="px-panel arena-dev" open>
+          <summary>Arena Dev Controls</summary>
+          <div class="arena-dev-grid">
+            <div class="arena-dev-row">
+              <button type="button" data-arena-action="hit">Hit</button>
+              <button type="button" data-arena-action="crit">Crit</button>
+              <button type="button" data-arena-action="block">Block</button>
+              <button type="button" data-arena-action="armor_break">Break Armor</button>
+              <button type="button" data-arena-action="phase2">Phase 2</button>
+              <button type="button" data-arena-action="kill">Kill</button>
+              <button type="button" data-arena-action="reset">Reset</button>
+              <button type="button" data-arena-replay>Replay 3</button>
+            </div>
+
+            <div class="arena-dev-row">
+              <label for="arena-cosmetic-select">Cosmetic</label>
+              <select id="arena-cosmetic-select" data-arena-cosmetic>
+                <option value="default_strike">default_strike</option>
+                <option value="thunder_strike">thunder_strike</option>
+                <option value="crimson_slash">crimson_slash</option>
+                <option value="frost_shatter">frost_shatter</option>
+              </select>
+            </div>
+
+            <div class="arena-dev-row">
+              <label><input type="checkbox" data-arena-fx="bloom" checked /> Bloom</label>
+              <label><input type="checkbox" data-arena-fx="rays" checked /> Rays</label>
+              <label><input type="checkbox" data-arena-fx="tiltShift" checked /> Tilt-Shift</label>
+            </div>
+
+            <div class="arena-dev-row">
+              <span>DPR</span>
+              <button type="button" data-arena-res="1">1×</button>
+              <button type="button" data-arena-res="2">2×</button>
+              <span class="arena-dev-fps" data-arena-fps>-- FPS</span>
+            </div>
+          </div>
+        </details>
+      </section>
+    </main>
+
+    <script type="module" src="/src/dev-standalone.js"></script>
+  </body>
+</html>
