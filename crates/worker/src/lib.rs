@@ -222,6 +222,10 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
         (Method::Post, "/push/unsubscribe") => {
             routes::push::post_unsubscribe(req, &db, &user).await
         }
+        (Method::Post, p) if p.starts_with("/nudges/") => {
+            let target_id = p.trim_start_matches("/nudges/");
+            routes::push::post_peer_nudge(&env, &db, &user, target_id).await
+        }
 
         (Method::Get, "/admin") => routes::admin::get_admin(&req, &env, &db, &user).await,
         (Method::Get, "/admin/scoring") => {

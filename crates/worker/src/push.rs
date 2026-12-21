@@ -2,6 +2,8 @@ use crate::auth::env_str;
 use crate::db::{fmt_rounded, now_utc_iso, opt_str_js};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
+use chrono::{DateTime, Timelike, Utc};
+use chrono_tz::Europe::Berlin;
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -18,6 +20,8 @@ const MAX_QUEUE_BATCH_SIZE: usize = 100;
 const OVERTAKE_NOTIFICATION_TTL_SECS: u32 = 3 * 3600;
 pub const SNIPER_MAX_GAP_POINTS: f64 = 500.0;
 pub const SNIPER_NOTIFICATION_TTL_SECS: u32 = 30 * 60;
+pub const PEER_NUDGE_START_HOUR_BERLIN: u32 = 15;
+pub const PEER_NUDGE_NOTIFICATION_TTL_SECS: u32 = 4 * 3600;
 const SCORE_EPS: f64 = 1e-6;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 const RECORD_SIZE: u32 = 4096;
@@ -726,6 +730,88 @@ pub fn build_sniper_copy(
         tag: format!("ft-sniper-{tournament_date}-{}", target.athlete_id),
         urgency: "high",
         badge: (!goal_met).then_some(1),
+    }
+}
+
+pub fn is_peer_nudge_window(now_utc: DateTime<Utc>) -> bool {
+    now_utc.with_timezone(&Berlin).hour() >= PEER_NUDGE_START_HOUR_BERLIN
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeerNudgeState {
+    Hidden,
+    Ready,
+    AlreadyNudged,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn compute_peer_nudge_state(
+    is_today: bool,
+    is_window: bool,
+    sender_id: Option<i64>,
+    sender_goal_met: bool,
+    target_id: i64,
+    target_goal_met: bool,
+    target_streak: i64,
+    target_has_push: bool,
+    already_nudged: bool,
+) -> PeerNudgeState {
+    if !is_today
+        || !is_window
+        || target_goal_met
+        || target_streak <= 0
+        || sender_id == Some(target_id)
+    {
+        return PeerNudgeState::Hidden;
+    }
+    if already_nudged {
+        return PeerNudgeState::AlreadyNudged;
+    }
+    if sender_id.is_some() && sender_goal_met && target_has_push {
+        PeerNudgeState::Ready
+    } else {
+        PeerNudgeState::Hidden
+    }
+}
+
+const PEER_NUDGE_TEMPLATES: &[(&str, &str)] = &[
+    (
+        "{sender} nudged you!",
+        "Your {streak}-day streak needs {rem} more pts before midnight.",
+    ),
+    (
+        "Poke from {sender}: save your streak",
+        "Don't break a {streak}-day run — {rem} pts to go today.",
+    ),
+    (
+        "{sender} is calling you out",
+        "{rem} pts left before 00:00 to keep your {streak}-day streak alive.",
+    ),
+];
+
+pub fn build_peer_nudge_copy(
+    tournament_date: &str,
+    sender_name: &str,
+    target_id: i64,
+    target_points: f64,
+    daily_goal: f64,
+    target_streak: i64,
+) -> NotificationCopy {
+    let rem = fmt_rounded((daily_goal - target_points).max(1.0));
+    let idx = variant_index(tournament_date, target_id, 29, PEER_NUDGE_TEMPLATES.len());
+    let (title_tpl, body_tpl) = PEER_NUDGE_TEMPLATES[idx];
+    let fill = |tpl: &str| {
+        tpl.replace("{sender}", sender_name)
+            .replace("{streak}", &target_streak.to_string())
+            .replace("{rem}", &rem)
+    };
+    NotificationCopy {
+        title: fill(title_tpl),
+        body: fill(body_tpl),
+        url: "/".to_string(),
+        tag: format!("ft-nudge-{tournament_date}-{target_id}"),
+        urgency: "high",
+        badge: Some(1),
     }
 }
 
@@ -1599,5 +1685,67 @@ mod tests {
         let copy_done = build_sniper_copy("2026-12-21", &target, "Felix", true, None);
         assert!(!copy_done.body.contains("(~"));
         assert_eq!(copy_done.badge, None);
+    }
+
+    #[test]
+    fn test_is_peer_nudge_window_cet_and_cest() {
+        let dt = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc);
+        // CET (UTC+1): 15:00 Berlin = 14:00 UTC
+        assert!(!is_peer_nudge_window(dt("2026-12-21T13:59:59Z")));
+        assert!(is_peer_nudge_window(dt("2026-12-21T14:00:00Z")));
+        // CEST (UTC+2): 15:00 Berlin = 13:00 UTC
+        assert!(!is_peer_nudge_window(dt("2026-07-15T12:59:59Z")));
+        assert!(is_peer_nudge_window(dt("2026-07-15T13:00:00Z")));
+    }
+
+    #[test]
+    fn test_compute_peer_nudge_state_matrix() {
+        assert_eq!(
+            compute_peer_nudge_state(true, true, Some(1), true, 2, false, 5, true, false),
+            PeerNudgeState::Ready
+        );
+        assert_eq!(
+            compute_peer_nudge_state(true, true, Some(1), true, 2, false, 5, true, true),
+            PeerNudgeState::AlreadyNudged
+        );
+        assert_eq!(
+            compute_peer_nudge_state(false, true, Some(1), true, 2, false, 5, true, false),
+            PeerNudgeState::Hidden
+        );
+        assert_eq!(
+            compute_peer_nudge_state(true, false, Some(1), true, 2, false, 5, true, false),
+            PeerNudgeState::Hidden
+        );
+        assert_eq!(
+            compute_peer_nudge_state(true, true, Some(2), true, 2, false, 5, true, false),
+            PeerNudgeState::Hidden
+        );
+        assert_eq!(
+            compute_peer_nudge_state(true, true, Some(1), false, 2, false, 5, true, false),
+            PeerNudgeState::Hidden
+        );
+        assert_eq!(
+            compute_peer_nudge_state(true, true, Some(1), true, 2, true, 5, true, false),
+            PeerNudgeState::Hidden
+        );
+        assert_eq!(
+            compute_peer_nudge_state(true, true, Some(1), true, 2, false, 0, true, false),
+            PeerNudgeState::Hidden
+        );
+        assert_eq!(
+            compute_peer_nudge_state(true, true, Some(1), true, 2, false, 5, false, false),
+            PeerNudgeState::Hidden
+        );
+    }
+
+    #[test]
+    fn test_build_peer_nudge_copy() {
+        let copy = build_peer_nudge_copy("2026-12-21", "Felix", 2, 180.0, 500.0, 7);
+        assert!(copy.title.contains("Felix") || copy.body.contains("Felix"));
+        assert!(copy.body.contains("320"));
+        assert!(copy.body.contains('7'));
+        assert_eq!(copy.tag, "ft-nudge-2026-12-21-2");
+        assert_eq!(copy.urgency, "high");
+        assert_eq!(copy.badge, Some(1));
     }
 }

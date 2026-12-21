@@ -409,11 +409,11 @@ hr {
   margin-top: 0.5rem;
 }
 
-.streak-chip {
+.streak-chip-wrap {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.2rem 0.55rem;
+  gap: 0.35rem;
+  padding: 0.2rem 0.5rem;
   border-radius: 5px;
   background: var(--bg-hover);
   border: 1px solid var(--border-subtle);
@@ -422,20 +422,59 @@ hr {
   color: var(--fg-muted);
 }
 
-.streak-chip.done {
+.streak-chip-wrap.done {
   border-color: var(--ok);
   color: var(--fg);
 }
 
-.streak-chip .dot {
+.streak-chip-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.streak-chip-wrap .dot {
   width: 7px;
   height: 7px;
   border-radius: 999px;
   background: var(--fg-muted);
 }
 
-.streak-chip.done .dot {
+.streak-chip-wrap.done .dot {
   background: var(--ok);
+}
+
+.streak-nudge-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.08rem 0.38rem;
+  border-radius: 5px;
+  border: 1px solid var(--accent);
+  background: rgba(196, 178, 138, 0.12);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.streak-nudge-btn:hover {
+  background: rgba(196, 178, 138, 0.22);
+}
+
+.streak-nudge-btn .icon {
+  width: 11px;
+  height: 11px;
+}
+
+.streak-nudged-tag {
+  font-size: 0.68rem;
+  color: var(--fg-faint);
+  padding-left: 0.2rem;
+  border-left: 1px solid var(--border-subtle);
 }
 
 .goal-bar-wrap {
@@ -1140,7 +1179,7 @@ details.collapsible > summary {
     display: none;
   }
 
-  .streak-chip {
+  .streak-chip-wrap {
     flex: 0 0 auto;
   }
 
