@@ -2308,12 +2308,6 @@ label {
   background: rgba(196, 178, 138, 0.08);
 }
 
-.quick-chip.is-selected {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: rgba(196, 178, 138, 0.12);
-}
-
 @media (max-width: 640px) {
   .quick-chips {
     flex-wrap: nowrap;

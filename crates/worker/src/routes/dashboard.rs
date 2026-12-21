@@ -30,7 +30,6 @@ use worker::{D1Database, D1PreparedStatement, Env, Request, Response, Result};
 pub struct QuickChipView {
     pub label: String,
     pub query_string: String,
-    pub is_selected: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -217,26 +216,8 @@ struct QuickChipsPartial {
 fn build_quick_chips(
     recent_sets: &[LastSetPrefill],
     athlete_id: i64,
-    selected_exercise: &str,
-    selected_reps: &str,
-    selected_sets: i64,
-    selected_load_pct: f64,
-    selected_modifiers: &[String],
     scoring: &ScoringConfig,
 ) -> Vec<QuickChipView> {
-    let normalize_mods = |mods: &[String]| -> Vec<String> {
-        let mut out: Vec<String> = mods
-            .iter()
-            .filter(|m| m.as_str() != "Standard")
-            .map(|m| m.to_ascii_lowercase())
-            .collect();
-        out.sort();
-        out.dedup();
-        out
-    };
-    let sel_mods = normalize_mods(selected_modifiers);
-    let sel_reps_val = selected_reps.parse::<f64>().ok();
-
     recent_sets
         .iter()
         .filter(|s| {
@@ -278,6 +259,11 @@ fn build_quick_chips(
                 })
                 .cloned()
                 .collect();
+            let mod_prefix = if active_mods.is_empty() {
+                String::new()
+            } else {
+                format!("{} ", active_mods.join(" "))
+            };
             let mods_param = if active_mods.is_empty() {
                 "Standard".to_string()
             } else {
@@ -297,21 +283,13 @@ fn build_quick_chips(
                 .append_pair("added_load_pct", &fmt_num(s.added_load_pct))
                 .append_pair("modifiers", &mods_param)
                 .finish();
-            let is_selected = s.exercise == selected_exercise
-                && sets == selected_sets
-                && sel_reps_val
-                    .map(|r| (r - s.reps).abs() < 1e-6)
-                    .unwrap_or(false)
-                && (s.added_load_pct - selected_load_pct).abs() < 0.05
-                && normalize_mods(&active_mods) == sel_mods;
 
             QuickChipView {
                 label: format!(
-                    "{sets_prefix}{reps_fmt}{reps_unit} {}{load_suffix}",
+                    "{sets_prefix}{reps_fmt}{reps_unit} {mod_prefix}{}{load_suffix}",
                     s.exercise
                 ),
                 query_string,
-                is_selected,
             }
         })
         .collect()
@@ -951,16 +929,7 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
         default_load_pct,
         default_mods,
     ) = resolve_log_form_defaults(last_set, &scoring);
-    let quick_chips = build_quick_chips(
-        &recent_sets,
-        default_athlete_id,
-        &default_exercise,
-        &default_reps_str,
-        default_sets,
-        default_load_pct,
-        &default_mods,
-        &scoring,
-    );
+    let quick_chips = build_quick_chips(&recent_sets, default_athlete_id, &scoring);
     let today = today_berlin();
     let preview = build_set_preview(
         db,
@@ -1143,16 +1112,7 @@ pub async fn get_log_form_partial(
     } else {
         get_athlete_maxes(db, &active_athletes, &scoring).await?
     };
-    let quick_chips = build_quick_chips(
-        &recent_sets,
-        athlete_id,
-        &selected_exercise,
-        &reps,
-        sets,
-        added_load_pct,
-        &selected_modifiers,
-        &scoring,
-    );
+    let quick_chips = build_quick_chips(&recent_sets, athlete_id, &scoring);
     let reps_val = reps.parse::<f64>().unwrap_or(0.0).max(0.0);
     let preview = build_set_preview(
         db,
@@ -1751,16 +1711,7 @@ pub async fn post_log_set(
     .await?;
 
     let recent_sets = load_recent_logged_sets(db, athlete_id, 3).await?;
-    let quick_chips = build_quick_chips(
-        &recent_sets,
-        athlete_id,
-        exercise,
-        &fmt_num(reps),
-        sets,
-        added_load_pct_val,
-        &modifiers,
-        &scoring,
-    );
+    let quick_chips = build_quick_chips(&recent_sets, athlete_id, &scoring);
 
     let mut oob = render_daily_status_oob(my_nav_status)?;
     oob.push('\n');
@@ -1992,16 +1943,7 @@ pub async fn post_undo_sets(
     .await?;
 
     let recent_sets = load_recent_logged_sets(db, form_athlete_id, 3).await?;
-    let quick_chips = build_quick_chips(
-        &recent_sets,
-        form_athlete_id,
-        form_ex,
-        &fmt_num(form_reps),
-        form_sets,
-        form_load,
-        &form_mods,
-        &scoring,
-    );
+    let quick_chips = build_quick_chips(&recent_sets, form_athlete_id, &scoring);
 
     let mut oob = render_daily_status_oob(my_nav_status)?;
     oob.push('\n');
@@ -2357,7 +2299,7 @@ mod tests {
     }
 
     #[test]
-    fn test_build_quick_chips_labels_and_selection() {
+    fn test_build_quick_chips_labels_and_query() {
         let scoring = ScoringConfig::default();
         let recent = vec![
             LastSetPrefill {
@@ -2390,37 +2332,16 @@ mod tests {
             },
         ];
 
-        let chips = build_quick_chips(
-            &recent,
-            7,
-            "Pull-ups",
-            "10",
-            3,
-            15.0,
-            &["Rings".to_string()],
-            &scoring,
-        );
+        let chips = build_quick_chips(&recent, 7, &scoring);
         assert_eq!(chips.len(), 3);
         assert_eq!(chips[0].label, "20 Push-ups");
-        assert!(!chips[0].is_selected);
-        assert_eq!(chips[1].label, "3×10 Pull-ups (+15%)");
-        assert!(chips[1].is_selected);
+        assert_eq!(chips[1].label, "3×10 Rings Pull-ups (+15%)");
         assert!(chips[1].query_string.contains("mode=calisthenics"));
         assert!(chips[1].query_string.contains("modifiers=Rings"));
         assert_eq!(chips[2].label, "45s Hang (sec)");
 
-        let mach_chips = build_quick_chips(
-            &recent[3..],
-            7,
-            "Machine Push",
-            "12",
-            2,
-            75.0,
-            &["Standard".to_string()],
-            &scoring,
-        );
+        let mach_chips = build_quick_chips(&recent[3..], 7, &scoring);
         assert_eq!(mach_chips[0].label, "2×12 Machine Push @ 75%");
-        assert!(mach_chips[0].is_selected);
         assert!(mach_chips[0].query_string.contains("mode=machine"));
     }
 }

@@ -1305,6 +1305,7 @@
 
   document.addEventListener("htmx:afterSwap", function (e) {
     if (e && e.detail && e.detail.target && e.detail.target.id === "log-set-form-wrap") {
+      if (hangRunning) stopHangTimer(false);
       logInFlight = false;
       clearLogCooldown();
       clearLogError();
