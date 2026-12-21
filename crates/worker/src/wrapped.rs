@@ -2501,6 +2501,8 @@ mod tests {
             daily_goals_met: 0,
             current_streak: 0,
             best_streak: 0,
+            repairable_streak: 0,
+            repair_expires_date: None,
             created_at: "2026-01-01T00:00:00Z".to_string(),
         }
     }

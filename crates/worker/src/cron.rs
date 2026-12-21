@@ -1,7 +1,7 @@
 use crate::db::{
     compute_day_points_by_athlete, compute_win_eligible_day_points_by_athlete, get_athlete_maxes,
-    get_logs_for_date, list_athletes, load_scoring_config, now_utc_iso, today_berlin,
-    yesterday_berlin, ActivityLogRow, AthleteRow,
+    get_logs_for_date, list_athletes, load_scoring_config, next_ymd, now_utc_iso, opt_str_js,
+    today_berlin, yesterday_berlin, ActivityLogRow, AthleteRow,
 };
 use crate::history::{
     load_all_max_logs, load_first_activity_dates, load_maxes_for_date, maxes_for_date, MaxLogEvent,
@@ -13,7 +13,7 @@ use crate::push::{
 };
 use chrono::{DateTime, NaiveDate, Timelike, Utc};
 use chrono_tz::Europe::Berlin;
-use fitness_scoring::{AthleteMaxes, ScoringConfig};
+use fitness_scoring::{AthleteMaxes, ScoringConfig, STREAK_REPAIR_POINTS};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use wasm_bindgen::JsValue;
@@ -25,10 +25,66 @@ pub const CRON_DAILY_WIN: &str = "30 19,20,21 * * *";
 const DAILY_NOTIFICATION_TTL_SECS: u32 = 3 * 3600;
 
 #[derive(Debug, Clone, PartialEq)]
+struct RolloverStreakTransition {
+    new_streak: i64,
+    new_repairable_streak: i64,
+    new_repair_expires_date: Option<String>,
+    repaired_from_streak: Option<i64>,
+}
+
+fn compute_athlete_rollover_streak(
+    current_streak: i64,
+    repairable_streak: i64,
+    repair_expires_date: Option<&str>,
+    tournament_date: &str,
+    next_date: &str,
+    points: f64,
+    daily_goal: f64,
+) -> RolloverStreakTransition {
+    if repairable_streak > 0
+        && repair_expires_date == Some(tournament_date)
+        && points >= STREAK_REPAIR_POINTS
+    {
+        return RolloverStreakTransition {
+            new_streak: repairable_streak + 1,
+            new_repairable_streak: 0,
+            new_repair_expires_date: None,
+            repaired_from_streak: Some(repairable_streak),
+        };
+    }
+    if points >= daily_goal {
+        return RolloverStreakTransition {
+            new_streak: current_streak + 1,
+            new_repairable_streak: 0,
+            new_repair_expires_date: None,
+            repaired_from_streak: None,
+        };
+    }
+    if current_streak > 0 {
+        return RolloverStreakTransition {
+            new_streak: 0,
+            new_repairable_streak: current_streak,
+            new_repair_expires_date: Some(next_date.to_string()),
+            repaired_from_streak: None,
+        };
+    }
+    RolloverStreakTransition {
+        new_streak: 0,
+        new_repairable_streak: 0,
+        new_repair_expires_date: None,
+        repaired_from_streak: None,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 struct AthleteRolloverOutcome {
     athlete_id: i64,
     display_name: String,
     current_streak: i64,
+    new_streak: i64,
+    new_repairable_streak: i64,
+    new_repair_expires_date: Option<String>,
+    repaired_from_streak: Option<i64>,
     points: f64,
     goal_met: bool,
     is_winner: bool,
@@ -72,6 +128,8 @@ pub struct SnapshotEntry {
     pub streak_before: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub streak_after: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repaired_from_streak: Option<i64>,
 }
 
 /// Returns true if `scores_snapshot_json` is a synthetic pre-import watermark (`{"imported": true}`).
@@ -82,11 +140,12 @@ pub fn is_imported_watermark_json(snapshot_json: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn compute_rollover_plan_with_win_points(
+fn compute_rollover_plan_with_win_points_for_date(
     athletes: &[AthleteRow],
     goal_points_by_id: &HashMap<i64, f64>,
     win_points_by_id: &HashMap<i64, f64>,
     daily_goal: f64,
+    tournament_date: &str,
 ) -> RolloverPlan {
     let max_points = athletes
         .iter()
@@ -111,6 +170,7 @@ fn compute_rollover_plan_with_win_points(
         .map(|a| a.display_name.clone())
         .collect();
 
+    let next_date = next_ymd(tournament_date);
     let mut goals_met_count = 0usize;
     let mut outcomes = Vec::with_capacity(athletes.len());
 
@@ -120,11 +180,24 @@ fn compute_rollover_plan_with_win_points(
         if goal_met {
             goals_met_count += 1;
         }
+        let tr = compute_athlete_rollover_streak(
+            a.current_streak,
+            a.repairable_streak,
+            a.repair_expires_date.as_deref(),
+            tournament_date,
+            &next_date,
+            pts,
+            daily_goal,
+        );
         let is_winner = winner_ids.contains(&a.id);
         outcomes.push(AthleteRolloverOutcome {
             athlete_id: a.id,
             display_name: a.display_name.clone(),
             current_streak: a.current_streak,
+            new_streak: tr.new_streak,
+            new_repairable_streak: tr.new_repairable_streak,
+            new_repair_expires_date: tr.new_repair_expires_date,
+            repaired_from_streak: tr.repaired_from_streak,
             points: pts,
             goal_met,
             is_winner,
@@ -138,6 +211,22 @@ fn compute_rollover_plan_with_win_points(
         goals_met_count,
         outcomes,
     }
+}
+
+#[cfg(test)]
+fn compute_rollover_plan_with_win_points(
+    athletes: &[AthleteRow],
+    goal_points_by_id: &HashMap<i64, f64>,
+    win_points_by_id: &HashMap<i64, f64>,
+    daily_goal: f64,
+) -> RolloverPlan {
+    compute_rollover_plan_with_win_points_for_date(
+        athletes,
+        goal_points_by_id,
+        win_points_by_id,
+        daily_goal,
+        "2026-12-20",
+    )
 }
 
 #[cfg(test)]
@@ -252,11 +341,8 @@ fn snapshot_json_for_plan(plan: &RolloverPlan, include_streaks: bool) -> Result<
             goal_met: o.goal_met,
             winner: o.is_winner,
             streak_before: include_streaks.then_some(o.current_streak),
-            streak_after: include_streaks.then_some(if o.goal_met {
-                o.current_streak + 1
-            } else {
-                0
-            }),
+            streak_after: include_streaks.then_some(o.new_streak),
+            repaired_from_streak: include_streaks.then_some(o.repaired_from_streak).flatten(),
         })
         .collect();
     serde_json::to_string(&snapshot).map_err(|e| worker::Error::RustError(e.to_string()))
@@ -284,11 +370,12 @@ async fn prepare_rollover_plan_for_date(
         list_athletes(db, true).await?
     };
     let daily_goal = scoring.settings.daily_goal_points;
-    let plan = compute_rollover_plan_with_win_points(
+    let plan = compute_rollover_plan_with_win_points_for_date(
         &athletes,
         &goal_points_by_id,
         &win_points_by_id,
         daily_goal,
+        tournament_date,
     );
     Ok((daily_goal, plan))
 }
@@ -470,14 +557,25 @@ pub async fn run_streak_rollover_for_date(
             if o.goal_met {
                 stmts.push(
                     db.prepare(
-                        "UPDATE athletes SET daily_goals_met = daily_goals_met + 1, current_streak = current_streak + 1, best_streak = MAX(best_streak, current_streak + 1) WHERE id = ?1",
+                        "UPDATE athletes SET daily_goals_met = daily_goals_met + 1, current_streak = ?1, best_streak = MAX(best_streak, ?1), repairable_streak = ?2, repair_expires_date = ?3 WHERE id = ?4",
                     )
-                    .bind(&[JsValue::from_f64(o.athlete_id as f64)])?,
+                    .bind(&[
+                        JsValue::from_f64(o.new_streak as f64),
+                        JsValue::from_f64(o.new_repairable_streak as f64),
+                        opt_str_js(o.new_repair_expires_date.as_deref()),
+                        JsValue::from_f64(o.athlete_id as f64),
+                    ])?,
                 );
             } else {
                 stmts.push(
-                    db.prepare("UPDATE athletes SET current_streak = 0 WHERE id = ?1")
-                        .bind(&[JsValue::from_f64(o.athlete_id as f64)])?,
+                    db.prepare(
+                        "UPDATE athletes SET current_streak = 0, repairable_streak = ?1, repair_expires_date = ?2 WHERE id = ?3",
+                    )
+                    .bind(&[
+                        JsValue::from_f64(o.new_repairable_streak as f64),
+                        opt_str_js(o.new_repair_expires_date.as_deref()),
+                        JsValue::from_f64(o.athlete_id as f64),
+                    ])?,
                 );
             }
         }
@@ -498,20 +596,25 @@ pub async fn run_streak_rollover_for_date(
             if o.goal_met {
                 stmts.push(
                     db.prepare(
-                        "UPDATE athletes SET wins = wins + ?1, daily_goals_met = daily_goals_met + 1, current_streak = current_streak + 1, best_streak = MAX(best_streak, current_streak + 1) WHERE id = ?2",
+                        "UPDATE athletes SET wins = wins + ?1, daily_goals_met = daily_goals_met + 1, current_streak = ?2, best_streak = MAX(best_streak, ?2), repairable_streak = ?3, repair_expires_date = ?4 WHERE id = ?5",
                     )
                     .bind(&[
                         JsValue::from_f64(win_inc as f64),
+                        JsValue::from_f64(o.new_streak as f64),
+                        JsValue::from_f64(o.new_repairable_streak as f64),
+                        opt_str_js(o.new_repair_expires_date.as_deref()),
                         JsValue::from_f64(o.athlete_id as f64),
                     ])?,
                 );
             } else {
                 stmts.push(
                     db.prepare(
-                        "UPDATE athletes SET wins = wins + ?1, current_streak = 0 WHERE id = ?2",
+                        "UPDATE athletes SET wins = wins + ?1, current_streak = 0, repairable_streak = ?2, repair_expires_date = ?3 WHERE id = ?4",
                     )
                     .bind(&[
                         JsValue::from_f64(win_inc as f64),
+                        JsValue::from_f64(o.new_repairable_streak as f64),
+                        opt_str_js(o.new_repair_expires_date.as_deref()),
                         JsValue::from_f64(o.athlete_id as f64),
                     ])?,
                 );
@@ -814,6 +917,7 @@ impl ReconcileReport {
 struct TimelineReconcileOutput {
     updated_snapshots: Vec<(String, Vec<SnapshotEntry>)>,
     athlete_updates: Vec<(i64, i64, i64)>, // (athlete_id, new_daily_goals_met, new_current_streak)
+    athlete_repair_updates: Vec<(i64, i64, Option<String>)>,
     athlete_deltas: Vec<ReconcileAthleteDelta>,
 }
 
@@ -830,13 +934,14 @@ fn are_consecutive_ymd(prev_ymd: &str, cur_ymd: &str) -> bool {
 /// Pure reconciliation of settled `daily_rollovers` snapshots after retroactive edits/deletes.
 /// Surgically updates only affected `(athlete_id, date)` scores and replays streaks forward
 /// without ever modifying `winner` flags or `athletes.wins`.
-fn reconcile_snapshot_timeline(
+fn reconcile_snapshot_timeline_with_yesterday(
     mut timeline: Vec<(String, Vec<SnapshotEntry>)>,
     prev_settled_date: Option<&str>,
     prev_settled_entries: Option<&[SnapshotEntry]>,
     athlete_state: &HashMap<i64, (String, i64, i64)>, // id -> (display_name, daily_goals_met, current_streak)
     recomputed_points: &HashMap<(i64, String), f64>,
     daily_goal: f64,
+    yesterday_ymd: Option<&str>,
 ) -> TimelineReconcileOutput {
     let mut first_affected_date: HashMap<i64, String> = HashMap::new();
     for (aid, date) in recomputed_points.keys() {
@@ -851,7 +956,7 @@ fn reconcile_snapshot_timeline(
     }
 
     let mut goals_delta_by_aid: HashMap<i64, i64> = HashMap::new();
-    let mut goal_flipped_aids: HashSet<i64> = HashSet::new();
+    let mut streak_flipped_aids: HashSet<i64> = HashSet::new();
     let mut old_goal_on_first_date: HashMap<i64, bool> = HashMap::new();
     let mut dirty_dates: HashSet<String> = HashSet::new();
 
@@ -862,48 +967,58 @@ fn reconcile_snapshot_timeline(
                 continue;
             }
             let new_goal_met = new_pts >= daily_goal;
+            let new_repair_hit = new_pts >= STREAK_REPAIR_POINTS;
             let (display_name, _, _) = athlete_state
                 .get(&aid)
                 .cloned()
                 .unwrap_or_else(|| (format!("Athlete #{aid}"), 0, 0));
 
-            let old_goal_met = if let Some(entry) = entries.iter_mut().find(|e| e.athlete_id == aid)
-            {
-                let prev = entry.goal_met;
-                entry.points = new_pts;
-                entry.goal_met = new_goal_met;
-                prev
-            } else {
-                entries.push(SnapshotEntry {
-                    athlete_id: aid,
-                    display_name,
-                    points: new_pts,
-                    goal_met: new_goal_met,
-                    winner: false,
-                    streak_before: None,
-                    streak_after: None,
-                });
-                false
-            };
+            let (old_goal_met, old_repair_hit) =
+                if let Some(entry) = entries.iter_mut().find(|e| e.athlete_id == aid) {
+                    let prev_goal = entry.goal_met;
+                    let prev_rep = entry.points >= STREAK_REPAIR_POINTS;
+                    entry.points = new_pts;
+                    entry.goal_met = new_goal_met;
+                    (prev_goal, prev_rep)
+                } else {
+                    entries.push(SnapshotEntry {
+                        athlete_id: aid,
+                        display_name,
+                        points: new_pts,
+                        goal_met: new_goal_met,
+                        winner: false,
+                        streak_before: None,
+                        streak_after: None,
+                        repaired_from_streak: None,
+                    });
+                    (false, false)
+                };
 
             if first_affected_date.get(&aid).map(String::as_str) == Some(date.as_str()) {
                 old_goal_on_first_date.insert(aid, old_goal_met);
             }
 
             if old_goal_met != new_goal_met {
-                goal_flipped_aids.insert(aid);
+                streak_flipped_aids.insert(aid);
                 *goals_delta_by_aid.entry(aid).or_insert(0) += if new_goal_met { 1 } else { -1 };
+            } else if old_repair_hit != new_repair_hit {
+                streak_flipped_aids.insert(aid);
             }
             dirty_dates.insert(date.clone());
         }
     }
 
-    // Pass 2: Replay streak_before / streak_after forward ONLY for athletes whose goal_met flipped.
+    // Pass 2: Replay streak_before / streak_after / repair window forward for flipped athletes.
     let mut athlete_updates: Vec<(i64, i64, i64)> = Vec::new();
+    let mut athlete_repair_updates: Vec<(i64, i64, Option<String>)> = Vec::new();
     let mut athlete_deltas: Vec<ReconcileAthleteDelta> = Vec::new();
 
-    let mut flipped_sorted: Vec<i64> = goal_flipped_aids.into_iter().collect();
+    let mut flipped_sorted: Vec<i64> = streak_flipped_aids.into_iter().collect();
     flipped_sorted.sort_unstable();
+
+    let latest_is_yesterday = yesterday_ymd
+        .and_then(|y| timeline.last().map(|(d, _)| d.as_str() == y))
+        .unwrap_or(false);
 
     for aid in flipped_sorted {
         let Some(start_date) = first_affected_date.get(&aid) else {
@@ -920,11 +1035,6 @@ fn reconcile_snapshot_timeline(
             continue;
         };
 
-        // Determine streak entering `start_date`:
-        // 1) Recorded `streak_before` on `start_date`'s snapshot.
-        // 2) Previous settled day's `streak_after` (if consecutive calendar day).
-        // 3) If `start_date` is the latest settled day and old_goal_met was true, `old_streak - 1`.
-        // 4) Fallback 0 with `baseline_unknown = true`.
         let mut baseline_unknown = false;
         let recorded_before = timeline[start_idx]
             .1
@@ -932,15 +1042,15 @@ fn reconcile_snapshot_timeline(
             .find(|e| e.athlete_id == aid)
             .and_then(|e| e.streak_before);
 
-        let prev_day_after = if start_idx > 0 {
+        let prev_entry_info = if start_idx > 0 {
             let (prev_d, prev_entries) = &timeline[start_idx - 1];
             if are_consecutive_ymd(prev_d, start_date) {
                 prev_entries
                     .iter()
                     .find(|e| e.athlete_id == aid)
-                    .and_then(|e| e.streak_after)
+                    .map(|e| (e.streak_after, e.goal_met, e.streak_before))
             } else {
-                Some(0)
+                Some((Some(0), false, Some(0)))
             }
         } else if let (Some(prev_d), Some(prev_entries)) = (prev_settled_date, prev_settled_entries)
         {
@@ -948,13 +1058,17 @@ fn reconcile_snapshot_timeline(
                 prev_entries
                     .iter()
                     .find(|e| e.athlete_id == aid)
-                    .and_then(|e| e.streak_after)
+                    .map(|e| (e.streak_after, e.goal_met, e.streak_before))
             } else {
-                Some(0)
+                Some((Some(0), false, Some(0)))
             }
         } else {
             None
         };
+
+        let prev_day_after = prev_entry_info.and_then(|(sa, _, _)| sa);
+        let mut pending_repair: Option<i64> =
+            prev_entry_info.and_then(|(_, gm, sb)| if !gm { sb.filter(|&s| s > 0) } else { None });
 
         let mut running_streak = if let Some(b) = recorded_before {
             b.max(0)
@@ -974,33 +1088,52 @@ fn reconcile_snapshot_timeline(
             if let Some(ref pd) = prev_replayed_date {
                 if !are_consecutive_ymd(pd, date) {
                     running_streak = 0;
+                    pending_repair = None;
                 }
             }
             let streak_before = running_streak;
-            let goal_met = if let Some(entry) = entries.iter_mut().find(|e| e.athlete_id == aid) {
-                let after = if entry.goal_met { streak_before + 1 } else { 0 };
-                entry.streak_before = Some(streak_before);
-                entry.streak_after = Some(after);
-                entry.goal_met
+            let (goal_met, after) =
+                if let Some(entry) = entries.iter_mut().find(|e| e.athlete_id == aid) {
+                    let (after, repaired_from) = match pending_repair {
+                        Some(broken) if entry.points >= STREAK_REPAIR_POINTS => {
+                            (broken + 1, Some(broken))
+                        }
+                        _ if entry.goal_met => (streak_before + 1, None),
+                        _ => (0, None),
+                    };
+                    entry.streak_before = Some(streak_before);
+                    entry.streak_after = Some(after);
+                    entry.repaired_from_streak = repaired_from;
+                    (entry.goal_met, after)
+                } else {
+                    entries.push(SnapshotEntry {
+                        athlete_id: aid,
+                        display_name: display_name.clone(),
+                        points: 0.0,
+                        goal_met: false,
+                        winner: false,
+                        streak_before: Some(streak_before),
+                        streak_after: Some(0),
+                        repaired_from_streak: None,
+                    });
+                    (false, 0)
+                };
+            pending_repair = if !goal_met && streak_before > 0 {
+                Some(streak_before)
             } else {
-                entries.push(SnapshotEntry {
-                    athlete_id: aid,
-                    display_name: display_name.clone(),
-                    points: 0.0,
-                    goal_met: false,
-                    winner: false,
-                    streak_before: Some(streak_before),
-                    streak_after: Some(0),
-                });
-                false
+                None
             };
-            running_streak = if goal_met { streak_before + 1 } else { 0 };
+            running_streak = after;
             dirty_dates.insert(date.clone());
             prev_replayed_date = Some(date.clone());
         }
 
         let new_streak = running_streak;
         athlete_updates.push((aid, new_goals, new_streak));
+        if latest_is_yesterday {
+            let expires = pending_repair.and_then(|_| timeline.last().map(|(d, _)| next_ymd(d)));
+            athlete_repair_updates.push((aid, pending_repair.unwrap_or(0), expires));
+        }
         athlete_deltas.push(ReconcileAthleteDelta {
             athlete_id: aid,
             display_name,
@@ -1020,8 +1153,29 @@ fn reconcile_snapshot_timeline(
     TimelineReconcileOutput {
         updated_snapshots,
         athlete_updates,
+        athlete_repair_updates,
         athlete_deltas,
     }
+}
+
+#[cfg(test)]
+fn reconcile_snapshot_timeline(
+    timeline: Vec<(String, Vec<SnapshotEntry>)>,
+    prev_settled_date: Option<&str>,
+    prev_settled_entries: Option<&[SnapshotEntry]>,
+    athlete_state: &HashMap<i64, (String, i64, i64)>,
+    recomputed_points: &HashMap<(i64, String), f64>,
+    daily_goal: f64,
+) -> TimelineReconcileOutput {
+    reconcile_snapshot_timeline_with_yesterday(
+        timeline,
+        prev_settled_date,
+        prev_settled_entries,
+        athlete_state,
+        recomputed_points,
+        daily_goal,
+        None,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1199,13 +1353,15 @@ pub async fn reconcile_settled_day_streaks(
         &scoring,
     );
 
-    let out = reconcile_snapshot_timeline(
+    let yesterday = yesterday_berlin();
+    let out = reconcile_snapshot_timeline_with_yesterday(
         timeline,
         prev_settled_date.as_deref(),
         prev_settled_entries.as_deref(),
         &athlete_state,
         &recomputed_points,
         scoring.settings.daily_goal_points,
+        Some(yesterday.as_str()),
     );
 
     let mut stmts: Vec<D1PreparedStatement> = Vec::new();
@@ -1228,6 +1384,18 @@ pub async fn reconcile_settled_day_streaks(
                 JsValue::from_f64(new_goals as f64),
                 JsValue::from_f64(new_streak as f64),
                 JsValue::from_f64(aid as f64),
+            ])?,
+        );
+    }
+    for (aid, rep_streak, rep_expires) in &out.athlete_repair_updates {
+        stmts.push(
+            db.prepare(
+                "UPDATE athletes SET repairable_streak = ?1, repair_expires_date = ?2 WHERE id = ?3",
+            )
+            .bind(&[
+                JsValue::from_f64(*rep_streak as f64),
+                opt_str_js(rep_expires.as_deref()),
+                JsValue::from_f64(*aid as f64),
             ])?,
         );
     }
@@ -1311,6 +1479,8 @@ mod tests {
             daily_goals_met: 0,
             current_streak: streak,
             best_streak: streak,
+            repairable_streak: 0,
+            repair_expires_date: None,
             created_at: "2026-01-01T00:00:00Z".to_string(),
         }
     }
@@ -1463,6 +1633,7 @@ mod tests {
                         winner: true,
                         streak_before: Some(143),
                         streak_after: Some(144),
+                        repaired_from_streak: None,
                     },
                     SnapshotEntry {
                         athlete_id: 4,
@@ -1472,6 +1643,7 @@ mod tests {
                         winner: false,
                         streak_before: Some(140),
                         streak_after: Some(0),
+                        repaired_from_streak: None,
                     },
                 ],
             ),
@@ -1486,6 +1658,7 @@ mod tests {
                         winner: true,
                         streak_before: Some(144),
                         streak_after: Some(145),
+                        repaired_from_streak: None,
                     },
                     SnapshotEntry {
                         athlete_id: 4,
@@ -1495,6 +1668,7 @@ mod tests {
                         winner: false,
                         streak_before: Some(0),
                         streak_after: Some(1),
+                        repaired_from_streak: None,
                     },
                 ],
             ),
@@ -1544,6 +1718,7 @@ mod tests {
                 winner: false,
                 streak_before: Some(143),
                 streak_after: Some(144),
+                repaired_from_streak: None,
             }],
         )];
         let state = HashMap::from([(2, ("Oliver".to_string(), 144, 144))]);
@@ -1679,5 +1854,110 @@ mod tests {
         assert!(!is_berlin_sniper_window(dt("2026-07-15T18:05:00Z")));
         assert!(!is_berlin_sniper_window(dt("2026-07-15T19:30:00Z")));
         assert!(!is_berlin_sniper_window(dt("2026-07-15T20:05:00Z")));
+    }
+
+    #[test]
+    fn test_rollover_streak_repair_lifecycle() {
+        // Missing with active 10-day streak opens 1-day repair window for next day.
+        let miss =
+            compute_athlete_rollover_streak(10, 0, None, "2026-12-19", "2026-12-20", 120.0, 500.0);
+        assert_eq!(miss.new_streak, 0);
+        assert_eq!(miss.new_repairable_streak, 10);
+        assert_eq!(miss.new_repair_expires_date.as_deref(), Some("2026-12-20"));
+        assert_eq!(miss.repaired_from_streak, None);
+
+        // Hitting 5000 pts on repair day restores 10 + 1 = 11 and clears repair window.
+        let repaired = compute_athlete_rollover_streak(
+            0,
+            10,
+            Some("2026-12-20"),
+            "2026-12-20",
+            "2026-12-21",
+            5000.0,
+            500.0,
+        );
+        assert_eq!(repaired.new_streak, 11);
+        assert_eq!(repaired.new_repairable_streak, 0);
+        assert_eq!(repaired.new_repair_expires_date, None);
+        assert_eq!(repaired.repaired_from_streak, Some(10));
+
+        // Hitting 4999 pts on repair day only starts a fresh 1-day streak and expires window.
+        let short = compute_athlete_rollover_streak(
+            0,
+            10,
+            Some("2026-12-20"),
+            "2026-12-20",
+            "2026-12-21",
+            4999.0,
+            500.0,
+        );
+        assert_eq!(short.new_streak, 1);
+        assert_eq!(short.new_repairable_streak, 0);
+        assert_eq!(short.new_repair_expires_date, None);
+        assert_eq!(short.repaired_from_streak, None);
+
+        // Missing on repair day drops to 0 and expires window permanently.
+        let expired = compute_athlete_rollover_streak(
+            0,
+            10,
+            Some("2026-12-20"),
+            "2026-12-20",
+            "2026-12-21",
+            100.0,
+            500.0,
+        );
+        assert_eq!(expired.new_streak, 0);
+        assert_eq!(expired.new_repairable_streak, 0);
+        assert_eq!(expired.new_repair_expires_date, None);
+    }
+
+    #[test]
+    fn test_reconcile_timeline_handles_5000pt_streak_repair() {
+        let timeline = vec![
+            (
+                "2026-12-19".to_string(),
+                vec![SnapshotEntry {
+                    athlete_id: 2,
+                    display_name: "Oliver".to_string(),
+                    points: 100.0,
+                    goal_met: false,
+                    winner: false,
+                    streak_before: Some(15),
+                    streak_after: Some(0),
+                    repaired_from_streak: None,
+                }],
+            ),
+            (
+                "2026-12-20".to_string(),
+                vec![SnapshotEntry {
+                    athlete_id: 2,
+                    display_name: "Oliver".to_string(),
+                    points: 600.0,
+                    goal_met: true,
+                    winner: true,
+                    streak_before: Some(0),
+                    streak_after: Some(1),
+                    repaired_from_streak: None,
+                }],
+            ),
+        ];
+        let state = HashMap::from([(2, ("Oliver".to_string(), 16, 1))]);
+
+        // Retroactive edit bumps Dec 20 from 600 -> 5000 pts: restores streak 15 -> 16 without changing goals or winner.
+        let out = reconcile_snapshot_timeline_with_yesterday(
+            timeline,
+            None,
+            None,
+            &state,
+            &HashMap::from([((2, "2026-12-20".to_string()), 5000.0)]),
+            500.0,
+            Some("2026-12-20"),
+        );
+        assert_eq!(out.athlete_updates, vec![(2, 16, 16)]);
+        assert_eq!(out.athlete_repair_updates, vec![(2, 0, None)]);
+        let dec20 = &out.updated_snapshots[0].1[0];
+        assert!(dec20.winner);
+        assert_eq!(dec20.streak_after, Some(16));
+        assert_eq!(dec20.repaired_from_streak, Some(15));
     }
 }

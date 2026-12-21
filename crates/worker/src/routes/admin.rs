@@ -823,7 +823,7 @@ pub async fn post_update_athlete_stats(
     let new_best = parsed_best.max(new_streak);
 
     db.prepare(
-        "UPDATE athletes SET daily_goals_met = ?1, current_streak = ?2, best_streak = ?3 WHERE id = ?4",
+        "UPDATE athletes SET daily_goals_met = ?1, current_streak = ?2, best_streak = ?3, repairable_streak = 0, repair_expires_date = NULL WHERE id = ?4",
     )
     .bind(&[
         JsValue::from_f64(new_goals as f64),
@@ -842,6 +842,8 @@ pub async fn post_update_athlete_stats(
             ath.daily_goals_met = new_goals;
             ath.current_streak = new_streak;
             ath.best_streak = new_best;
+            ath.repairable_streak = 0;
+            ath.repair_expires_date = None;
         }
     }
 
