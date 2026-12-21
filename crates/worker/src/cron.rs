@@ -7,8 +7,9 @@ use crate::history::{
     load_all_max_logs, load_first_activity_dates, load_maxes_for_date, maxes_for_date, MaxLogEvent,
 };
 use crate::push::{
-    build_streak_reminder_copy, build_winner_copy, enqueue_push_jobs,
-    list_subscriptions_for_athletes, load_vapid_config, NotificationCopy, PushJob,
+    build_sniper_copy, build_streak_reminder_copy, build_winner_copy, detect_sniper_targets,
+    enqueue_push_jobs, list_subscriptions_for_athletes, load_vapid_config, NotificationCopy,
+    PushJob, SNIPER_MAX_GAP_POINTS, SNIPER_NOTIFICATION_TTL_SECS,
 };
 use chrono::{DateTime, NaiveDate, Timelike, Utc};
 use chrono_tz::Europe::Berlin;
@@ -53,6 +54,11 @@ pub fn is_berlin_win_cutoff_reached(now_utc: DateTime<Utc>) -> bool {
     let hour = berlin.hour();
     let minute = berlin.minute();
     hour > 21 || (hour == 21 && minute >= 30)
+}
+
+pub fn is_berlin_sniper_window(now_utc: DateTime<Utc>) -> bool {
+    let berlin = now_utc.with_timezone(&Berlin);
+    berlin.hour() == 21 && berlin.minute() < 30
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -216,6 +222,7 @@ struct RolloverStatusRow {
     winner_athlete_ids: String,
     win_processed_at: Option<String>,
     streak_processed_at: Option<String>,
+    sniper_processed_at: Option<String>,
 }
 
 async fn load_rollover_status(
@@ -224,7 +231,7 @@ async fn load_rollover_status(
 ) -> Result<Option<RolloverStatusRow>> {
     let rows = db
         .prepare(
-            "SELECT tournament_date, winner_athlete_ids, win_processed_at, streak_processed_at \
+            "SELECT tournament_date, winner_athlete_ids, win_processed_at, streak_processed_at, sniper_processed_at \
              FROM daily_rollovers WHERE tournament_date = ?1 LIMIT 1",
         )
         .bind(&[JsValue::from_str(tournament_date)])?
@@ -598,6 +605,151 @@ pub async fn run_scheduled_streak_rollover(db: &D1Database) -> Result<()> {
         summary.goals_met_count
     );
     Ok(())
+}
+
+fn most_logged_calisthenics_exercise_for_athlete(
+    logs: &[ActivityLogRow],
+    athlete_id: i64,
+    scoring: &ScoringConfig,
+) -> Option<String> {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for log in logs {
+        if log.athlete_id != athlete_id || log.entry_type != "exercise" || log.is_retroactive != 0 {
+            continue;
+        }
+        let is_active_cali = scoring.exercises.iter().any(|e| {
+            e.is_active && e.name == log.item_name && !scoring.is_machine_exercise(&e.name)
+        });
+        if is_active_cali {
+            *counts.entry(log.item_name.as_str()).or_insert(0) += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(a.0)))
+        .map(|(name, _)| name.to_string())
+}
+
+/// Dispatch the 21:05 Berlin pre-cutoff sniper push to #2 and #3 trailing #1 by `<= 500` pts.
+/// Reuses the existing hourly `"5 * * * *"` cron trigger and writes `sniper_processed_at`
+/// once per day for DST/retry idempotency.
+pub async fn run_scheduled_sniper_push(env: &Env, db: &D1Database) -> Result<usize> {
+    let now = Utc::now();
+    if !is_berlin_sniper_window(now) {
+        return Ok(0);
+    }
+    if load_vapid_config(env).is_none() {
+        return Ok(0);
+    }
+
+    let today = today_berlin();
+    if let Some(existing) = load_rollover_status(db, &today).await? {
+        if existing.win_processed_at.is_some() || existing.sniper_processed_at.is_some() {
+            return Ok(0);
+        }
+    }
+
+    let processed_at = now_utc_iso();
+    db.prepare(
+        "INSERT INTO daily_rollovers \
+         (tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json, processed_at, win_processed_at, streak_processed_at, win_scores_snapshot_json, sniper_processed_at) \
+         VALUES (?1, '[]', 0, '{\"sniper_only\":true}', ?2, NULL, NULL, NULL, ?2) \
+         ON CONFLICT(tournament_date) DO UPDATE SET sniper_processed_at = excluded.sniper_processed_at",
+    )
+    .bind(&[JsValue::from_str(&today), JsValue::from_str(&processed_at)])?
+    .run()
+    .await?;
+
+    let scoring = load_scoring_config(db).await?;
+    let active_athletes = list_athletes(db, true).await?;
+    let athlete_maxes = get_athlete_maxes(db, &active_athletes, &scoring).await?;
+    let logs = get_logs_for_date(db, &today).await?;
+    let win_points_by_id =
+        compute_win_eligible_day_points_by_athlete(&logs, &athlete_maxes, &scoring);
+    let total_points_by_id = compute_day_points_by_athlete(&logs, &athlete_maxes, &scoring);
+
+    let targets = detect_sniper_targets(&win_points_by_id, SNIPER_MAX_GAP_POINTS);
+    if targets.is_empty() {
+        worker::console_log!("Sniper push check for {}: no targets within 500 pts", today);
+        return Ok(0);
+    }
+
+    let leader_id = win_points_by_id
+        .iter()
+        .filter(|(_, &pts)| pts > 1e-6)
+        .max_by(|a, b| a.1.total_cmp(b.1).then_with(|| b.0.cmp(a.0)))
+        .map(|(&id, _)| id);
+    let leader_name = leader_id
+        .and_then(|lid| active_athletes.iter().find(|a| a.id == lid))
+        .map(|a| a.display_name.as_str())
+        .unwrap_or("the leader");
+
+    let target_ids: Vec<i64> = targets.iter().map(|t| t.athlete_id).collect();
+    let subs = list_subscriptions_for_athletes(db, &target_ids).await?;
+    if subs.is_empty() {
+        return Ok(0);
+    }
+
+    let standard_mods = vec!["Standard".to_string()];
+    let daily_goal = scoring.settings.daily_goal_points;
+    let copy_by_aid: HashMap<i64, NotificationCopy> = targets
+        .iter()
+        .map(|t| {
+            let total_pts = total_points_by_id
+                .get(&t.athlete_id)
+                .copied()
+                .unwrap_or(0.0);
+            let goal_met = total_pts >= daily_goal;
+            let needed = (t.gap_points.floor() + 1.0).max(1.0);
+            let fav_ex =
+                most_logged_calisthenics_exercise_for_athlete(&logs, t.athlete_id, &scoring);
+            let hint_owned = fav_ex.and_then(|ex| {
+                let reps = fitness_scoring::reps_needed_for_points(
+                    &scoring,
+                    t.athlete_id,
+                    &ex,
+                    &standard_mods,
+                    0.0,
+                    needed,
+                    &athlete_maxes,
+                )?;
+                (reps <= 500).then_some((ex, reps))
+            });
+            let hint_ref = hint_owned.as_ref().map(|(ex, r)| (ex.as_str(), *r));
+            let copy = build_sniper_copy(&today, t, leader_name, goal_met, hint_ref);
+            (t.athlete_id, copy)
+        })
+        .collect();
+
+    let jobs: Vec<PushJob> = subs
+        .into_iter()
+        .filter_map(|sub| {
+            let copy = copy_by_aid.get(&sub.athlete_id)?;
+            Some(PushJob {
+                subscription_id: sub.id,
+                athlete_id: sub.athlete_id,
+                endpoint: sub.endpoint,
+                p256dh: sub.p256dh,
+                auth: sub.auth,
+                title: copy.title.clone(),
+                body: copy.body.clone(),
+                url: copy.url.clone(),
+                tag: copy.tag.clone(),
+                ttl_secs: SNIPER_NOTIFICATION_TTL_SECS,
+                urgency: copy.urgency.to_string(),
+                badge: copy.badge,
+            })
+        })
+        .collect();
+
+    let queued = enqueue_push_jobs(env, jobs).await?;
+    worker::console_log!(
+        "Sniper push dispatched for {}: targets={}, push_queued={}",
+        today,
+        targets.len(),
+        queued
+    );
+    Ok(queued)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1511,5 +1663,21 @@ mod tests {
             (pts - 570.0).abs() < 1e-6 && pts >= scoring.settings.daily_goal_points,
             "expected Felix's 2026-08-15 points to be 570.0 (goal met), got {pts}"
         );
+    }
+
+    #[test]
+    fn test_berlin_sniper_window_cet_and_cest() {
+        let dt = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc);
+        // Winter CET (UTC+1): 21:05 Berlin = 20:05 UTC
+        assert!(is_berlin_sniper_window(dt("2026-12-21T20:05:00Z")));
+        assert!(!is_berlin_sniper_window(dt("2026-12-21T19:05:00Z")));
+        assert!(!is_berlin_sniper_window(dt("2026-12-21T20:30:00Z")));
+        assert!(!is_berlin_sniper_window(dt("2026-12-21T21:05:00Z")));
+
+        // Summer CEST (UTC+2): 21:05 Berlin = 19:05 UTC
+        assert!(is_berlin_sniper_window(dt("2026-07-15T19:05:00Z")));
+        assert!(!is_berlin_sniper_window(dt("2026-07-15T18:05:00Z")));
+        assert!(!is_berlin_sniper_window(dt("2026-07-15T19:30:00Z")));
+        assert!(!is_berlin_sniper_window(dt("2026-07-15T20:05:00Z")));
     }
 }

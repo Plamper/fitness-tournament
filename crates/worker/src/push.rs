@@ -16,6 +16,8 @@ type HmacSha256 = Hmac<Sha256>;
 pub const PUSH_QUEUE_BINDING: &str = "PUSH_QUEUE";
 const MAX_QUEUE_BATCH_SIZE: usize = 100;
 const OVERTAKE_NOTIFICATION_TTL_SECS: u32 = 3 * 3600;
+pub const SNIPER_MAX_GAP_POINTS: f64 = 500.0;
+pub const SNIPER_NOTIFICATION_TTL_SECS: u32 = 30 * 60;
 const SCORE_EPS: f64 = 1e-6;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 const RECORD_SIZE: u32 = 4096;
@@ -637,6 +639,93 @@ pub fn build_wrapped_launch_copy(title: &str, slug: &str, is_test: bool) -> Noti
         tag: format!("ft-wrapped-{slug}"),
         urgency: "normal",
         badge: None,
+    }
+}
+
+const SNIPER_TEMPLATES: &[(&str, &str)] = &[
+    (
+        "25 min to snatch #1!",
+        "You're #{rank}, only {gap} pts behind {leader}{hint}. Win locks at 21:30.",
+    ),
+    (
+        "Final sprint: {gap} pts to #1",
+        "You're in #{rank} behind {leader}{hint}. 21:30 cutoff is right around the corner.",
+    ),
+    (
+        "Crown in reach before 21:30!",
+        "{leader} leads you by {gap} pts (#{rank}){hint}. Go take it!",
+    ),
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SniperTarget {
+    pub athlete_id: i64,
+    pub rank: usize,
+    pub your_points: f64,
+    pub leader_points: f64,
+    pub gap_points: f64,
+}
+
+/// Pure detector for ranks #2 and #3 trailing #1 by at most `max_gap` points.
+pub fn detect_sniper_targets(points_by_id: &HashMap<i64, f64>, max_gap: f64) -> Vec<SniperTarget> {
+    let mut ranked: Vec<(i64, f64)> = points_by_id
+        .iter()
+        .filter_map(|(&id, &pts)| (pts > SCORE_EPS).then_some((id, pts)))
+        .collect();
+    if ranked.len() < 2 {
+        return vec![];
+    }
+    ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+    let leader_points = ranked[0].1;
+    let mut targets = Vec::new();
+    for (idx, (athlete_id, your_points)) in ranked.iter().enumerate().skip(1).take(2) {
+        let gap_points = leader_points - *your_points;
+        if gap_points > SCORE_EPS && gap_points <= max_gap + SCORE_EPS {
+            targets.push(SniperTarget {
+                athlete_id: *athlete_id,
+                rank: idx + 1,
+                your_points: *your_points,
+                leader_points,
+                gap_points,
+            });
+        }
+    }
+    targets
+}
+
+pub fn build_sniper_copy(
+    tournament_date: &str,
+    target: &SniperTarget,
+    leader_name: &str,
+    goal_met: bool,
+    rep_hint: Option<(&str, u32)>,
+) -> NotificationCopy {
+    let gap = fmt_rounded((target.gap_points.floor() + 1.0).max(1.0));
+    let hint = match rep_hint {
+        Some((ex, reps)) if reps > 0 => format!(" (~{reps} {ex})"),
+        _ => String::new(),
+    };
+    let idx = variant_index(
+        tournament_date,
+        target.athlete_id,
+        17,
+        SNIPER_TEMPLATES.len(),
+    );
+    let (title_tpl, body_tpl) = SNIPER_TEMPLATES[idx];
+    let fill = |tpl: &str| {
+        tpl.replace("{rank}", &target.rank.to_string())
+            .replace("{gap}", &gap)
+            .replace("{leader}", leader_name)
+            .replace("{hint}", &hint)
+    };
+    NotificationCopy {
+        title: fill(title_tpl),
+        body: fill(body_tpl),
+        url: "/".to_string(),
+        tag: format!("ft-sniper-{tournament_date}-{}", target.athlete_id),
+        urgency: "high",
+        badge: (!goal_met).then_some(1),
     }
 }
 
@@ -1451,5 +1540,64 @@ mod tests {
         }"#;
         let parsed: PushJob = serde_json::from_str(legacy_json).expect("legacy PushJob");
         assert_eq!(parsed.badge, None);
+    }
+
+    #[test]
+    fn test_detect_sniper_targets() {
+        assert!(detect_sniper_targets(&HashMap::new(), SNIPER_MAX_GAP_POINTS).is_empty());
+
+        let mut pts = HashMap::new();
+        pts.insert(1, 1000.0);
+        assert!(detect_sniper_targets(&pts, SNIPER_MAX_GAP_POINTS).is_empty());
+
+        pts.insert(2, 750.0); // rank 2, gap 250 -> included
+        pts.insert(3, 500.0); // rank 3, gap 500 -> included (boundary)
+        pts.insert(4, 499.0); // rank 4 -> excluded
+        let targets = detect_sniper_targets(&pts, SNIPER_MAX_GAP_POINTS);
+        assert_eq!(targets.len(), 2);
+        assert_eq!(targets[0].athlete_id, 2);
+        assert_eq!(targets[0].rank, 2);
+        assert!((targets[0].gap_points - 250.0).abs() < 1e-6);
+        assert_eq!(targets[1].athlete_id, 3);
+        assert_eq!(targets[1].rank, 3);
+        assert!((targets[1].gap_points - 500.0).abs() < 1e-6);
+
+        // Over 500 gap excluded
+        pts.insert(3, 499.0);
+        let targets_narrow = detect_sniper_targets(&pts, SNIPER_MAX_GAP_POINTS);
+        assert_eq!(targets_narrow.len(), 1);
+        assert_eq!(targets_narrow[0].athlete_id, 2);
+
+        // Tied at #1 is not trailing #1
+        pts.insert(2, 1000.0);
+        assert!(detect_sniper_targets(&pts, SNIPER_MAX_GAP_POINTS).is_empty());
+    }
+
+    #[test]
+    fn test_build_sniper_copy() {
+        let target = SniperTarget {
+            athlete_id: 2,
+            rank: 2,
+            your_points: 750.0,
+            leader_points: 1000.0,
+            gap_points: 250.0,
+        };
+        let copy_hint = build_sniper_copy(
+            "2026-12-21",
+            &target,
+            "Felix",
+            false,
+            Some(("Pull-ups", 18)),
+        );
+        assert!(copy_hint.body.contains("Felix"));
+        assert!(copy_hint.body.contains("251"));
+        assert!(copy_hint.body.contains("#2"));
+        assert!(copy_hint.body.contains("~18 Pull-ups"));
+        assert_eq!(copy_hint.urgency, "high");
+        assert_eq!(copy_hint.badge, Some(1));
+
+        let copy_done = build_sniper_copy("2026-12-21", &target, "Felix", true, None);
+        assert!(!copy_done.body.contains("(~"));
+        assert_eq!(copy_done.badge, None);
     }
 }

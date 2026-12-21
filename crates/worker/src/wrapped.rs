@@ -2022,7 +2022,8 @@ async fn compute_from_db(
         .prepare(
             "SELECT tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json, streak_processed_at \
              FROM daily_rollovers \
-             WHERE tournament_date >= ?1 AND tournament_date <= ?2",
+             WHERE tournament_date >= ?1 AND tournament_date <= ?2 \
+             AND (win_processed_at IS NOT NULL OR streak_processed_at IS NOT NULL)",
         )
         .bind(&[
             JsValue::from_str(period_start),
