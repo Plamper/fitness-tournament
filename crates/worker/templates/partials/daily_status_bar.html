@@ -1,4 +1,4 @@
-<div id="global-daily-status" class="status-bar-meter" {% if oob %}hx-swap-oob="outerHTML"{% endif %}>
+<div id="global-daily-status" class="status-bar-meter" data-goal-met="{% match status %}{% when Some with (st) %}{% if st.goal_met %}1{% else %}0{% endif %}{% when None %}{% endmatch %}" {% if oob %}hx-swap-oob="outerHTML"{% endif %}>
   {% match status %}
     {% when Some with (st) %}
     <a href="/" class="status-bar-link" aria-label="Today's daily goal progress">

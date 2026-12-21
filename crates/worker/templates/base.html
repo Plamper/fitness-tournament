@@ -60,7 +60,7 @@
   {% if nav.is_authenticated %}
   <header class="top-bar" role="banner">
     <div class="top-bar-inner">
-      <div id="global-daily-status" class="status-bar-meter">
+      <div id="global-daily-status" class="status-bar-meter" data-goal-met="{% match nav.daily_status %}{% when Some with (st) %}{% if st.goal_met %}1{% else %}0{% endif %}{% when None %}{% endmatch %}">
         {% match nav.daily_status %}
           {% when Some with (st) %}
           <a href="/" class="status-bar-link" aria-label="Today's daily goal progress">

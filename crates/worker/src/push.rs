@@ -33,6 +33,8 @@ pub struct PushJob {
     pub tag: String,
     pub ttl_secs: u32,
     pub urgency: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -68,6 +70,7 @@ pub struct NotificationCopy {
     pub url: String,
     pub tag: String,
     pub urgency: &'static str,
+    pub badge: Option<u32>,
 }
 
 pub fn load_vapid_config(env: &Env) -> Option<VapidConfig> {
@@ -460,6 +463,7 @@ pub fn build_streak_reminder_copy(
         url: "/".to_string(),
         tag: format!("ft-streak-{tournament_date}"),
         urgency: "high",
+        badge: Some(1),
     }
 }
 
@@ -509,6 +513,7 @@ pub fn build_winner_copy(
         url: "/".to_string(),
         tag: format!("ft-win-{tournament_date}"),
         urgency,
+        badge: (!goal_met).then_some(1),
     }
 }
 
@@ -618,6 +623,7 @@ pub fn build_overtake_copy(
         url: "/".to_string(),
         tag: format!("ft-overtake-{tournament_date}-{overtaken_id}"),
         urgency: "normal",
+        badge: None,
     }
 }
 
@@ -630,6 +636,7 @@ pub fn build_wrapped_launch_copy(title: &str, slug: &str, is_test: bool) -> Noti
         url: format!("/wrapped/{slug}"),
         tag: format!("ft-wrapped-{slug}"),
         urgency: "normal",
+        badge: None,
     }
 }
 
@@ -737,6 +744,7 @@ pub async fn maybe_enqueue_overtake_pushes(
                 tag: copy.tag.clone(),
                 ttl_secs: OVERTAKE_NOTIFICATION_TTL_SECS,
                 urgency: copy.urgency.to_string(),
+                badge: copy.badge,
             })
         })
         .collect();
@@ -1074,13 +1082,16 @@ mod webcrypto {
         let audience = extract_push_audience(&job.endpoint).map_err(worker::Error::RustError)?;
         let jwt = sign_vapid_jwt(&subtle, vapid, &audience).await?;
 
-        let payload_json = serde_json::json!({
+        let mut payload = serde_json::json!({
             "title": job.title,
             "body": job.body,
             "url": job.url,
             "tag": job.tag,
-        })
-        .to_string();
+        });
+        if let Some(badge) = job.badge {
+            payload["badge"] = serde_json::json!(badge);
+        }
+        let payload_json = payload.to_string();
 
         let encrypted =
             encrypt_aes128gcm(&subtle, &job.p256dh, &job.auth, payload_json.as_bytes()).await?;
@@ -1407,5 +1418,38 @@ mod tests {
         assert_eq!(lead.url, "/");
         assert_eq!(lead.tag, "ft-overtake-2026-12-19-3");
         assert_eq!(lead.urgency, "normal");
+        assert_eq!(lead.badge, None);
+    }
+
+    #[test]
+    fn test_notification_badge_policy_and_push_job_compat() {
+        let streak = build_streak_reminder_copy("2026-12-21", 1, 200.0, 500.0, 4);
+        assert_eq!(streak.badge, Some(1));
+
+        let win_sub_goal = build_winner_copy("2026-12-21", 1, 350.0, 500.0, 4, &[], false);
+        assert_eq!(win_sub_goal.badge, Some(1));
+
+        let win_done = build_winner_copy("2026-12-21", 1, 600.0, 500.0, 4, &[], true);
+        assert_eq!(win_done.badge, None);
+
+        let wrapped = build_wrapped_launch_copy("2026 Wrapped", "2026-wrapped", false);
+        assert_eq!(wrapped.badge, None);
+
+        // Older in-flight queue jobs without `badge` must still deserialize cleanly.
+        let legacy_json = r#"{
+            "subscription_id": 1,
+            "athlete_id": 2,
+            "endpoint": "https://push.example/sub",
+            "p256dh": "abc",
+            "auth": "def",
+            "title": "Hi",
+            "body": "Body",
+            "url": "/",
+            "tag": "ft-legacy",
+            "ttl_secs": 300,
+            "urgency": "normal"
+        }"#;
+        let parsed: PushJob = serde_json::from_str(legacy_json).expect("legacy PushJob");
+        assert_eq!(parsed.badge, None);
     }
 }

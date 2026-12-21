@@ -1135,6 +1135,28 @@
     }
   });
 
+  function syncAppBadge() {
+    if (
+      !navigator ||
+      typeof navigator.setAppBadge !== "function" ||
+      typeof navigator.clearAppBadge !== "function"
+    ) {
+      return;
+    }
+    var el = document.getElementById("global-daily-status");
+    if (!el) return;
+    var state = el.getAttribute("data-goal-met");
+    if (state === "0") {
+      navigator.setAppBadge(1).catch(function () {
+        /* ignore unsupported or permission errors */
+      });
+    } else if (state === "1") {
+      navigator.clearAppBadge().catch(function () {
+        /* ignore unsupported or permission errors */
+      });
+    }
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     var wrBanners = document.querySelectorAll("[data-wrapped-banner-id]");
     for (var w = 0; w < wrBanners.length; w++) {
@@ -1150,6 +1172,21 @@
         /* ignore */
       }
     }
+    syncAppBadge();
+  });
+
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) syncAppBadge();
+  });
+
+  document.addEventListener("htmx:oobAfterSwap", function (e) {
+    if (e && e.detail && e.detail.target && e.detail.target.id === "global-daily-status") {
+      syncAppBadge();
+    }
+  });
+
+  document.addEventListener("htmx:afterSettle", function () {
+    syncAppBadge();
   });
 
   document.addEventListener("htmx:afterSwap", function (e) {
