@@ -1,5 +1,8 @@
 <div class="logger-card-header">
-  <div class="card-title">Log a Set</div>
+  <div class="logger-title-group">
+    <div class="card-title">Log a Set</div>
+    <span id="rest-timer" class="rest-timer mono" aria-live="off" title="Time since your last set today" hidden></span>
+  </div>
   {% if !form.machine_exercises.is_empty() %}
   <div class="logger-mode-toggle" role="group" aria-label="Training mode">
     <button type="button"
@@ -19,6 +22,10 @@
   </div>
   {% endif %}
 </div>
+
+{% let quick_chips = &form.quick_chips %}
+{% let oob = false %}
+{% include "partials/quick_chips.html" %}
 
 <form id="log-set-form"
       hx-post="/sets"

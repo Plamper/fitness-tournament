@@ -168,6 +168,7 @@ pub struct MatrixRow {
 #[derive(Debug, Clone)]
 pub struct DashboardData {
     pub date: String,
+    pub today_berlin: String,
     pub prev_date: String,
     pub next_date: String,
     pub has_next_date: bool,
@@ -180,6 +181,8 @@ pub struct DashboardData {
     pub feed: Vec<FeedItem>,
     pub goal_line_pct: f64,
     pub my_today_points: f64,
+    pub my_athlete_id_str: String,
+    pub my_last_set_at_iso: Option<String>,
 }
 
 pub fn now_utc_iso() -> String {
@@ -681,34 +684,73 @@ struct RecentSetRow {
     added_load_pct: f64,
 }
 
-fn summarize_last_logged_set(rows: &[RecentSetRow]) -> Option<LastSetPrefill> {
-    let first = rows.first()?;
-    let mut sets = 1_i64;
-    for row in rows.iter().skip(1) {
-        if row.logged_at == first.logged_at
-            && row.item_name == first.item_name
-            && (row.reps - first.reps).abs() < 1e-6
-            && row.modifiers == first.modifiers
-            && (row.added_load_pct - first.added_load_pct).abs() < 1e-6
-        {
-            sets += 1;
-        } else {
-            break;
-        }
-    }
-    Some(LastSetPrefill {
-        exercise: first.item_name.clone(),
-        sets: sets.clamp(1, 20),
-        reps: first.reps.max(0.0),
-        added_load_pct: (first.added_load_pct * 100.0).max(0.0),
-        modifiers: parse_modifiers(&first.modifiers),
-    })
+fn recent_set_dedup_key(item: &LastSetPrefill) -> (String, i64, Vec<String>, i64) {
+    let mut mods: Vec<String> = item
+        .modifiers
+        .iter()
+        .filter(|m| m.as_str() != "Standard")
+        .map(|m| m.to_ascii_lowercase())
+        .collect();
+    mods.sort();
+    mods.dedup();
+    (
+        item.exercise.clone(),
+        (item.reps * 100.0).round() as i64,
+        mods,
+        (item.added_load_pct * 10.0).round() as i64,
+    )
 }
 
-pub async fn load_last_logged_set(
+fn summarize_recent_logged_sets(rows: &[RecentSetRow], max_items: usize) -> Vec<LastSetPrefill> {
+    if max_items == 0 || rows.is_empty() {
+        return vec![];
+    }
+    let mut result = Vec::with_capacity(max_items);
+    let mut seen = std::collections::HashSet::new();
+    let mut i = 0usize;
+    while i < rows.len() && result.len() < max_items {
+        let first = &rows[i];
+        let mut sets = 1_i64;
+        let mut j = i + 1;
+        while j < rows.len() {
+            let next = &rows[j];
+            if next.logged_at == first.logged_at
+                && next.item_name == first.item_name
+                && (next.reps - first.reps).abs() < 1e-6
+                && next.modifiers == first.modifiers
+                && (next.added_load_pct - first.added_load_pct).abs() < 1e-6
+            {
+                sets += 1;
+                j += 1;
+            } else {
+                break;
+            }
+        }
+        let candidate = LastSetPrefill {
+            exercise: first.item_name.clone(),
+            sets: sets.clamp(1, 20),
+            reps: first.reps.max(0.0),
+            added_load_pct: (first.added_load_pct * 100.0).max(0.0),
+            modifiers: parse_modifiers(&first.modifiers),
+        };
+        if seen.insert(recent_set_dedup_key(&candidate)) {
+            result.push(candidate);
+        }
+        i = j;
+    }
+    result
+}
+
+#[cfg(test)]
+fn summarize_last_logged_set(rows: &[RecentSetRow]) -> Option<LastSetPrefill> {
+    summarize_recent_logged_sets(rows, 1).into_iter().next()
+}
+
+pub async fn load_recent_logged_sets(
     db: &D1Database,
     athlete_id: i64,
-) -> Result<Option<LastSetPrefill>> {
+    max_items: usize,
+) -> Result<Vec<LastSetPrefill>> {
     let rows = db
         .prepare(
             "SELECT logged_at, item_name, reps, modifiers, added_load_pct \
@@ -721,7 +763,18 @@ pub async fn load_last_logged_set(
         .await?
         .results::<RecentSetRow>()?;
 
-    Ok(summarize_last_logged_set(&rows))
+    Ok(summarize_recent_logged_sets(&rows, max_items))
+}
+
+#[allow(dead_code)]
+pub async fn load_last_logged_set(
+    db: &D1Database,
+    athlete_id: i64,
+) -> Result<Option<LastSetPrefill>> {
+    Ok(load_recent_logged_sets(db, athlete_id, 1)
+        .await?
+        .into_iter()
+        .next())
 }
 
 pub async fn load_nav_daily_status(
@@ -1079,9 +1132,21 @@ pub async fn build_dashboard_data(
     let my_today_points = my_athlete_id
         .and_then(|id| points_by_id.get(&id).copied())
         .unwrap_or(0.0);
+    let my_last_set_at_iso = if is_today {
+        my_athlete_id.and_then(|aid| {
+            logs.iter()
+                .find(|l| {
+                    l.athlete_id == aid && l.entry_type == "exercise" && l.is_retroactive == 0
+                })
+                .map(|l| l.logged_at.clone())
+        })
+    } else {
+        None
+    };
 
     Ok(DashboardData {
         date: date.to_string(),
+        today_berlin: today,
         prev_date,
         next_date,
         has_next_date,
@@ -1094,6 +1159,8 @@ pub async fn build_dashboard_data(
         feed,
         goal_line_pct,
         my_today_points,
+        my_athlete_id_str: my_athlete_id.map(|id| id.to_string()).unwrap_or_default(),
+        my_last_set_at_iso,
     })
 }
 
@@ -1464,6 +1531,65 @@ mod tests {
             last.modifiers,
             vec!["Explosive".to_string(), "Rings".to_string()]
         );
+    }
+
+    #[test]
+    fn test_summarize_recent_logged_sets_dedup_and_order() {
+        let rows = vec![
+            RecentSetRow {
+                logged_at: "2026-12-17T20:10:00Z".to_string(),
+                item_name: "Pull-ups".to_string(),
+                reps: 12.0,
+                modifiers: "Rings, Explosive".to_string(),
+                added_load_pct: 0.15,
+            },
+            RecentSetRow {
+                logged_at: "2026-12-17T20:10:00Z".to_string(),
+                item_name: "Pull-ups".to_string(),
+                reps: 12.0,
+                modifiers: "Rings, Explosive".to_string(),
+                added_load_pct: 0.15,
+            },
+            RecentSetRow {
+                logged_at: "2026-12-17T20:05:00Z".to_string(),
+                item_name: "Push-ups".to_string(),
+                reps: 25.0,
+                modifiers: "Standard".to_string(),
+                added_load_pct: 0.0,
+            },
+            // Duplicate of first entry with modifiers in different order -> skipped
+            RecentSetRow {
+                logged_at: "2026-12-17T19:50:00Z".to_string(),
+                item_name: "Pull-ups".to_string(),
+                reps: 12.0,
+                modifiers: "Explosive, Rings".to_string(),
+                added_load_pct: 0.15,
+            },
+            RecentSetRow {
+                logged_at: "2026-12-17T19:40:00Z".to_string(),
+                item_name: "Hang (sec)".to_string(),
+                reps: 45.0,
+                modifiers: "Standard".to_string(),
+                added_load_pct: 0.0,
+            },
+            // Beyond cap of 3
+            RecentSetRow {
+                logged_at: "2026-12-17T19:30:00Z".to_string(),
+                item_name: "Squats".to_string(),
+                reps: 30.0,
+                modifiers: "Standard".to_string(),
+                added_load_pct: 0.0,
+            },
+        ];
+
+        let recent = summarize_recent_logged_sets(&rows, 3);
+        assert_eq!(recent.len(), 3);
+        assert_eq!(recent[0].exercise, "Pull-ups");
+        assert_eq!(recent[0].sets, 2);
+        assert_eq!(recent[1].exercise, "Push-ups");
+        assert_eq!(recent[1].sets, 1);
+        assert_eq!(recent[2].exercise, "Hang (sec)");
+        assert_eq!(recent[2].sets, 1);
     }
 
     #[test]

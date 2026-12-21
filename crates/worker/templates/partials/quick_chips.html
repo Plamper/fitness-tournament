@@ -1,0 +1,16 @@
+<div id="quick-chips-wrap" {% if oob %}hx-swap-oob="outerHTML"{% endif %}>
+  {% if !quick_chips.is_empty() %}
+  <div class="quick-chips" role="group" aria-label="Quick fill recent sets">
+    {% for chip in quick_chips %}
+    <button type="button"
+            class="quick-chip {% if chip.is_selected %}is-selected{% endif %}"
+            hx-get="/partials/log-form?{{ chip.query_string }}"
+            hx-target="#log-set-form-wrap"
+            hx-swap="innerHTML"
+            hx-include="#tournament_date">
+      <span>{{ chip.label }}</span>
+    </button>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
