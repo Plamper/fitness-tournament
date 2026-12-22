@@ -462,12 +462,17 @@
           {% endfor %}
         </select>
       </div>
+      <div class="field">
+        <label for="push_test_kind">Notification Type</label>
+        <select id="push_test_kind" name="kind">
+          {% for ed in push_template_editors %}
+          <option value="{{ ed.key }}">{{ ed.label }}</option>
+          {% endfor %}
+        </select>
+      </div>
     </div>
-    <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
-      <button type="submit" name="kind" value="streak" class="btn btn-sm">Send Test Streak Reminder</button>
-      <button type="submit" name="kind" value="win" class="btn btn-sm btn-ghost">Send Test Win Notification</button>
-      <button type="submit" name="kind" value="combined" class="btn btn-sm btn-ghost">Send Test Sub-Goal Win</button>
-      <button type="submit" name="kind" value="overtake" class="btn btn-sm btn-ghost">Send Test Overtake</button>
+    <div>
+      <button type="submit" class="btn btn-sm">Send Test Notification</button>
     </div>
   </form>
   {% else if !push_vapid_ready %}
@@ -479,6 +484,49 @@
     No devices have enabled push notifications yet. Enable notifications from the account menu or banner on your browser/PWA, then reload this page to send a test push.
   </p>
   {% endif %}
+
+  <details class="collapsible push-tpl-section">
+    <summary>
+      Customize Notification Text
+      {% if push_customized_count > 0 %}<span class="badge badge-accent" style="margin-left: 0.35rem;">{{ push_customized_count }} customized</span>{% endif %}
+    </summary>
+    <p class="push-tpl-help">
+      One variant per line using <code>Title | Body</code>. Types with multiple lines rotate deterministically per day and athlete.
+    </p>
+    <div class="push-tpl-list">
+      {% for ed in push_template_editors %}
+      <details class="push-tpl-item">
+        <summary class="push-tpl-summary">
+          <span>{{ ed.label }}</span>
+          <span class="push-tpl-badges">
+            <span class="badge">{{ ed.variant_count }} variant{% if ed.variant_count != 1 %}s{% endif %}</span>
+            {% if ed.is_customized %}<span class="badge badge-accent">customized</span>{% else %}<span class="badge">default</span>{% endif %}
+          </span>
+        </summary>
+        <div class="push-tpl-body">
+          <p class="push-tpl-desc">{{ ed.description }}</p>
+          <p class="push-tpl-tokens">
+            Placeholders:
+            {% for tok in ed.placeholders %}<code>{{ tok }}</code> {% endfor %}
+          </p>
+          <form method="post" action="/admin/push/templates" class="push-tpl-form">
+            <input type="hidden" name="kind" value="{{ ed.key }}">
+            <textarea name="variants" rows="4" class="push-tpl-textarea mono" spellcheck="false" required>{{ ed.textarea_value }}</textarea>
+            <div class="push-tpl-actions">
+              <button type="submit" class="btn btn-sm">Save Copy</button>
+            </div>
+          </form>
+          {% if ed.is_customized %}
+          <form method="post" action="/admin/push/templates/reset" class="push-tpl-reset">
+            <input type="hidden" name="kind" value="{{ ed.key }}">
+            <button type="submit" class="btn btn-sm btn-ghost">Reset to Default</button>
+          </form>
+          {% endif %}
+        </div>
+      </details>
+      {% endfor %}
+    </div>
+  </details>
 </div>
 
 <figure class="table-card" style="margin-top: 1.5rem;">

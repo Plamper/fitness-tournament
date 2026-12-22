@@ -11,9 +11,12 @@ use crate::kanidm_admin::{
     validate_email,
 };
 use crate::push::{
-    build_overtake_copy, build_streak_reminder_copy, build_winner_copy, build_wrapped_launch_copy,
-    enqueue_push_jobs, list_subscriptions_for_athlete, list_subscriptions_for_athletes,
-    load_vapid_config, PushJob,
+    build_overtake_copy, build_peer_nudge_copy, build_sniper_copy, build_streak_reminder_copy,
+    build_winner_copy, build_wrapped_launch_copy, enqueue_push_jobs, format_variants_textarea,
+    list_subscriptions_for_athlete, list_subscriptions_for_athletes,
+    load_notification_template_for_kind, load_notification_templates, load_vapid_config,
+    parse_variants_textarea, reset_notification_template, save_notification_template,
+    NotificationKind, PushJob, SniperTarget,
 };
 use crate::routes::{render_error, render_html, NavContext};
 use crate::wrapped::{
@@ -52,6 +55,17 @@ pub struct PushSubscriberView {
     pub athlete_id: i64,
     pub display_name: String,
     pub device_count: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct PushTemplateEditorView {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub description: &'static str,
+    pub placeholders: &'static [&'static str],
+    pub textarea_value: String,
+    pub variant_count: usize,
+    pub is_customized: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -132,6 +146,8 @@ struct AdminTemplate {
     push_subscribers: Vec<PushSubscriberView>,
     push_total_devices: usize,
     default_push_athlete_id: i64,
+    push_template_editors: Vec<PushTemplateEditorView>,
+    push_customized_count: usize,
     wrapped_editions: Vec<WrappedEditionAdminView>,
     wrapped_live_title: Option<String>,
     wrapped_test_title: Option<String>,
@@ -272,6 +288,24 @@ async fn render_admin(
         .or_else(|| push_subscribers.first().map(|s| s.athlete_id))
         .unwrap_or(0);
 
+    let push_templates = load_notification_templates(db).await.unwrap_or_default();
+    let push_customized_count = push_templates.customized_count();
+    let push_template_editors: Vec<PushTemplateEditorView> = NotificationKind::ALL
+        .iter()
+        .map(|&kind| {
+            let variants = push_templates.variants(kind);
+            PushTemplateEditorView {
+                key: kind.key(),
+                label: kind.label(),
+                description: kind.description(),
+                placeholders: kind.placeholders(),
+                textarea_value: format_variants_textarea(&variants),
+                variant_count: variants.len(),
+                is_customized: push_templates.is_customized(kind),
+            }
+        })
+        .collect();
+
     let today_str = today_berlin();
     let today_nd = NaiveDate::parse_from_str(&today_str, "%Y-%m-%d")
         .unwrap_or_else(|_| NaiveDate::from_ymd_opt(2026, 12, 17).unwrap());
@@ -325,6 +359,8 @@ async fn render_admin(
         push_subscribers,
         push_total_devices,
         default_push_athlete_id,
+        push_template_editors,
+        push_customized_count,
         wrapped_editions,
         wrapped_live_title,
         wrapped_test_title,
@@ -1244,7 +1280,17 @@ pub async fn post_admin_test_push(
         .get("athlete_id")
         .and_then(|s| s.trim().parse().ok())
         .unwrap_or(0);
-    let kind = form.get("kind").map(String::as_str).unwrap_or("streak");
+    let raw_kind = form
+        .get("kind")
+        .map(String::as_str)
+        .unwrap_or("active_streak");
+    let target_kind = match raw_kind {
+        "streak" => NotificationKind::ActiveStreak,
+        "win" => NotificationKind::WinnerSolo,
+        "combined" => NotificationKind::WinnerSubGoal,
+        other => NotificationKind::from_key(other).unwrap_or(NotificationKind::ActiveStreak),
+    };
+    let kind = target_kind.key();
 
     let athletes = list_athletes(db, false).await?;
     let Some(target) = athletes.iter().find(|a| a.id == athlete_id) else {
@@ -1276,9 +1322,22 @@ pub async fn post_admin_test_push(
     let scoring = load_scoring_config(db).await?;
     let goal = scoring.settings.daily_goal_points;
     let today = today_berlin();
-    let copy = match kind {
-        "overtake" => build_overtake_copy(&today, "Oliver", target.id, goal + 120.0, goal + 85.0),
-        "win" => build_winner_copy(
+    let templates = load_notification_template_for_kind(db, target_kind)
+        .await
+        .unwrap_or_default();
+    let copy = match target_kind {
+        NotificationKind::ActiveStreak => build_streak_reminder_copy(
+            &today,
+            target.id,
+            (goal * 0.4).round(),
+            goal,
+            target.current_streak.max(3),
+            &templates,
+        ),
+        NotificationKind::FreshGoal => {
+            build_streak_reminder_copy(&today, target.id, (goal * 0.4).round(), goal, 0, &templates)
+        }
+        NotificationKind::WinnerSolo => build_winner_copy(
             &today,
             target.id,
             goal + 180.0,
@@ -1286,8 +1345,19 @@ pub async fn post_admin_test_push(
             target.current_streak,
             &[],
             true,
+            &templates,
         ),
-        "combined" => build_winner_copy(
+        NotificationKind::WinnerTie => build_winner_copy(
+            &today,
+            target.id,
+            goal + 180.0,
+            goal,
+            target.current_streak,
+            &["Oliver".to_string()],
+            true,
+            &templates,
+        ),
+        NotificationKind::WinnerSubGoal => build_winner_copy(
             &today,
             target.id,
             (goal * 0.65).round(),
@@ -1295,14 +1365,45 @@ pub async fn post_admin_test_push(
             target.current_streak.max(3),
             &[],
             false,
+            &templates,
         ),
-        _ => build_streak_reminder_copy(
+        NotificationKind::Overtake => build_overtake_copy(
             &today,
+            "Oliver",
+            target.id,
+            goal + 120.0,
+            goal + 85.0,
+            &templates,
+        ),
+        NotificationKind::Sniper => {
+            let sample_target = SniperTarget {
+                athlete_id: target.id,
+                rank: 2,
+                your_points: goal + 250.0,
+                leader_points: goal + 420.0,
+                gap_points: 170.0,
+            };
+            build_sniper_copy(
+                &today,
+                &sample_target,
+                "Oliver",
+                false,
+                Some(("Pull-ups", 12)),
+                &templates,
+            )
+        }
+        NotificationKind::PeerNudge => build_peer_nudge_copy(
+            &today,
+            "Oliver",
             target.id,
             (goal * 0.4).round(),
             goal,
             target.current_streak.max(3),
+            &templates,
         ),
+        NotificationKind::WrappedLaunch => {
+            build_wrapped_launch_copy("2026 Wrapped", "test-wrapped", true, &templates)
+        }
     };
 
     let jobs: Vec<PushJob> = subs
@@ -1350,6 +1451,94 @@ pub async fn post_admin_test_push(
     }
 }
 
+pub async fn post_admin_save_push_template(
+    mut req: Request,
+    env: &Env,
+    db: &D1Database,
+    user: &AuthUser,
+) -> Result<Response> {
+    if let Err(resp) = require_organizer(user) {
+        return Ok(resp);
+    }
+    let ctx = AdminRenderCtx::from_req(&req, env);
+    let body = req.text().await?;
+    let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
+        .into_owned()
+        .collect();
+    let Some(kind) = form.get("kind").and_then(|k| NotificationKind::from_key(k)) else {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some("Unknown notification type.".into()),
+            "error",
+        )
+        .await;
+    };
+    let raw = form.get("variants").map(String::as_str).unwrap_or("");
+    let variants = match parse_variants_textarea(raw) {
+        Ok(v) => v,
+        Err(err) => {
+            return render_admin(
+                &ctx,
+                db,
+                user,
+                Some(format!("{} not saved: {err}", kind.label())),
+                "error",
+            )
+            .await;
+        }
+    };
+    save_notification_template(db, kind, &variants, &now_utc_iso()).await?;
+    render_admin(
+        &ctx,
+        db,
+        user,
+        Some(format!(
+            "Saved {} custom variant(s) for \"{}\".",
+            variants.len(),
+            kind.label()
+        )),
+        "ok",
+    )
+    .await
+}
+
+pub async fn post_admin_reset_push_template(
+    mut req: Request,
+    env: &Env,
+    db: &D1Database,
+    user: &AuthUser,
+) -> Result<Response> {
+    if let Err(resp) = require_organizer(user) {
+        return Ok(resp);
+    }
+    let ctx = AdminRenderCtx::from_req(&req, env);
+    let body = req.text().await?;
+    let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
+        .into_owned()
+        .collect();
+    let Some(kind) = form.get("kind").and_then(|k| NotificationKind::from_key(k)) else {
+        return render_admin(
+            &ctx,
+            db,
+            user,
+            Some("Unknown notification type.".into()),
+            "error",
+        )
+        .await;
+    };
+    reset_notification_template(db, kind).await?;
+    render_admin(
+        &ctx,
+        db,
+        user,
+        Some(format!("Reset \"{}\" back to default copy.", kind.label())),
+        "ok",
+    )
+    .await
+}
+
 async fn enqueue_wrapped_live_push(
     env: &Env,
     db: &D1Database,
@@ -1369,7 +1558,10 @@ async fn enqueue_wrapped_live_push(
     if subs.is_empty() {
         return Ok(0);
     }
-    let copy = build_wrapped_launch_copy(title, slug, false);
+    let templates = load_notification_template_for_kind(db, NotificationKind::WrappedLaunch)
+        .await
+        .unwrap_or_default();
+    let copy = build_wrapped_launch_copy(title, slug, false, &templates);
     let jobs: Vec<PushJob> = subs
         .into_iter()
         .map(|sub| PushJob {
@@ -1658,7 +1850,10 @@ pub async fn post_admin_wrapped_test_push(
         .await;
     }
 
-    let copy = build_wrapped_launch_copy(&ed.title, &ed.slug, true);
+    let templates = load_notification_template_for_kind(db, NotificationKind::WrappedLaunch)
+        .await
+        .unwrap_or_default();
+    let copy = build_wrapped_launch_copy(&ed.title, &ed.slug, true, &templates);
     let jobs: Vec<PushJob> = subs
         .into_iter()
         .map(|sub| PushJob {
