@@ -13,6 +13,8 @@
   var hangRunning = false;
   var LOG_COOLDOWN_MS = 2200;
   var LOG_ERROR_MS = 3000;
+  var REST_TIMER_KEY = "ft_rest_timer";
+  var restTickTimer = null;
   var logCooldownTimer = null;
   var logErrorTimer = null;
   var logCooldownActive = false;
@@ -1081,9 +1083,168 @@
     showLogError("Failed — tap to retry");
   });
 
+  function berlinTodayYmd() {
+    try {
+      return new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Europe/Berlin",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(new Date());
+    } catch (_err) {
+      var now = new Date();
+      return (
+        now.getFullYear() +
+        "-" +
+        String(now.getMonth() + 1).padStart(2, "0") +
+        "-" +
+        String(now.getDate()).padStart(2, "0")
+      );
+    }
+  }
+
+  function formatRestElapsed(elapsedSec) {
+    var sec = Math.max(0, Math.floor(elapsedSec));
+    if (sec < 60) return sec + "s";
+    if (sec < 3600) {
+      var mins = Math.floor(sec / 60);
+      var rem = sec % 60;
+      return mins + ":" + String(rem).padStart(2, "0");
+    }
+    var hours = Math.floor(sec / 3600);
+    var remMins = Math.floor((sec % 3600) / 60);
+    return hours + "h " + String(remMins).padStart(2, "0") + "m";
+  }
+
+  function readRestState() {
+    try {
+      var raw = window.localStorage.getItem(REST_TIMER_KEY);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (
+        !parsed ||
+        typeof parsed.tsMs !== "number" ||
+        !isFinite(parsed.tsMs) ||
+        typeof parsed.date !== "string"
+      ) {
+        return null;
+      }
+      return parsed;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function writeRestState(state) {
+    try {
+      window.localStorage.setItem(REST_TIMER_KEY, JSON.stringify(state));
+    } catch (_err) {
+      /* ignore storage errors */
+    }
+  }
+
+  function clearRestTimer() {
+    if (restTickTimer) {
+      clearTimeout(restTickTimer);
+      restTickTimer = null;
+    }
+    try {
+      window.localStorage.removeItem(REST_TIMER_KEY);
+    } catch (_err) {
+      /* ignore storage errors */
+    }
+    var el = document.getElementById("rest-timer");
+    if (el) {
+      el.textContent = "";
+      el.hidden = true;
+    }
+  }
+
+  function tickRestTimer() {
+    if (restTickTimer) {
+      clearTimeout(restTickTimer);
+      restTickTimer = null;
+    }
+    var el = document.getElementById("rest-timer");
+    var state = readRestState();
+    var syncEl = document.getElementById("rest-timer-sync");
+    var domAthleteId = syncEl ? syncEl.getAttribute("data-rest-athlete-id") || "" : "";
+    if (!state || (domAthleteId && state.athleteId !== domAthleteId)) {
+      if (el) {
+        el.textContent = "";
+        el.hidden = true;
+      }
+      return;
+    }
+    if (berlinTodayYmd() !== state.date) {
+      clearRestTimer();
+      return;
+    }
+    var elapsedSec = Math.max(0, Math.floor((Date.now() - state.tsMs) / 1000));
+    if (el) {
+      el.textContent = formatRestElapsed(elapsedSec);
+      el.hidden = false;
+    }
+    var delayMs = elapsedSec < 3600 ? 1000 : Math.max(1000, (60 - (elapsedSec % 60)) * 1000);
+    restTickTimer = setTimeout(tickRestTimer, delayMs);
+  }
+
+  function syncRestTimerFromDom() {
+    var syncEl = document.getElementById("rest-timer-sync");
+    if (!syncEl) {
+      tickRestTimer();
+      return;
+    }
+    var today = syncEl.getAttribute("data-today-berlin") || berlinTodayYmd();
+    if (berlinTodayYmd() !== today) {
+      clearRestTimer();
+      return;
+    }
+    var athleteId = syncEl.getAttribute("data-rest-athlete-id") || "";
+    if (syncEl.getAttribute("data-is-today") !== "1") {
+      var existing = readRestState();
+      if (!athleteId || !existing || existing.athleteId !== athleteId) {
+        if (restTickTimer) {
+          clearTimeout(restTickTimer);
+          restTickTimer = null;
+        }
+        var timerEl = document.getElementById("rest-timer");
+        if (timerEl) {
+          timerEl.textContent = "";
+          timerEl.hidden = true;
+        }
+        return;
+      }
+      tickRestTimer();
+      return;
+    }
+    var lastSetAt = syncEl.getAttribute("data-last-set-at") || "";
+    if (!athleteId || !lastSetAt) {
+      clearRestTimer();
+      return;
+    }
+    var tsMs = Date.parse(lastSetAt);
+    if (!isFinite(tsMs)) {
+      clearRestTimer();
+      return;
+    }
+    writeRestState({ athleteId: athleteId, date: today, tsMs: tsMs });
+    tickRestTimer();
+  }
+
   document.addEventListener("ft:setLogged", function (e) {
-    var label = e && e.detail && e.detail.label ? e.detail.label : "Logged!";
+    var detail = e && e.detail ? e.detail : {};
+    var label = detail.label ? detail.label : "Logged!";
     showLogConfirmed(label);
+    if (detail.isTodayOwnSet && detail.loggedAt) {
+      var tsMs = Date.parse(detail.loggedAt);
+      if (isFinite(tsMs)) {
+        var syncEl = document.getElementById("rest-timer-sync");
+        var athleteId = syncEl ? syncEl.getAttribute("data-rest-athlete-id") || "" : "";
+        writeRestState({ athleteId: athleteId, date: berlinTodayYmd(), tsMs: tsMs });
+        tickRestTimer();
+      }
+    }
   });
 
   document.addEventListener("ft:setUndone", function () {
@@ -1150,10 +1311,16 @@
         /* ignore */
       }
     }
+    syncRestTimerFromDom();
+  });
+
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) tickRestTimer();
   });
 
   document.addEventListener("htmx:afterSwap", function (e) {
     if (e && e.detail && e.detail.target && e.detail.target.id === "log-set-form-wrap") {
+      if (hangRunning) stopHangTimer(false);
       logInFlight = false;
       clearLogCooldown();
       clearLogError();
@@ -1165,5 +1332,13 @@
     var sets = document.getElementById("sets");
     if (sets) syncSetPills(sets.value);
     if (document.getElementById("load-tray")) syncLoadUI("init");
+    if (
+      e &&
+      e.detail &&
+      e.detail.target &&
+      (e.detail.target.id === "dashboard-body" || e.detail.target.id === "log-set-form-wrap")
+    ) {
+      syncRestTimerFromDom();
+    }
   });
 })();
