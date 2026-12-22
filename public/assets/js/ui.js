@@ -1135,6 +1135,26 @@
     }
   });
 
+  function berlinTodayYmd() {
+    try {
+      return new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Europe/Berlin",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(new Date());
+    } catch (_err) {
+      var now = new Date();
+      return (
+        now.getFullYear() +
+        "-" +
+        String(now.getMonth() + 1).padStart(2, "0") +
+        "-" +
+        String(now.getDate()).padStart(2, "0")
+      );
+    }
+  }
+
   function syncAppBadge() {
     if (
       !navigator ||
@@ -1145,6 +1165,8 @@
     }
     var el = document.getElementById("global-daily-status");
     if (!el) return;
+    var renderedDate = el.getAttribute("data-today-berlin");
+    if (renderedDate && renderedDate !== berlinTodayYmd()) return;
     var state = el.getAttribute("data-goal-met");
     if (state === "0") {
       navigator.setAppBadge(1).catch(function () {
