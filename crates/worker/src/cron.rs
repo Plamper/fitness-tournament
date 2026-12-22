@@ -599,6 +599,49 @@ pub async fn run_scheduled_streak_rollover(db: &D1Database) -> Result<()> {
     Ok(())
 }
 
+pub async fn run_arena_scheduled_tasks(env: &Env, db: &D1Database) -> Result<()> {
+    let today = today_berlin();
+    let yesterday = yesterday_berlin();
+    let berlin_hour = Utc::now().with_timezone(&Berlin).hour();
+
+    match fitness_arena::service::run_midnight_boss_turn(db, &yesterday, &today).await {
+        Ok(notifs) => {
+            if let Err(err) = crate::push::enqueue_arena_notifications(env, db, notifs).await {
+                worker::console_error!("Failed to enqueue arena midnight notifications: {err:?}");
+            }
+        }
+        Err(err) => {
+            worker::console_error!("Arena midnight boss turn failed: {err:?}");
+        }
+    }
+
+    match fitness_arena::service::run_weekly_boss_rotation(db, &today).await {
+        Ok(notifs) => {
+            if let Err(err) = crate::push::enqueue_arena_notifications(env, db, notifs).await {
+                worker::console_error!(
+                    "Failed to enqueue arena weekly rotation notifications: {err:?}"
+                );
+            }
+        }
+        Err(err) => {
+            worker::console_error!("Arena weekly boss rotation failed: {err:?}");
+        }
+    }
+
+    match fitness_arena::service::run_morning_intent_push(db, &today, berlin_hour).await {
+        Ok(notifs) => {
+            if let Err(err) = crate::push::enqueue_arena_notifications(env, db, notifs).await {
+                worker::console_error!("Failed to enqueue arena morning notifications: {err:?}");
+            }
+        }
+        Err(err) => {
+            worker::console_error!("Arena morning intent push failed: {err:?}");
+        }
+    }
+
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReconcileAthleteDelta {
     pub athlete_id: i64,

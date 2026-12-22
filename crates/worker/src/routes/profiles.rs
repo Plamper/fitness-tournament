@@ -9,9 +9,11 @@ use crate::history::{
     load_first_activity_dates, load_last_settled_date, merge_rollover_snapshots,
     score_logs_with_historical_maxes, CompactHistLog,
 };
+use crate::routes::arena::ProfileCosmeticsView;
 use crate::routes::{render_error, render_html, NavContext};
 use askama::Template;
 use chrono::{Duration, NaiveDate};
+use fitness_arena::service::{load_equipped_title_labels, load_profile_cosmetics};
 use fitness_scoring::{
     compute_base_points, compute_live_streak, compute_personal_scalers,
     points_per_exercise_display, AthleteMaxes,
@@ -38,6 +40,7 @@ pub struct RosterCardView {
     pub current_streak: i64,
     pub pts_30d_fmt: String,
     pub ribbon: Vec<RibbonDay>,
+    pub equipped_title_label: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -118,6 +121,7 @@ struct ProfileDetailTemplate {
     beat_max_quest_points: i64,
     flash_msg: Option<String>,
     flash_kind: String,
+    cosmetics: ProfileCosmeticsView,
 }
 
 #[derive(Deserialize)]
@@ -296,6 +300,11 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
         total_30d_by_aid.insert(aid, sum);
     }
 
+    let active_id_vec: Vec<i64> = active_athletes.iter().map(|a| a.id).collect();
+    let equipped_titles = load_equipped_title_labels(db, &active_id_vec, &today_str)
+        .await
+        .unwrap_or_default();
+
     let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
     let mut live_streak_by_aid: HashMap<i64, i64> = HashMap::new();
     let mut roster: Vec<RosterCardView> = active_athletes
@@ -349,6 +358,7 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
                 current_streak: live_streak,
                 pts_30d_fmt: fmt_rounded(total_30d_by_aid.get(&a.id).copied().unwrap_or(0.0)),
                 ribbon,
+                equipped_title_label: equipped_titles.get(&a.id).cloned(),
             }
         })
         .collect();
@@ -714,6 +724,9 @@ async fn render_profile_detail(
     let cheat_sheet = cheat_items.into_iter().map(|(_, row)| row).collect();
 
     let can_edit = user.is_organizer || user.athlete.as_ref().map(|a| a.id) == Some(athlete_id);
+    let cosmetics_dto =
+        load_profile_cosmetics(db, athlete_id, &athlete.display_name, can_edit, &today_str).await?;
+    let cosmetics = ProfileCosmeticsView::from_dto(&cosmetics_dto);
 
     #[derive(Deserialize)]
     struct BeatMaxQuestRow {
@@ -758,6 +771,7 @@ async fn render_profile_detail(
         beat_max_quest_points,
         flash_msg,
         flash_kind: flash_kind.to_string(),
+        cosmetics,
     };
     render_html(&tpl, 200)
 }

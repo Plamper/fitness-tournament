@@ -119,8 +119,44 @@ pub struct ExerciseConfig {
     pub secondary_base_exercise: Option<String>,
     pub secondary_weight: Option<f64>,
     pub categories: Vec<MovementCategory>,
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub sort_order: i64,
     pub is_active: bool,
+}
+
+/// Parse a JSON array string (e.g. `["push","classic"]`) or comma-separated fallback into
+/// lowercased, trimmed, deduplicated tags.
+pub fn parse_tags_json(raw: &str) -> Vec<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let items: Vec<String> = if trimmed.starts_with('[') {
+        serde_json::from_str::<Vec<String>>(trimmed).unwrap_or_default()
+    } else {
+        trimmed.split(',').map(ToOwned::to_owned).collect()
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let norm = item.trim().to_ascii_lowercase();
+        if !norm.is_empty() && !out.contains(&norm) {
+            out.push(norm);
+        }
+    }
+    out
+}
+
+/// Serialize normalized tags into a compact JSON array string.
+pub fn tags_to_json(tags: &[String]) -> String {
+    let mut norm = Vec::new();
+    for t in tags {
+        let s = t.trim().to_ascii_lowercase();
+        if !s.is_empty() && !norm.contains(&s) {
+            norm.push(s);
+        }
+    }
+    serde_json::to_string(&norm).unwrap_or_else(|_| "[]".to_string())
 }
 
 impl ExerciseConfig {
@@ -171,6 +207,7 @@ impl Default for ScoringConfig {
                     mode: BasePointsMode,
                     fixed: Option<f64>,
                     cats: &[MovementCategory],
+                    tags: &[&str],
                     sort_order: i64| ExerciseConfig {
             id,
             name: name.to_string(),
@@ -182,6 +219,7 @@ impl Default for ScoringConfig {
             secondary_base_exercise: None,
             secondary_weight: None,
             categories: cats.to_vec(),
+            tags: tags.iter().map(|s| (*s).to_string()).collect(),
             sort_order,
             is_active: true,
         };
@@ -193,6 +231,7 @@ impl Default for ScoringConfig {
                    sec_ex: Option<&str>,
                    sec_weight: Option<f64>,
                    cats: &[MovementCategory],
+                   tags: &[&str],
                    sort_order: i64| ExerciseConfig {
             id,
             name: name.to_string(),
@@ -204,6 +243,7 @@ impl Default for ScoringConfig {
             secondary_base_exercise: sec_ex.map(ToOwned::to_owned),
             secondary_weight: sec_weight,
             categories: cats.to_vec(),
+            tags: tags.iter().map(|s| (*s).to_string()).collect(),
             sort_order,
             is_active: true,
         };
@@ -215,6 +255,7 @@ impl Default for ScoringConfig {
                 BasePointsMode::Dynamic,
                 None,
                 &[MovementCategory::Push],
+                &["push", "classic"],
                 1,
             ),
             core(
@@ -223,6 +264,7 @@ impl Default for ScoringConfig {
                 BasePointsMode::Fixed,
                 Some(9.5),
                 &[MovementCategory::Push],
+                &["push", "classic", "compound"],
                 2,
             ),
             core(
@@ -231,6 +273,7 @@ impl Default for ScoringConfig {
                 BasePointsMode::Fixed,
                 Some(9.0),
                 &[MovementCategory::Push],
+                &["push", "push_variant"],
                 3,
             ),
             core(
@@ -239,6 +282,7 @@ impl Default for ScoringConfig {
                 BasePointsMode::Dynamic,
                 None,
                 &[MovementCategory::Pull],
+                &["pull", "classic", "compound"],
                 4,
             ),
             core(
@@ -247,6 +291,7 @@ impl Default for ScoringConfig {
                 BasePointsMode::Fixed,
                 Some(8.0),
                 &[MovementCategory::Pull],
+                &["pull", "classic", "compound"],
                 5,
             ),
             core(
@@ -255,6 +300,7 @@ impl Default for ScoringConfig {
                 BasePointsMode::Dynamic,
                 None,
                 &[MovementCategory::Legs],
+                &["legs", "classic", "compound"],
                 6,
             ),
             core(
@@ -263,6 +309,7 @@ impl Default for ScoringConfig {
                 BasePointsMode::Dynamic,
                 None,
                 &[MovementCategory::Core],
+                &["core"],
                 7,
             ),
             core(
@@ -271,6 +318,7 @@ impl Default for ScoringConfig {
                 BasePointsMode::Dynamic,
                 None,
                 &[MovementCategory::Pull],
+                &["pull", "isometric", "grip"],
                 8,
             ),
             var(
@@ -281,6 +329,7 @@ impl Default for ScoringConfig {
                 None,
                 None,
                 &[MovementCategory::Push],
+                &["push", "push_variant", "unilateral"],
                 11,
             ),
             var(
@@ -291,6 +340,7 @@ impl Default for ScoringConfig {
                 None,
                 None,
                 &[MovementCategory::Legs],
+                &["legs"],
                 12,
             ),
             var(
@@ -301,6 +351,7 @@ impl Default for ScoringConfig {
                 None,
                 None,
                 &[MovementCategory::Legs],
+                &["legs", "unilateral"],
                 13,
             ),
             var(
@@ -311,6 +362,7 @@ impl Default for ScoringConfig {
                 None,
                 None,
                 &[MovementCategory::Core],
+                &["core"],
                 14,
             ),
             var(
@@ -321,6 +373,7 @@ impl Default for ScoringConfig {
                 Some("Dips"),
                 Some(1.0),
                 &[MovementCategory::Pull, MovementCategory::Push],
+                &["pull", "push", "compound", "heavy"],
                 15,
             ),
             var(
@@ -331,6 +384,7 @@ impl Default for ScoringConfig {
                 None,
                 None,
                 &[MovementCategory::Legs],
+                &["legs", "unilateral", "compound", "heavy"],
                 16,
             ),
             var(
@@ -341,6 +395,7 @@ impl Default for ScoringConfig {
                 None,
                 None,
                 &[MovementCategory::Push],
+                &["push", "push_variant"],
                 17,
             ),
             var(
@@ -351,6 +406,7 @@ impl Default for ScoringConfig {
                 None,
                 None,
                 &[MovementCategory::Legs],
+                &["legs", "unilateral"],
                 18,
             ),
             var(
@@ -361,6 +417,7 @@ impl Default for ScoringConfig {
                 None,
                 None,
                 &[MovementCategory::Push],
+                &["push", "push_variant", "heavy"],
                 19,
             ),
             var(
@@ -371,6 +428,7 @@ impl Default for ScoringConfig {
                 None,
                 None,
                 &[MovementCategory::Pull],
+                &["pull", "compound"],
                 20,
             ),
         ];
@@ -1372,6 +1430,7 @@ mod tests {
             secondary_base_exercise: Some("Push-ups".to_string()),
             secondary_weight: Some(1.0),
             categories: vec![MovementCategory::Pull, MovementCategory::Push],
+            tags: vec![],
             sort_order: 30,
             is_active: true,
         });
@@ -1551,6 +1610,7 @@ mod tests {
             secondary_base_exercise: Some("   ".to_string()),
             secondary_weight: Some(1.0),
             categories: vec![],
+            tags: vec![],
             sort_order: 50,
             is_active: true,
         });

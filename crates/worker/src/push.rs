@@ -744,6 +744,59 @@ pub async fn maybe_enqueue_overtake_pushes(
     enqueue_push_jobs(env, jobs).await
 }
 
+pub async fn enqueue_arena_notifications(
+    env: &Env,
+    db: &D1Database,
+    notifications: Vec<fitness_arena::ArenaNotification>,
+) -> Result<usize> {
+    if notifications.is_empty() || load_vapid_config(env).is_none() {
+        return Ok(0);
+    }
+
+    let mut all_active_subs: Option<Vec<PushSubscriptionRow>> = None;
+    let mut jobs: Vec<PushJob> = Vec::new();
+
+    for n in notifications {
+        let owned_targeted;
+        let subs: &[PushSubscriptionRow] = if n.target_athlete_ids.is_empty() {
+            if all_active_subs.is_none() {
+                all_active_subs = Some(
+                    db.prepare(
+                        "SELECT id, athlete_id, endpoint, p256dh, auth FROM push_subscriptions \
+                         WHERE athlete_id IN (SELECT id FROM athletes WHERE is_active = 1) \
+                         ORDER BY id ASC",
+                    )
+                    .all()
+                    .await?
+                    .results::<PushSubscriptionRow>()?,
+                );
+            }
+            all_active_subs.as_deref().unwrap_or(&[])
+        } else {
+            owned_targeted = list_subscriptions_for_athletes(db, &n.target_athlete_ids).await?;
+            &owned_targeted
+        };
+
+        for sub in subs {
+            jobs.push(PushJob {
+                subscription_id: sub.id,
+                athlete_id: sub.athlete_id,
+                endpoint: sub.endpoint.clone(),
+                p256dh: sub.p256dh.clone(),
+                auth: sub.auth.clone(),
+                title: n.title.clone(),
+                body: n.body.clone(),
+                url: n.url.clone(),
+                tag: n.tag.clone(),
+                ttl_secs: n.ttl_secs,
+                urgency: n.urgency.clone(),
+            });
+        }
+    }
+
+    enqueue_push_jobs(env, jobs).await
+}
+
 pub async fn list_subscriptions_for_athlete(
     db: &D1Database,
     athlete_id: i64,

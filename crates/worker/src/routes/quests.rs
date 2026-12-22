@@ -6,11 +6,15 @@ use crate::db::{
     load_scoring_config, now_utc_iso, today_berlin, AthleteRow, QuestRow,
 };
 use crate::push::{load_vapid_config, maybe_enqueue_overtake_pushes};
+use crate::routes::arena::escape_json_for_header;
 use crate::routes::dashboard::resolve_target_date;
 use crate::routes::{
-    render_daily_status_oob, render_error, render_html, render_html_with_oob, NavContext,
+    render_daily_status_oob, render_error, render_html, render_html_with_oob,
+    render_html_with_oob_and_trigger, NavContext,
 };
 use askama::Template;
+use fitness_arena::service::record_quest_cleanse;
+use fitness_arena::ArenaActionEvent;
 use fitness_scoring::{
     compute_challenge_day_points, exercise_categories, select_daily_variable_quests,
     MovementCategory, ScoringConfig, VariableQuestRef,
@@ -18,7 +22,7 @@ use fitness_scoring::{
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use wasm_bindgen::JsValue;
-use worker::{D1Database, Env, Request, Response, Result};
+use worker::{D1Database, Env, Headers, Request, Response, Result};
 
 #[derive(Debug, Clone)]
 pub struct PplProgress {
@@ -561,7 +565,7 @@ pub async fn post_claim_quest(
 
     let qrows = db
         .prepare(
-            "SELECT id, name, description, points, guide_url, quest_type, repeatable, sort_order, is_active \
+            "SELECT id, name, description, points, guide_url, quest_type, repeatable, sort_order, is_active, tags \
              FROM quests WHERE id = ?1 AND is_active = 1 LIMIT 1",
         )
         .bind(&[JsValue::from_f64(quest_id as f64)])?
@@ -612,6 +616,7 @@ pub async fn post_claim_quest(
 
     let scoring = load_scoring_config(db).await?;
     let mut inserted_id: Option<i64> = None;
+    let mut arena_event: Option<ArenaActionEvent> = None;
     if flash_msg.is_none() {
         let athlete_name = athletes
             .iter()
@@ -654,6 +659,25 @@ pub async fn post_claim_quest(
             .await?
             .results::<IdRow>()?;
         inserted_id = inserted.first().map(|r| r.id);
+
+        if !is_past_date {
+            match record_quest_cleanse(
+                db,
+                athlete_id,
+                athlete_name,
+                &target_date,
+                &quest.name,
+                &quest.tags,
+                &quest.description,
+            )
+            .await
+            {
+                Ok(ev) => arena_event = ev,
+                Err(err) => {
+                    worker::console_error!("Arena record_quest_cleanse failed: {err:?}");
+                }
+            }
+        }
 
         if let Some(pre_pts) = pre_day_pts {
             let mut post_pts = pre_pts.clone();
@@ -701,6 +725,10 @@ pub async fn post_claim_quest(
     let nav_status = load_nav_daily_status(db, user.athlete.as_ref(), Some(&scoring)).await?;
     let status_oob = render_daily_status_oob(nav_status)?;
 
+    let trigger_json = arena_event
+        .as_ref()
+        .map(|ev| escape_json_for_header(&serde_json::json!({ "arena:action": ev }).to_string()));
+
     if is_compact {
         let mut html = if already_claimed {
             "<span class=\"badge\">Already claimed today</span>".to_string()
@@ -712,7 +740,15 @@ pub async fn post_claim_quest(
         };
         html.push('\n');
         html.push_str(&status_oob);
-        return Response::from_html(html);
+        let headers = Headers::new();
+        headers.set("Content-Type", "text/html; charset=utf-8")?;
+        headers.set("Cache-Control", "no-store")?;
+        if let Some(ref trig) = trigger_json {
+            headers.set("HX-Trigger-After-Swap", trig)?;
+        }
+        return Ok(Response::from_html(html)?
+            .with_headers(headers)
+            .with_status(200));
     }
 
     let (completions, my_ppl, my_latest_logs) =
@@ -744,7 +780,7 @@ pub async fn post_claim_quest(
         default_athlete_id: athlete_id,
         target_date,
     };
-    render_html_with_oob(&tpl, &oob, 200)
+    render_html_with_oob_and_trigger(&tpl, &oob, trigger_json.as_deref(), 200)
 }
 
 pub async fn post_undo_quest(

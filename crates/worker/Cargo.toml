@@ -9,6 +9,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 fitness-scoring = { path = "../scoring" }
+fitness-arena = { path = "../arena" }
 worker = { version = "0.9", features = ["d1", "queue"] }
 askama = "0.16"
 serde = { version = "1.0", features = ["derive"] }

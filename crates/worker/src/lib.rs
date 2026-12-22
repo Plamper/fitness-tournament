@@ -151,6 +151,17 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
         (Method::Post, "/sets") => routes::dashboard::post_log_set(req, &env, &db, &user).await,
         (Method::Post, "/sets/undo") => routes::dashboard::post_undo_sets(req, &db, &user).await,
 
+        (Method::Get, "/api/arena/state") => routes::arena::get_arena_state(req, &db, &user).await,
+        (Method::Post, "/arena/loadout") => {
+            routes::arena::post_arena_loadout(req, &db, &user).await
+        }
+        (Method::Post, "/arena/cards/cast") => {
+            routes::arena::post_arena_cast_card(req, &db, &user).await
+        }
+        (Method::Post, "/arena/cosmetics") => {
+            routes::arena::post_arena_cosmetics(req, &db, &user).await
+        }
+
         (Method::Get, "/quests") => routes::quests::get_quests(req, &db, &user).await,
         (Method::Post, p) if p.starts_with("/quests/") && p.ends_with("/claim") => {
             let id_str = p.trim_start_matches("/quests/").trim_end_matches("/claim");
@@ -387,6 +398,9 @@ async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
     } else if cron_expr == cron::CRON_MIDNIGHT_STREAKS || !cron_expr.is_empty() {
         if let Err(err) = cron::run_scheduled_streak_rollover(&db).await {
             worker::console_error!("Scheduled streak rollover failed: {:?}", err);
+        }
+        if let Err(err) = cron::run_arena_scheduled_tasks(&env, &db).await {
+            worker::console_error!("Scheduled arena tasks failed: {:?}", err);
         }
     } else if let Err(err) = cron::run_scheduled_streak_rollover(&db).await {
         worker::console_error!("Scheduled streak rollover failed: {:?}", err);

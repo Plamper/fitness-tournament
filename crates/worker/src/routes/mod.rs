@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod arena;
 pub mod dashboard;
 pub mod hall_of_fame;
 pub mod logs;

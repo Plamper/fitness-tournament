@@ -2,8 +2,9 @@ use chrono::{DateTime, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Europe::Berlin;
 use fitness_scoring::{
     compute_base_points, compute_live_streak, compute_personal_scalers, parse_modifiers,
-    points_per_exercise_display, score_set, ymd_to_excel_serial, AthleteMaxes, BasePointsMode,
-    ExerciseConfig, ExerciseKind, ModifierConfig, MovementCategory, ScoringConfig, ScoringSettings,
+    parse_tags_json, points_per_exercise_display, score_set, ymd_to_excel_serial, AthleteMaxes,
+    BasePointsMode, ExerciseConfig, ExerciseKind, ModifierConfig, MovementCategory, ScoringConfig,
+    ScoringSettings,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -68,6 +69,8 @@ pub struct QuestRow {
     pub repeatable: i64,
     pub sort_order: i64,
     pub is_active: i64,
+    #[serde(default)]
+    pub tags: String,
 }
 
 #[allow(dead_code)]
@@ -344,6 +347,8 @@ struct ExerciseDbRow {
     secondary_base_exercise: Option<String>,
     secondary_weight: Option<f64>,
     categories: String,
+    #[serde(default)]
+    tags: String,
     sort_order: i64,
     is_active: i64,
 }
@@ -370,7 +375,7 @@ pub async fn load_scoring_config(db: &D1Database) -> Result<ScoringConfig> {
             ),
             db.prepare(
                 "SELECT id, name, kind, base_points_mode, fixed_base_points, base_exercise, \
-                 variation_scaler, secondary_base_exercise, secondary_weight, categories, \
+                 variation_scaler, secondary_base_exercise, secondary_weight, categories, tags, \
                  sort_order, is_active FROM exercises ORDER BY sort_order ASC, id ASC",
             ),
             db.prepare(
@@ -436,6 +441,7 @@ pub async fn load_scoring_config(db: &D1Database) -> Result<ScoringConfig> {
             secondary_base_exercise: r.secondary_base_exercise,
             secondary_weight: r.secondary_weight,
             categories: MovementCategory::parse_csv(&r.categories),
+            tags: parse_tags_json(&r.tags),
             sort_order: r.sort_order,
             is_active: r.is_active == 1,
         })

@@ -7,7 +7,8 @@ use crate::routes::admin::require_organizer;
 use crate::routes::{render_html, NavContext};
 use askama::Template;
 use fitness_scoring::{
-    compute_base_points, BasePointsMode, ExerciseKind, MovementCategory, ScoringConfig,
+    compute_base_points, parse_tags_json, tags_to_json, BasePointsMode, ExerciseKind,
+    MovementCategory, ScoringConfig,
 };
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -39,6 +40,7 @@ pub struct CoreExerciseAdminView {
     pub has_pull: bool,
     pub has_legs: bool,
     pub has_core: bool,
+    pub tags_csv: String,
     pub sort_order: i64,
     pub live_base_pts_fmt: String,
     pub is_active: bool,
@@ -57,6 +59,7 @@ pub struct VariationExerciseAdminView {
     pub has_pull: bool,
     pub has_legs: bool,
     pub has_core: bool,
+    pub tags_csv: String,
     pub sort_order: i64,
     pub live_base_pts_fmt: String,
     pub is_active: bool,
@@ -254,6 +257,7 @@ async fn render_scoring_admin(
             has_pull: ex.categories.contains(&MovementCategory::Pull),
             has_legs: ex.categories.contains(&MovementCategory::Legs),
             has_core: ex.categories.contains(&MovementCategory::Core),
+            tags_csv: ex.tags.join(", "),
             sort_order: ex.sort_order,
             live_base_pts_fmt: fmt_num(live_bp.get(&ex.name).copied().unwrap_or(0.0)),
             is_active: ex.is_active,
@@ -282,6 +286,7 @@ async fn render_scoring_admin(
             has_pull: ex.categories.contains(&MovementCategory::Pull),
             has_legs: ex.categories.contains(&MovementCategory::Legs),
             has_core: ex.categories.contains(&MovementCategory::Core),
+            tags_csv: ex.tags.join(", "),
             sort_order: ex.sort_order,
             live_base_pts_fmt: fmt_num(live_bp.get(&ex.name).copied().unwrap_or(0.0)),
             is_active: ex.is_active,
@@ -492,6 +497,9 @@ pub async fn post_add_exercise(
         .and_then(|s| s.trim().parse::<i64>().ok())
         .unwrap_or(100);
     let categories_csv = parse_categories_csv(&cats);
+    let tags_json = tags_to_json(&parse_tags_json(
+        form.get("tags").map(String::as_str).unwrap_or(""),
+    ));
 
     if kind == "core" {
         let mode = match form.get("base_points_mode").map(String::as_str) {
@@ -514,14 +522,15 @@ pub async fn post_add_exercise(
         let now_iso = now_utc_iso();
         db.batch(vec![
             db.prepare(
-                "INSERT INTO exercises (name, kind, base_points_mode, fixed_base_points, base_exercise, variation_scaler, secondary_base_exercise, secondary_weight, categories, sort_order, is_active) \
-                 VALUES (?1, 'core', ?2, ?3, NULL, 1.0, NULL, NULL, ?4, ?5, 1)",
+                "INSERT INTO exercises (name, kind, base_points_mode, fixed_base_points, base_exercise, variation_scaler, secondary_base_exercise, secondary_weight, categories, tags, sort_order, is_active) \
+                 VALUES (?1, 'core', ?2, ?3, NULL, 1.0, NULL, NULL, ?4, ?5, ?6, 1)",
             )
             .bind(&[
                 JsValue::from_str(name),
                 JsValue::from_str(mode),
                 opt_f64_js(fixed_pts),
                 JsValue::from_str(&categories_csv),
+                JsValue::from_str(&tags_json),
                 JsValue::from_f64(sort_order as f64),
             ])?,
             db.prepare(
@@ -582,8 +591,8 @@ pub async fn post_add_exercise(
         };
 
         db.prepare(
-            "INSERT INTO exercises (name, kind, base_points_mode, fixed_base_points, base_exercise, variation_scaler, secondary_base_exercise, secondary_weight, categories, sort_order, is_active) \
-             VALUES (?1, 'variation', 'dynamic', NULL, ?2, ?3, ?4, ?5, ?6, ?7, 1)",
+            "INSERT INTO exercises (name, kind, base_points_mode, fixed_base_points, base_exercise, variation_scaler, secondary_base_exercise, secondary_weight, categories, tags, sort_order, is_active) \
+             VALUES (?1, 'variation', 'dynamic', NULL, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1)",
         )
         .bind(&[
             JsValue::from_str(name),
@@ -592,6 +601,7 @@ pub async fn post_add_exercise(
             opt_str_js(sec_ex),
             opt_f64_js(sec_w),
             JsValue::from_str(&categories_csv),
+            JsValue::from_str(&tags_json),
             JsValue::from_f64(sort_order as f64),
         ])?
         .run()
@@ -658,6 +668,9 @@ pub async fn post_update_exercise(
         .and_then(|s| s.trim().parse::<i64>().ok())
         .unwrap_or(existing.sort_order);
     let categories_csv = parse_categories_csv(&cats);
+    let tags_json = tags_to_json(&parse_tags_json(
+        form.get("tags").map(String::as_str).unwrap_or(""),
+    ));
     let renamed = existing.name != new_name;
 
     let mut stmts: Vec<D1PreparedStatement> = Vec::new();
@@ -681,13 +694,14 @@ pub async fn post_update_exercise(
         }
         stmts.push(
             db.prepare(
-                "UPDATE exercises SET name = ?1, base_points_mode = ?2, fixed_base_points = ?3, categories = ?4, sort_order = ?5 WHERE id = ?6",
+                "UPDATE exercises SET name = ?1, base_points_mode = ?2, fixed_base_points = ?3, categories = ?4, tags = ?5, sort_order = ?6 WHERE id = ?7",
             )
             .bind(&[
                 JsValue::from_str(new_name),
                 JsValue::from_str(mode),
                 opt_f64_js(fixed_pts),
                 JsValue::from_str(&categories_csv),
+                JsValue::from_str(&tags_json),
                 JsValue::from_f64(sort_order as f64),
                 JsValue::from_f64(exercise_id as f64),
             ])?,
@@ -744,7 +758,7 @@ pub async fn post_update_exercise(
 
         stmts.push(
             db.prepare(
-                "UPDATE exercises SET name = ?1, base_exercise = ?2, variation_scaler = ?3, secondary_base_exercise = ?4, secondary_weight = ?5, categories = ?6, sort_order = ?7 WHERE id = ?8",
+                "UPDATE exercises SET name = ?1, base_exercise = ?2, variation_scaler = ?3, secondary_base_exercise = ?4, secondary_weight = ?5, categories = ?6, tags = ?7, sort_order = ?8 WHERE id = ?9",
             )
             .bind(&[
                 JsValue::from_str(new_name),
@@ -753,6 +767,7 @@ pub async fn post_update_exercise(
                 opt_str_js(sec_ex),
                 opt_f64_js(sec_w),
                 JsValue::from_str(&categories_csv),
+                JsValue::from_str(&tags_json),
                 JsValue::from_f64(sort_order as f64),
                 JsValue::from_f64(exercise_id as f64),
             ])?,

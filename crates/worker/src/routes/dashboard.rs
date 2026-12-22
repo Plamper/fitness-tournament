@@ -9,22 +9,30 @@ use crate::db::{
     NavDailyStatus,
 };
 use crate::history::{load_maxes_for_date, load_settled_day_snapshot};
-use crate::push::maybe_enqueue_overtake_pushes;
+use crate::push::{enqueue_arena_notifications, maybe_enqueue_overtake_pushes};
+use crate::routes::arena::{
+    escape_json_for_header, escape_json_for_script_tag, render_arena_cards_bar_oob,
+    render_toast_oob, ArenaStateView,
+};
 use crate::routes::{
     render_daily_status_oob, render_error, render_html, render_html_with_oob,
     render_html_with_oob_and_trigger, NavContext,
 };
 use crate::wrapped::{load_homepage_banners, load_nav_wrapped_link, WrappedBannerView};
 use askama::Template;
+use fitness_arena::service::{
+    get_arena_state_snapshot, record_set_impact, revert_set_impact_on_undo, SetImpactParams,
+};
+use fitness_arena::{ArenaActionEvent, ArenaStateSnapshot};
 use fitness_scoring::{
-    high_rep_bonus_threshold, parse_modifiers, reps_needed_for_points, resolve_exercise_spec,
-    AthleteMaxes, ScoringConfig,
+    exercise_categories, high_rep_bonus_threshold, parse_modifiers, reps_needed_for_points,
+    resolve_exercise_spec, AthleteMaxes, ScoringConfig,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use url::Url;
 use wasm_bindgen::JsValue;
-use worker::{D1Database, D1PreparedStatement, Env, Request, Response, Result};
+use worker::{D1Database, D1PreparedStatement, Env, Headers, Request, Response, Result};
 
 #[derive(Debug, Clone)]
 pub struct LogFormView {
@@ -50,6 +58,7 @@ pub struct LogFormView {
     pub modifiers: Vec<(String, String)>,
     pub today: String,
     pub target_date: String,
+    pub from_global_drawer: bool,
 }
 
 impl LogFormView {
@@ -151,6 +160,9 @@ struct DashboardTemplate {
     goal_celebration: Option<String>,
     undo: Option<UndoPayload>,
     repeat: Option<RepeatPayload>,
+    arena_state: ArenaStateView,
+    arena_state_json: String,
+    show_arena_dev: bool,
 }
 
 #[derive(Template)]
@@ -357,6 +369,7 @@ fn build_log_form_view(
     selected_modifiers: Vec<String>,
     today: String,
     target_date: String,
+    from_global_drawer: bool,
     scoring: &ScoringConfig,
 ) -> LogFormView {
     let is_hang = selected_exercise == "Hang (sec)";
@@ -444,6 +457,7 @@ fn build_log_form_view(
             .collect(),
         today,
         target_date,
+        from_global_drawer,
     }
 }
 
@@ -596,14 +610,30 @@ fn format_logged_button_label(sets: i64, total_pts: Option<f64>) -> String {
     }
 }
 
+#[cfg(test)]
 fn build_set_logged_trigger_json(sets: i64, total_pts: Option<f64>) -> String {
+    build_set_logged_trigger_with_arena(sets, total_pts, None)
+}
+
+fn build_set_logged_trigger_with_arena(
+    sets: i64,
+    total_pts: Option<f64>,
+    arena_event: Option<&ArenaActionEvent>,
+) -> String {
     let label = format_logged_button_label(sets, total_pts);
-    serde_json::json!({
+    let mut payload = serde_json::json!({
         "ft:setLogged": {
             "label": label,
         }
-    })
-    .to_string()
+    });
+    if let Some(ev) = arena_event {
+        if let Some(obj) = payload.as_object_mut() {
+            if let Ok(val) = serde_json::to_value(ev) {
+                obj.insert("arena:action".to_string(), val);
+            }
+        }
+    }
+    escape_json_for_header(&payload.to_string())
 }
 
 fn render_preview_oob_bundle(
@@ -679,6 +709,14 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
     )
     .await?;
 
+    let show_arena_dev =
+        user.is_organizer && url.query_pairs().any(|(k, v)| k == "dev" && v == "1");
+    let arena_snapshot = get_arena_state_snapshot(db, my_athlete_id, &today, None).await?;
+    let arena_state_json = escape_json_for_script_tag(
+        &serde_json::to_string(&arena_snapshot).unwrap_or_else(|_| "{}".to_string()),
+    );
+    let arena_state = ArenaStateView::from_snapshot(&arena_snapshot);
+
     let form = build_log_form_view(
         data.active_athletes.clone(),
         default_athlete_id,
@@ -692,6 +730,7 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
         default_mods,
         today.clone(),
         today,
+        false,
         &scoring,
     );
 
@@ -738,6 +777,9 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
         goal_celebration: None,
         undo: None,
         repeat: None,
+        arena_state,
+        arena_state_json,
+        show_arena_dev,
     };
     render_html(&tpl, 200)
 }
@@ -817,6 +859,7 @@ pub async fn get_log_form_partial(
     )
     .await?;
 
+    let from_global_drawer = params.get("global").map(String::as_str) == Some("1");
     let tpl = LogFormPartial {
         form: build_log_form_view(
             active_athletes,
@@ -831,6 +874,7 @@ pub async fn get_log_form_partial(
             selected_modifiers,
             today,
             target_date,
+            from_global_drawer,
             &scoring,
         ),
         preview,
@@ -973,7 +1017,18 @@ pub async fn post_log_set(
         .clamp(1, 20);
     let reps: f64 = form.get("reps").and_then(|s| s.parse().ok()).unwrap_or(0.0);
 
+    let from_global_drawer = form.get("from_global_drawer").map(String::as_str) == Some("1");
+
     if reps <= 0.0 || !reps.is_finite() {
+        if from_global_drawer {
+            let toast = render_toast_oob("Reps must be greater than 0.", "error");
+            let headers = Headers::new();
+            headers.set("Content-Type", "text/html; charset=utf-8")?;
+            headers.set("Cache-Control", "no-store")?;
+            return Ok(Response::from_html(toast)?
+                .with_headers(headers)
+                .with_status(200));
+        }
         let today = today_berlin();
         let data =
             build_dashboard_data(db, &today, user.athlete.as_ref().map(|a| a.id), &scoring).await?;
@@ -993,6 +1048,18 @@ pub async fn post_log_set(
     let added_load_pct_val = match resolve_load_from_form(&form) {
         ResolvedLoad::Pct(p) => p,
         ResolvedLoad::MissingBodyweight => {
+            if from_global_drawer {
+                let toast = render_toast_oob(
+                    "Enter your bodyweight (kg) in the Load picker to calculate added load.",
+                    "error",
+                );
+                let headers = Headers::new();
+                headers.set("Content-Type", "text/html; charset=utf-8")?;
+                headers.set("Cache-Control", "no-store")?;
+                return Ok(Response::from_html(toast)?
+                    .with_headers(headers)
+                    .with_status(200));
+            }
             let today = today_berlin();
             let data =
                 build_dashboard_data(db, &today, user.athlete.as_ref().map(|a| a.id), &scoring)
@@ -1182,7 +1249,7 @@ pub async fn post_log_set(
         }
     }
 
-    let (eff_reps_per_set, per_set_pts, total_pts, _) = compute_preview(
+    let (eff_reps_per_set, per_set_pts, total_pts, high_rep_bonus) = compute_preview(
         athlete_id,
         exercise,
         reps,
@@ -1222,13 +1289,72 @@ pub async fn post_log_set(
         id: i64,
     }
     let mut inserted_ids = Vec::new();
+    let mut inserted_id_nums = Vec::new();
     for r in results {
         if let Ok(rows) = r.results::<IdRow>() {
             for row in rows {
                 inserted_ids.push(row.id.to_string());
+                inserted_id_nums.push(row.id);
             }
         }
     }
+
+    let arena_action_event = if !is_past_date {
+        if let Some(per_set_p) = per_set_pts {
+            let sets_logged_before_today = pre_logs
+                .iter()
+                .filter(|l| l.entry_type == "exercise" && l.athlete_id == athlete_id)
+                .count();
+            let exercise_tags: &[String] = scoring
+                .find_exercise(exercise)
+                .map(|e| e.tags.as_slice())
+                .unwrap_or(&[]);
+            let categories_count_in_exercise = exercise_categories(&scoring, exercise).len();
+            match record_set_impact(
+                db,
+                SetImpactParams {
+                    athlete_id,
+                    athlete_name,
+                    tournament_date: &target_date,
+                    exercise_name: exercise,
+                    exercise_tags,
+                    categories_count_in_exercise,
+                    modifiers: &modifiers,
+                    added_load_pct: added_load_pct_val,
+                    sets,
+                    per_set_points: per_set_p,
+                    is_pr: pr_banner.is_some(),
+                    high_rep_bonus,
+                    sets_logged_before_today,
+                    activity_log_ids: &inserted_id_nums,
+                },
+            )
+            .await
+            {
+                Ok(Some(res)) => {
+                    if !res.notifications.is_empty() {
+                        if let Err(err) =
+                            enqueue_arena_notifications(env, db, res.notifications).await
+                        {
+                            worker::console_error!(
+                                "Failed to enqueue arena set notifications: {err:?}"
+                            );
+                        }
+                    }
+                    Some(res.action_event)
+                }
+                Ok(None) => None,
+                Err(err) => {
+                    worker::console_error!("Arena record_set_impact failed: {err:?}");
+                    None
+                }
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let undo = if inserted_ids.is_empty() {
         None
     } else {
@@ -1367,6 +1493,26 @@ pub async fn post_log_set(
     oob.push('\n');
     oob.push_str(&render_preview_oob_bundle(&updated_preview, true)?);
 
+    let trigger_json =
+        build_set_logged_trigger_with_arena(sets, total_pts, arena_action_event.as_ref());
+
+    if from_global_drawer {
+        oob.push('\n');
+        oob.push_str(&render_toast_oob(&flash, "ok"));
+        let headers = Headers::new();
+        headers.set("Content-Type", "text/html; charset=utf-8")?;
+        headers.set("Cache-Control", "no-store")?;
+        headers.set("HX-Trigger-After-Swap", &trigger_json)?;
+        return Ok(Response::from_html(oob)?
+            .with_headers(headers)
+            .with_status(200));
+    }
+
+    if let Some(ref ev) = arena_action_event {
+        oob.push('\n');
+        oob.push_str(&render_arena_cards_bar_oob(&ev.state)?);
+    }
+
     let tpl = DashboardBodyPartial {
         daily_goal_fmt,
         data,
@@ -1377,7 +1523,6 @@ pub async fn post_log_set(
         undo,
         repeat,
     };
-    let trigger_json = build_set_logged_trigger_json(sets, total_pts);
     render_html_with_oob_and_trigger(&tpl, &oob, Some(&trigger_json), 200)
 }
 
@@ -1405,9 +1550,11 @@ pub async fn post_undo_sets(
 
     let mut undone = 0usize;
     let mut affected_past: Vec<(i64, String)> = Vec::new();
+    let mut undone_today_by_athlete: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
     if !ids.is_empty() {
         #[derive(Deserialize)]
         struct UndoneMeta {
+            id: i64,
             athlete_id: i64,
             tournament_date: String,
         }
@@ -1415,14 +1562,14 @@ pub async fn post_undo_sets(
         for id in ids {
             if user.is_organizer {
                 stmts.push(
-                    db.prepare("UPDATE activity_logs SET deleted_at = ?1 WHERE id = ?2 AND deleted_at IS NULL RETURNING athlete_id, tournament_date")
+                    db.prepare("UPDATE activity_logs SET deleted_at = ?1 WHERE id = ?2 AND deleted_at IS NULL RETURNING id, athlete_id, tournament_date")
                         .bind(&[JsValue::from_str(&now_iso), JsValue::from_f64(id as f64)])?,
                 );
                 undone += 1;
             } else if let Some(aid) = my_aid {
                 stmts.push(
                     db.prepare(
-                        "UPDATE activity_logs SET deleted_at = ?1 WHERE id = ?2 AND athlete_id = ?3 AND tournament_date = ?4 AND deleted_at IS NULL RETURNING athlete_id, tournament_date",
+                        "UPDATE activity_logs SET deleted_at = ?1 WHERE id = ?2 AND athlete_id = ?3 AND tournament_date = ?4 AND deleted_at IS NULL RETURNING id, athlete_id, tournament_date",
                     )
                     .bind(&[
                         JsValue::from_str(&now_iso),
@@ -1441,9 +1588,25 @@ pub async fn post_undo_sets(
                     for row in rows {
                         if row.tournament_date < today {
                             affected_past.push((row.athlete_id, row.tournament_date));
+                        } else if row.tournament_date == today {
+                            undone_today_by_athlete
+                                .entry(row.athlete_id)
+                                .or_default()
+                                .push(row.id);
                         }
                     }
                 }
+            }
+        }
+    }
+
+    let mut arena_sync_state: Option<ArenaStateSnapshot> = None;
+    for (aid, undone_ids) in undone_today_by_athlete {
+        match revert_set_impact_on_undo(db, aid, &today, &undone_ids).await {
+            Ok(Some(state)) => arena_sync_state = Some(state),
+            Ok(None) => {}
+            Err(err) => {
+                worker::console_error!("Arena revert_set_impact_on_undo failed: {err:?}");
             }
         }
     }
@@ -1586,6 +1749,20 @@ pub async fn post_undo_sets(
     oob.push('\n');
     oob.push_str(&render_preview_oob_bundle(&updated_preview, true)?);
 
+    let trigger_json = if let Some(ref state) = arena_sync_state {
+        oob.push('\n');
+        oob.push_str(&render_arena_cards_bar_oob(state)?);
+        escape_json_for_header(
+            &serde_json::json!({
+                "ft:setUndone": {},
+                "arena:sync": { "state": state },
+            })
+            .to_string(),
+        )
+    } else {
+        "{\"ft:setUndone\":{}}".to_string()
+    };
+
     let tpl = DashboardBodyPartial {
         daily_goal_fmt: fmt_rounded(scoring.settings.daily_goal_points),
         data,
@@ -1596,7 +1773,7 @@ pub async fn post_undo_sets(
         undo: None,
         repeat: None,
     };
-    render_html_with_oob_and_trigger(&tpl, &oob, Some("{\"ft:setUndone\":{}}"), 200)
+    render_html_with_oob_and_trigger(&tpl, &oob, Some(&trigger_json), 200)
 }
 
 #[cfg(test)]
@@ -1710,6 +1887,7 @@ mod tests {
             vec!["Rings".to_string()],
             "2026-12-17".to_string(),
             "2026-12-17".to_string(),
+            false,
             &scoring,
         );
         assert!(form.is_hang);
@@ -1736,6 +1914,7 @@ mod tests {
             vec!["Standard".to_string()],
             "2026-12-17".to_string(),
             "2026-12-15".to_string(),
+            false,
             &scoring,
         );
         assert!(!other_form.is_kg_mode());

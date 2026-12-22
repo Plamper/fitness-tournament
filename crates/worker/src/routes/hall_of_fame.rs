@@ -1,7 +1,9 @@
 use crate::auth::AuthUser;
 use crate::db::{list_athletes, now_utc_iso, today_berlin, AthleteRow};
+use crate::routes::arena::ArenaHofRunDisplayView;
 use crate::routes::{render_error, render_html, NavContext};
 use askama::Template;
+use fitness_arena::service::load_arena_hall_of_fame;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use wasm_bindgen::JsValue;
@@ -42,6 +44,7 @@ struct HallOfFameTemplate {
     record_holders: usize,
     challenge_groups: Vec<TrophyGroup>,
     skill_groups: Vec<TrophyGroup>,
+    arena_hof_runs: Vec<ArenaHofRunDisplayView>,
     athletes: Vec<AthleteRow>,
     today: String,
     is_organizer: bool,
@@ -136,6 +139,12 @@ async fn render_hof(
         })
         .collect();
 
+    let arena_hof_runs: Vec<ArenaHofRunDisplayView> = load_arena_hall_of_fame(db)
+        .await
+        .unwrap_or_default()
+        .iter()
+        .map(ArenaHofRunDisplayView::from_hof_dto)
+        .collect();
     let athletes = list_athletes(db, true).await?;
     let nav = NavContext::load_for_user(db, user, "hof", None).await?;
     let tpl = HallOfFameTemplate {
@@ -146,6 +155,7 @@ async fn render_hof(
         record_holders: holders.len(),
         challenge_groups,
         skill_groups,
+        arena_hof_runs,
         athletes,
         today: today_berlin(),
         is_organizer: user.is_organizer,
