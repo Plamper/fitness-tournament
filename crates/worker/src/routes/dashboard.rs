@@ -3,8 +3,8 @@ use crate::cron::reconcile_settled_day_streaks;
 use crate::db::{
     berlin_date_to_retroactive_utc_iso, build_dashboard_data, compute_day_points_by_athlete,
     compute_preview, fmt_num, fmt_pct_display, fmt_rounded, get_athlete_maxes, get_logs_for_date,
-    is_valid_ymd, list_athletes, load_athlete_load_prefs, load_nav_daily_status,
-    load_recent_logged_sets, load_scoring_config, now_utc_iso, opt_f64_js, save_athlete_load_prefs,
+    is_valid_ymd, list_athletes, load_athlete_load_prefs, load_last_logged_set,
+    load_nav_daily_status, load_scoring_config, now_utc_iso, opt_f64_js, save_athlete_load_prefs,
     today_berlin, ActivityLogRow, AthleteLoadPrefs, AthleteRow, DashboardData, LastSetPrefill,
     NavDailyStatus,
 };
@@ -25,12 +25,6 @@ use std::collections::HashMap;
 use url::Url;
 use wasm_bindgen::JsValue;
 use worker::{D1Database, D1PreparedStatement, Env, Request, Response, Result};
-
-#[derive(Debug, Clone)]
-pub struct QuickChipView {
-    pub label: String,
-    pub query_string: String,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PassTargetView {
@@ -64,7 +58,6 @@ pub struct LogFormView {
     pub variation_exercises: Vec<String>,
     pub machine_exercises: Vec<String>,
     pub modifiers: Vec<(String, String)>,
-    pub quick_chips: Vec<QuickChipView>,
     pub today: String,
     pub target_date: String,
 }
@@ -204,104 +197,6 @@ struct SetPreviewPartial {
 #[template(path = "partials/log_cta_oob.html")]
 struct LogCtaOobPartial {
     cta_label: String,
-}
-
-#[derive(Template)]
-#[template(path = "partials/quick_chips.html")]
-struct QuickChipsPartial {
-    quick_chips: Vec<QuickChipView>,
-    oob: bool,
-}
-
-fn build_quick_chips(
-    recent_sets: &[LastSetPrefill],
-    athlete_id: i64,
-    scoring: &ScoringConfig,
-) -> Vec<QuickChipView> {
-    recent_sets
-        .iter()
-        .filter(|s| {
-            scoring
-                .exercises
-                .iter()
-                .any(|e| e.is_active && e.name == s.exercise)
-        })
-        .take(3)
-        .map(|s| {
-            let is_machine = scoring.is_machine_exercise(&s.exercise);
-            let is_hang = s.exercise == "Hang (sec)";
-            let sets = s.sets.clamp(1, 20);
-            let reps_fmt = fmt_rounded(s.reps);
-            let sets_prefix = if sets > 1 {
-                format!("{sets}×")
-            } else {
-                String::new()
-            };
-            let reps_unit = if is_hang { "s" } else { "" };
-            let load_suffix = if s.added_load_pct > 1e-6 {
-                if is_machine {
-                    format!(" @ {}%", fmt_pct_display(s.added_load_pct))
-                } else {
-                    format!(" (+{}%)", fmt_pct_display(s.added_load_pct))
-                }
-            } else {
-                String::new()
-            };
-            let active_mods: Vec<String> = s
-                .modifiers
-                .iter()
-                .filter(|m| {
-                    m.as_str() != "Standard"
-                        && scoring
-                            .modifiers
-                            .iter()
-                            .any(|sm| sm.is_active && sm.name.eq_ignore_ascii_case(m))
-                })
-                .cloned()
-                .collect();
-            let mod_prefix = if active_mods.is_empty() {
-                String::new()
-            } else {
-                format!("{} ", active_mods.join(" "))
-            };
-            let mods_param = if active_mods.is_empty() {
-                "Standard".to_string()
-            } else {
-                active_mods.join(",")
-            };
-            let mode = if is_machine {
-                "machine"
-            } else {
-                "calisthenics"
-            };
-            let query_string = url::form_urlencoded::Serializer::new(String::new())
-                .append_pair("athlete_id", &athlete_id.to_string())
-                .append_pair("mode", mode)
-                .append_pair("exercise", &s.exercise)
-                .append_pair("reps", &fmt_num(s.reps))
-                .append_pair("sets", &sets.to_string())
-                .append_pair("added_load_pct", &fmt_num(s.added_load_pct))
-                .append_pair("modifiers", &mods_param)
-                .finish();
-
-            QuickChipView {
-                label: format!(
-                    "{sets_prefix}{reps_fmt}{reps_unit} {mod_prefix}{}{load_suffix}",
-                    s.exercise
-                ),
-                query_string,
-            }
-        })
-        .collect()
-}
-
-fn render_quick_chips_oob(quick_chips: Vec<QuickChipView>) -> Result<String> {
-    QuickChipsPartial {
-        quick_chips,
-        oob: true,
-    }
-    .render()
-    .map_err(|e| worker::Error::RustError(format!("Template render error: {e}")))
 }
 
 fn find_next_athlete_to_pass(
@@ -510,7 +405,6 @@ fn build_log_form_view(
     added_load_pct: f64,
     saved_prefs: Option<&AthleteLoadPrefs>,
     selected_modifiers: Vec<String>,
-    quick_chips: Vec<QuickChipView>,
     today: String,
     target_date: String,
     scoring: &ScoringConfig,
@@ -629,7 +523,6 @@ fn build_log_form_view(
             .into_iter()
             .map(|m| (m.name.clone(), m.display_label()))
             .collect(),
-        quick_chips,
         today,
         target_date,
     }
@@ -913,8 +806,7 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
         .unwrap_or(1);
 
     let athlete_maxes = get_athlete_maxes(db, &data.active_athletes, &scoring).await?;
-    let recent_sets = load_recent_logged_sets(db, default_athlete_id, 3).await?;
-    let last_set = recent_sets.first().cloned();
+    let last_set = load_last_logged_set(db, default_athlete_id).await?;
     let is_own_athlete = my_athlete_id == Some(default_athlete_id);
     let saved_prefs = if is_own_athlete {
         load_athlete_load_prefs(db, default_athlete_id).await?
@@ -929,7 +821,6 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
         default_load_pct,
         default_mods,
     ) = resolve_log_form_defaults(last_set, &scoring);
-    let quick_chips = build_quick_chips(&recent_sets, default_athlete_id, &scoring);
     let today = today_berlin();
     let preview = build_set_preview(
         db,
@@ -960,7 +851,6 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
         default_load_pct,
         saved_prefs.as_ref(),
         default_mods,
-        quick_chips,
         today.clone(),
         today,
         &scoring,
@@ -1028,8 +918,7 @@ pub async fn get_log_form_partial(
         .or_else(|| active_athletes.first().map(|a| a.id))
         .unwrap_or(1);
 
-    let recent_sets = load_recent_logged_sets(db, athlete_id, 3).await?;
-    let last_set = recent_sets.first().cloned();
+    let last_set = load_last_logged_set(db, athlete_id).await?;
     let (default_exercise, default_sets, default_reps, _, default_load_pct, default_mods) =
         resolve_log_form_defaults(last_set, &scoring);
 
@@ -1112,7 +1001,6 @@ pub async fn get_log_form_partial(
     } else {
         get_athlete_maxes(db, &active_athletes, &scoring).await?
     };
-    let quick_chips = build_quick_chips(&recent_sets, athlete_id, &scoring);
     let reps_val = reps.parse::<f64>().unwrap_or(0.0).max(0.0);
     let preview = build_set_preview(
         db,
@@ -1144,7 +1032,6 @@ pub async fn get_log_form_partial(
             added_load_pct,
             saved_prefs.as_ref(),
             selected_modifiers,
-            quick_chips,
             today,
             target_date,
             &scoring,
@@ -1710,14 +1597,9 @@ pub async fn post_log_set(
     )
     .await?;
 
-    let recent_sets = load_recent_logged_sets(db, athlete_id, 3).await?;
-    let quick_chips = build_quick_chips(&recent_sets, athlete_id, &scoring);
-
     let mut oob = render_daily_status_oob(my_nav_status)?;
     oob.push('\n');
     oob.push_str(&render_preview_oob_bundle(&updated_preview, true)?);
-    oob.push('\n');
-    oob.push_str(&render_quick_chips_oob(quick_chips)?);
 
     let tpl = DashboardBodyPartial {
         daily_goal_fmt,
@@ -1942,14 +1824,9 @@ pub async fn post_undo_sets(
     )
     .await?;
 
-    let recent_sets = load_recent_logged_sets(db, form_athlete_id, 3).await?;
-    let quick_chips = build_quick_chips(&recent_sets, form_athlete_id, &scoring);
-
     let mut oob = render_daily_status_oob(my_nav_status)?;
     oob.push('\n');
     oob.push_str(&render_preview_oob_bundle(&updated_preview, true)?);
-    oob.push('\n');
-    oob.push_str(&render_quick_chips_oob(quick_chips)?);
 
     let tpl = DashboardBodyPartial {
         daily_goal_fmt: fmt_rounded(scoring.settings.daily_goal_points),
@@ -2073,7 +1950,6 @@ mod tests {
             250.0,
             Some(&prefs),
             vec!["Rings".to_string()],
-            vec![],
             "2026-12-17".to_string(),
             "2026-12-17".to_string(),
             &scoring,
@@ -2100,7 +1976,6 @@ mod tests {
             250.0,
             Some(&prefs),
             vec!["Standard".to_string()],
-            vec![],
             "2026-12-17".to_string(),
             "2026-12-15".to_string(),
             &scoring,
@@ -2122,7 +1997,6 @@ mod tests {
             100.0,
             Some(&prefs),
             vec!["Standard".to_string()],
-            vec![],
             "2026-12-17".to_string(),
             "2026-12-17".to_string(),
             &scoring,
@@ -2296,52 +2170,5 @@ mod tests {
         assert_eq!(next_tie.0, "Oliver");
         assert_eq!(next_tie.1, 1);
         assert!((next_tie.2 - 111.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn test_build_quick_chips_labels_and_query() {
-        let scoring = ScoringConfig::default();
-        let recent = vec![
-            LastSetPrefill {
-                exercise: "Push-ups".to_string(),
-                sets: 1,
-                reps: 20.0,
-                added_load_pct: 0.0,
-                modifiers: vec!["Standard".to_string()],
-            },
-            LastSetPrefill {
-                exercise: "Pull-ups".to_string(),
-                sets: 3,
-                reps: 10.0,
-                added_load_pct: 15.0,
-                modifiers: vec!["Rings".to_string()],
-            },
-            LastSetPrefill {
-                exercise: "Hang (sec)".to_string(),
-                sets: 1,
-                reps: 45.0,
-                added_load_pct: 0.0,
-                modifiers: vec!["Standard".to_string()],
-            },
-            LastSetPrefill {
-                exercise: "Machine Push".to_string(),
-                sets: 2,
-                reps: 12.0,
-                added_load_pct: 75.0,
-                modifiers: vec!["Standard".to_string()],
-            },
-        ];
-
-        let chips = build_quick_chips(&recent, 7, &scoring);
-        assert_eq!(chips.len(), 3);
-        assert_eq!(chips[0].label, "20 Push-ups");
-        assert_eq!(chips[1].label, "3×10 Rings Pull-ups (+15%)");
-        assert!(chips[1].query_string.contains("mode=calisthenics"));
-        assert!(chips[1].query_string.contains("modifiers=Rings"));
-        assert_eq!(chips[2].label, "45s Hang (sec)");
-
-        let mach_chips = build_quick_chips(&recent[3..], 7, &scoring);
-        assert_eq!(mach_chips[0].label, "2×12 Machine Push @ 75%");
-        assert!(mach_chips[0].query_string.contains("mode=machine"));
     }
 }

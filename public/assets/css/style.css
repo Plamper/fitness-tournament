@@ -2278,54 +2278,6 @@ label {
   display: none;
 }
 
-/* ── Quick-Fill Recent Set Chips ─────────────────────────── */
-.quick-chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.35rem;
-  margin-bottom: 0.65rem;
-}
-
-.quick-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.2rem 0.52rem;
-  border-radius: 5px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg);
-  color: var(--fg-muted);
-  font-family: var(--font-mono);
-  font-size: 0.74rem;
-  line-height: 1.25;
-  cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
-}
-
-.quick-chip:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: rgba(196, 178, 138, 0.08);
-}
-
-@media (max-width: 640px) {
-  .quick-chips {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    padding-bottom: 2px;
-  }
-
-  .quick-chips::-webkit-scrollbar {
-    display: none;
-  }
-
-  .quick-chip {
-    flex: 0 0 auto;
-  }
-}
-
 .logger-mode-toggle {
   display: inline-flex;
   align-items: center;

@@ -1167,7 +1167,9 @@
     }
     var el = document.getElementById("rest-timer");
     var state = readRestState();
-    if (!state) {
+    var syncEl = document.getElementById("rest-timer-sync");
+    var domAthleteId = syncEl ? syncEl.getAttribute("data-rest-athlete-id") || "" : "";
+    if (!state || (domAthleteId && state.athleteId !== domAthleteId)) {
       if (el) {
         el.textContent = "";
         el.hidden = true;
@@ -1198,11 +1200,24 @@
       clearRestTimer();
       return;
     }
+    var athleteId = syncEl.getAttribute("data-rest-athlete-id") || "";
     if (syncEl.getAttribute("data-is-today") !== "1") {
+      var existing = readRestState();
+      if (!athleteId || !existing || existing.athleteId !== athleteId) {
+        if (restTickTimer) {
+          clearTimeout(restTickTimer);
+          restTickTimer = null;
+        }
+        var timerEl = document.getElementById("rest-timer");
+        if (timerEl) {
+          timerEl.textContent = "";
+          timerEl.hidden = true;
+        }
+        return;
+      }
       tickRestTimer();
       return;
     }
-    var athleteId = syncEl.getAttribute("data-rest-athlete-id") || "";
     var lastSetAt = syncEl.getAttribute("data-last-set-at") || "";
     if (!athleteId || !lastSetAt) {
       clearRestTimer();
