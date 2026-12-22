@@ -3,13 +3,14 @@
 {% block body_class %}theme-pixel{% endblock %}
 
 {% block head_extra %}
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="/assets/css/arena-theme.css">
   <link rel="preload" as="image" href="/assets/arena/arena_bg_colosseum.png">
   <script type="module" src="/assets/arena/arena.js"></script>
 {% endblock %}
 
+{% block global_log_form %}{% include "partials/log_form.html" %}{% endblock %}
+
 {% block content %}
+<script id="arena-bootstrap" type="application/json">{{ arena_state_json|safe }}</script>
 {% include "partials/arena_stage.html" %}
 
 {% for wb in wrapped_banners %}
@@ -53,182 +54,50 @@
   {% include "partials/dashboard_body.html" %}
 </div>
 
-<div id="log-drawer-backdrop" class="px-drawer-backdrop" data-drawer-close aria-hidden="true"></div>
-<aside id="log-drawer"
-       class="px-drawer"
+<div id="card-picker-modal-backdrop" class="px-drawer-backdrop" data-card-picker-close aria-hidden="true"></div>
+<aside id="card-picker-modal"
+       class="px-drawer px-card-picker-modal"
        role="dialog"
        aria-modal="true"
-       aria-labelledby="log-drawer-title"
+       aria-labelledby="card-picker-title"
        aria-hidden="true">
-  <div class="px-drawer-sheet">
+  <div class="px-drawer-sheet px-card-picker-sheet">
     <div class="px-drawer-head">
-      <h2 id="log-drawer-title" class="px-drawer-title">
-        <img class="px-ui-icon" src="/assets/arena/ui_icon_sword.png" alt="">
-        <span>LOG A SET &mdash; STRIKE THE BOSS</span>
+      <h2 id="card-picker-title" class="px-drawer-title">
+        <img class="px-ui-icon" src="/assets/arena/ui_icon_gem.png" alt="">
+        <span>PICK 2 WEEKLY ARENA CARDS</span>
       </h2>
       <button type="button"
               class="px-drawer-close"
-              data-drawer-close
-              aria-label="Close Log a Set drawer">&times;</button>
+              data-card-picker-close
+              aria-label="Close card picker">&times;</button>
     </div>
     <div class="px-drawer-body">
-      <div id="log-set-form-wrap">
-        {% include "partials/log_form.html" %}
-      </div>
-    </div>
-  </div>
-</aside>
-
-<div id="armory-drawer-backdrop" class="px-drawer-backdrop" data-armory-close aria-hidden="true"></div>
-<aside id="armory-drawer"
-       class="px-drawer px-armory-drawer"
-       role="dialog"
-       aria-modal="true"
-       aria-labelledby="armory-drawer-title"
-       aria-hidden="true">
-  <div class="px-drawer-sheet px-armory-sheet">
-    <div class="px-drawer-head">
-      <h2 id="armory-drawer-title" class="px-drawer-title">
-        <img class="px-ui-icon" src="/assets/arena/ui_icon_armor.png" alt="">
-        <span>EQUIPMENT</span>
-      </h2>
-      <button type="button"
-              class="px-drawer-close"
-              data-armory-close
-              aria-label="Close Equipment drawer">&times;</button>
-    </div>
-    <div class="armory-body">
-      <div class="armory-grid">
-        <section class="armory-equipped" aria-label="Currently equipped gear">
-          <h3 class="armory-subhead">EQUIPPED</h3>
-          <div class="armory-equipped-grid">
-            <div class="armory-equip-slot" data-equip-slot="armor">
-              <span class="armory-slot-frame">
-                <img data-equip-icon src="/assets/arena/ui_icon_armor.png" alt="">
+      <form id="card-picker-form"
+            hx-post="/arena/loadout"
+            hx-target="#arena-cards-bar"
+            hx-swap="outerHTML">
+        <p class="card-picker-lead">Choose exactly <strong>2 tactical cards</strong> to bring into this week&rsquo;s boss raid.</p>
+        <div class="card-picker-grid">
+          {% for card in arena_state.card_pool %}
+          <label class="card-picker-option">
+            <input type="checkbox" name="card_ids" value="{{ card.card_id }}" data-card-picker-check>
+            <span class="card-picker-card">
+              <span class="card-picker-card-top">
+                <strong class="card-picker-name">{{ card.short_name }}</strong>
+                <span class="badge">{{ card.kind_label }}</span>
               </span>
-              <span class="armory-slot-meta">
-                <small>ARMOR</small>
-                <span data-equip-label>Iron Squire</span>
-              </span>
-            </div>
-            <div class="armory-equip-slot" data-equip-slot="weapon">
-              <span class="armory-slot-frame">
-                <img data-equip-icon src="/assets/arena/weapon_broadsword.png" alt="">
-              </span>
-              <span class="armory-slot-meta">
-                <small>WEAPON</small>
-                <span data-equip-label>Broadsword</span>
-              </span>
-            </div>
-            <div class="armory-equip-slot" data-equip-slot="shield">
-              <span class="armory-slot-frame">
-                <img data-equip-icon src="/assets/arena/shield_iron.png" alt="">
-              </span>
-              <span class="armory-slot-meta">
-                <small>SHIELD</small>
-                <span data-equip-label>Iron Shield</span>
-              </span>
-            </div>
-            <div class="armory-equip-slot" data-equip-slot="cosmetic">
-              <span class="armory-slot-frame">
-                <img data-equip-icon src="/assets/arena/ui_icon_sword.png" alt="">
-              </span>
-              <span class="armory-slot-meta">
-                <small>ATTACK FX</small>
-                <span data-equip-label>Default Strike</span>
-              </span>
-            </div>
-          </div>
-        </section>
-
-        <section class="armory-inventory" aria-label="Inventory">
-          <h3 class="armory-inv-title">INVENTORY</h3>
-
-          <div class="armory-group">
-            <span class="armory-group-label">ARMOR</span>
-            <div class="armory-slots">
-              <button type="button" class="armory-slot is-equipped" data-equip-type="armor" data-equip-id="squire" title="Iron Squire" aria-label="Equip Iron Squire armor">
-                <span class="armory-slot-box"><img src="/assets/arena/ui_icon_armor.png" alt=""></span>
-                <span class="armory-slot-name">Squire</span>
-              </button>
-              <button type="button" class="armory-slot" data-equip-type="armor" data-equip-id="paladin" title="Gold Paladin" aria-label="Equip Gold Paladin armor">
-                <span class="armory-slot-box"><img src="/assets/arena/ui_icon_trophy.png" alt=""></span>
-                <span class="armory-slot-name">Paladin</span>
-              </button>
-              <button type="button" class="armory-slot" data-equip-type="armor" data-equip-id="vanguard" title="Azure Vanguard" aria-label="Equip Azure Vanguard armor">
-                <span class="armory-slot-box"><img src="/assets/arena/ui_icon_gem.png" alt=""></span>
-                <span class="armory-slot-name">Vanguard</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="armory-group">
-            <span class="armory-group-label">WEAPONS</span>
-            <div class="armory-slots">
-              <button type="button" class="armory-slot is-equipped" data-equip-type="weapon" data-equip-id="broadsword" title="Broadsword" aria-label="Equip Broadsword">
-                <span class="armory-slot-box"><img src="/assets/arena/weapon_broadsword.png" alt=""></span>
-                <span class="armory-slot-name">Sword</span>
-              </button>
-              <button type="button" class="armory-slot" data-equip-type="weapon" data-equip-id="greataxe" title="Greataxe" aria-label="Equip Greataxe">
-                <span class="armory-slot-box"><img src="/assets/arena/weapon_greataxe.png" alt=""></span>
-                <span class="armory-slot-name">Greataxe</span>
-              </button>
-              <button type="button" class="armory-slot" data-equip-type="weapon" data-equip-id="stormblade" title="Stormblade" aria-label="Equip Stormblade">
-                <span class="armory-slot-box"><img src="/assets/arena/weapon_stormblade.png" alt=""></span>
-                <span class="armory-slot-name">Storm</span>
-              </button>
-              <button type="button" class="armory-slot" data-equip-type="weapon" data-equip-id="frosthalberd" title="Frost Halberd" aria-label="Equip Frost Halberd">
-                <span class="armory-slot-box"><img src="/assets/arena/weapon_frosthalberd.png" alt=""></span>
-                <span class="armory-slot-name">Halberd</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="armory-group">
-            <span class="armory-group-label">SHIELDS</span>
-            <div class="armory-slots">
-              <button type="button" class="armory-slot is-equipped" data-equip-type="shield" data-equip-id="iron" title="Iron Shield" aria-label="Equip Iron Shield">
-                <span class="armory-slot-box"><img src="/assets/arena/shield_iron.png" alt=""></span>
-                <span class="armory-slot-name">Iron</span>
-              </button>
-              <button type="button" class="armory-slot" data-equip-type="shield" data-equip-id="sun" title="Sun Shield" aria-label="Equip Sun Shield">
-                <span class="armory-slot-box"><img src="/assets/arena/shield_sun.png" alt=""></span>
-                <span class="armory-slot-name">Sun</span>
-              </button>
-              <button type="button" class="armory-slot" data-equip-type="shield" data-equip-id="aegis" title="Aegis Shield" aria-label="Equip Aegis Shield">
-                <span class="armory-slot-box"><img src="/assets/arena/shield_aegis.png" alt=""></span>
-                <span class="armory-slot-name">Aegis</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="armory-group">
-            <span class="armory-group-label">ATTACK FX</span>
-            <div class="armory-slots">
-              <button type="button" class="armory-slot is-equipped" data-equip-type="cosmetic" data-equip-id="default_strike" title="Default Strike" aria-label="Equip Default Strike FX">
-                <span class="armory-slot-box"><img src="/assets/arena/ui_icon_sword.png" alt=""></span>
-                <span class="armory-slot-name">Strike</span>
-              </button>
-              <button type="button" class="armory-slot" data-equip-type="cosmetic" data-equip-id="thunder_strike" title="Thunder Strike" aria-label="Equip Thunder Strike FX">
-                <span class="armory-slot-box"><img src="/assets/arena/ui_icon_gem.png" alt=""></span>
-                <span class="armory-slot-name">Thunder</span>
-              </button>
-              <button type="button" class="armory-slot" data-equip-type="cosmetic" data-equip-id="crimson_slash" title="Crimson Slash" aria-label="Equip Crimson Slash FX">
-                <span class="armory-slot-box"><img src="/assets/arena/ui_icon_flame.png" alt=""></span>
-                <span class="armory-slot-name">Crimson</span>
-              </button>
-              <button type="button" class="armory-slot" data-equip-type="cosmetic" data-equip-id="frost_shatter" title="Frost Shatter" aria-label="Equip Frost Shatter FX">
-                <span class="armory-slot-box"><img src="/assets/arena/ui_icon_shield.png" alt=""></span>
-                <span class="armory-slot-name">Frost</span>
-              </button>
-              <button type="button" class="armory-slot" data-equip-type="cosmetic" data-equip-id="void_rift" title="Void Rift" aria-label="Equip Void Rift FX">
-                <span class="armory-slot-box"><img src="/assets/arena/ui_icon_trophy.png" alt=""></span>
-                <span class="armory-slot-name">Void</span>
-              </button>
-            </div>
-          </div>
-        </section>
-      </div>
+              <span class="card-picker-desc">{{ card.description }}</span>
+              <span class="card-picker-hint">{{ card.condition_hint }}</span>
+            </span>
+          </label>
+          {% endfor %}
+        </div>
+        <div class="card-picker-foot">
+          <span class="card-picker-count" data-card-picker-count>0 / 2 selected</span>
+          <button type="submit" class="btn btn-sm" data-card-picker-submit disabled>Lock In Loadout</button>
+        </div>
+      </form>
     </div>
   </div>
 </aside>

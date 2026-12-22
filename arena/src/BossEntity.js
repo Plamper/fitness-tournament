@@ -15,6 +15,9 @@ export class BossEntity {
     this.dead = false;
     this.transitioning = false;
     this.destroyed = false;
+    this._baseTint = null;
+    this._baseRimTint = 0xff8a2a;
+    this._baseCoreTint = 0xffa040;
 
     this.baseX = 0;
     this.baseY = 0;
@@ -339,6 +342,81 @@ export class BossEntity {
     return this.sprite.texture.key;
   }
 
+  setTintHex(tintHex) {
+    if (!this.isWebGL || this.destroyed) return;
+    if (!tintHex || typeof tintHex !== 'string') {
+      this._baseTint = null;
+      this._baseRimTint = this.phase >= 2 ? 0xff5a1a : 0xff8a2a;
+      this._baseCoreTint = this.phase >= 2 ? 0xff6a1a : 0xffa040;
+      this.sprite.clearTint();
+      this.rim.setTint(this._baseRimTint);
+      this.core.setTint(this._baseCoreTint);
+      return;
+    }
+
+    const cleaned = tintHex.trim().replace(/^#/, '');
+    if (!/^[0-9a-fA-F]{6}$/.test(cleaned)) return;
+    const parsed = Number.parseInt(cleaned, 16);
+    if (!Number.isFinite(parsed)) return;
+
+    this._baseTint = parsed;
+    this._baseRimTint = parsed;
+    this._baseCoreTint = parsed;
+
+    this.sprite.setTint(parsed).setTintMode(Phaser.TintModes.MULTIPLY);
+    this.rim.setTint(parsed);
+    this.core.setTint(parsed);
+  }
+
+  _restoreBaseTint() {
+    if (!this.isWebGL || this.destroyed) return;
+    if (this._baseTint != null) {
+      this.sprite.setTint(this._baseTint).setTintMode(Phaser.TintModes.MULTIPLY);
+    } else {
+      this.sprite.clearTint();
+    }
+  }
+
+  applyAuthoritativeState(bossData) {
+    if (!bossData || this.destroyed) return;
+    if (typeof bossData.tintHex === 'string' && bossData.tintHex.trim()) {
+      this.setTintHex(bossData.tintHex);
+    }
+
+    const targetPhase = Math.max(1, Math.min(3, Number(bossData.phase) || 1));
+    const isDead = bossData.status === 'defeated' || Number(bossData.hp) <= 0;
+
+    if (targetPhase >= 2 && this.phase < 2 && !isDead) {
+      this.phase = 2;
+      this._motion.attackX = 0;
+      this.sprite.setTexture('eisen_golem_p2_idle').setFlipX(true).play('golem_p2_idle');
+      this.rim.setTexture('eisen_golem_p2_idle').setFlipX(true);
+      this.rimBaseAlpha = 0.58;
+      this.rim.setAlpha(this.rimBaseAlpha);
+      this.coreBaseAlpha = 0.92;
+      this.coreSizeMul = 1.25;
+      if (this.isWebGL && this._baseTint == null) {
+        this.rim.setTint(0xff5a1a);
+        this.core.setTint(0xff6a1a);
+      }
+      this._applySizing();
+      this._syncTransforms();
+      this.aura.start();
+    }
+
+    if (isDead && !this.dead) {
+      this.dead = true;
+      this.transitioning = false;
+      this._stopIdle();
+      this.sprite.stop();
+      this.aura.stop();
+      this.sprite.setAlpha(0);
+      this.rim.setAlpha(0);
+      this.core.setAlpha(0);
+      this.shadow.setAlpha(0);
+    }
+  }
+
   hitFlash(durationMs = 70) {
     if (this.destroyed) return;
 
@@ -355,7 +433,7 @@ export class BossEntity {
       this._flashTimer = null;
       if (this.transitioning) return;
       if (this.isWebGL) {
-        this.sprite.clearTint();
+        this._restoreBaseTint();
       } else if (!this.dead) {
         this.sprite.setAlpha(1);
       }
@@ -508,8 +586,8 @@ export class BossEntity {
         this.sprite.setTexture('eisen_golem_p2_idle').setFlipX(true).play('golem_p2_idle');
         this.rim.setTexture('eisen_golem_p2_idle').setFlipX(true);
         if (this.isWebGL) {
-          this.rim.setTint(0xff5a1a);
-          this.core.setTint(0xff6a1a);
+          this.rim.setTint(this._baseTint ?? 0xff5a1a);
+          this.core.setTint(this._baseTint ?? 0xff6a1a);
         }
         this.rimBaseAlpha = 0.58;
         this.rim.setAlpha(this.rimBaseAlpha);
@@ -527,7 +605,7 @@ export class BossEntity {
         this.scene.bloomPulse?.(1.0, 420);
 
         if (this.isWebGL) {
-          this.sprite.clearTint();
+          this._restoreBaseTint();
         } else {
           this.sprite.setAlpha(1);
         }

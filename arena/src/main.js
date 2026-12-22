@@ -1,12 +1,30 @@
 import Phaser from 'phaser';
 import { ArenaStage } from './ArenaStage.js';
-import { mountArmory } from './armory.js';
-import { installGlobalBridge, setGameHooks, setHud } from './bridge.js';
+import {
+  installGlobalBridge,
+  setBootstrapState,
+  setGameHooks,
+  setHud,
+} from './bridge.js';
 import { DPR_CAP } from './config.js';
 import { mountDevPanel } from './devpanel.js';
 import { mountLogDrawer } from './drawer.js';
 import { createHud } from './hud.js';
 import { mountPartySync } from './partySync.js';
+
+function readBootstrapState() {
+  const el = document.getElementById('arena-bootstrap');
+  if (!el) return null;
+  const raw = el.textContent?.trim();
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (err) {
+    console.warn('[ArenaStage] Failed to parse #arena-bootstrap JSON:', err);
+    return null;
+  }
+}
 
 function boot() {
   const canvasHost = document.getElementById('arena-canvas');
@@ -16,12 +34,18 @@ function boot() {
   // Preload display font early so damage numbers render crisply on first impact.
   document.fonts?.load('16px "Press Start 2P"').catch(() => {});
 
+  const bootstrapState = readBootstrapState();
   installGlobalBridge();
+  if (bootstrapState) {
+    setBootstrapState(bootstrapState);
+  }
+
   const hud = createHud();
   setHud(hud);
-  mountDevPanel();
+  if (document.getElementById('arena-dev-panel')) {
+    mountDevPanel();
+  }
   mountLogDrawer();
-  mountArmory();
   mountPartySync();
 
   let currentDpr = Math.min(window.devicePixelRatio || 1, DPR_CAP);

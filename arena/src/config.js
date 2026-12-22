@@ -206,3 +206,11 @@ export const REPLAY_DEV = [
 
 export const INTENTS = ['SLAM', 'GUARD', 'CHARGE'];
 export const FONT_DISPLAY = '"Press Start 2P", monospace';
+
+export const DEV_MODE = (() => {
+  try {
+    return new URLSearchParams(window.location.search).get('dev') === '1';
+  } catch {
+    return false;
+  }
+})();

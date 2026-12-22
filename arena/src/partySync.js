@@ -1,11 +1,16 @@
+import { getBootstrapState, setPartyHooks } from './bridge.js';
 import {
   ARMOR_IDS,
+  ARMORS,
   DAILY_GOAL_PTS,
+  DEV_MODE,
   PARTY_DEMO_ROSTER,
   SHIELD_IDS,
+  SHIELDS,
   WEAPON_IDS,
+  WEAPONS,
 } from './config.js';
-import { setPartyHooks } from './bridge.js';
+import { COSMETICS } from './cosmetics.js';
 
 const MAX_PARTY_SIZE = 11;
 
@@ -26,6 +31,24 @@ export function gearForName(name) {
     weapon: WEAPON_IDS[(h >>> 4) % WEAPON_IDS.length],
     shield: SHIELD_IDS[(h >>> 8) % SHIELD_IDS.length],
   };
+}
+
+function normalizeServerEquipment(raw, fallbackName) {
+  const fallback = gearForName(fallbackName);
+  if (!raw || typeof raw !== 'object') return fallback;
+  const armor = typeof raw.armor === 'string' && raw.armor in ARMORS ? raw.armor : fallback.armor;
+  const weapon =
+    typeof raw.weapon === 'string' && raw.weapon in WEAPONS ? raw.weapon : fallback.weapon;
+  const shield =
+    typeof raw.shield === 'string' && raw.shield in SHIELDS ? raw.shield : fallback.shield;
+  const cosmeticKey =
+    typeof raw.cosmetic === 'string'
+      ? raw.cosmetic
+      : typeof raw.fxId === 'string'
+        ? raw.fxId
+        : null;
+  const cosmetic = cosmeticKey && cosmeticKey in COSMETICS ? cosmeticKey : 'default_strike';
+  return { armor, weapon, shield, cosmetic };
 }
 
 function parsePoints(text) {
@@ -59,6 +82,37 @@ function capRosterWithMe(list, maxCount = MAX_PARTY_SIZE) {
   return [...list.slice(0, maxCount - 1), list[meIdx]];
 }
 
+export function mapArenaParty(partyList) {
+  if (!Array.isArray(partyList)) return [];
+  const mapped = partyList.map((member, idx) => {
+    const name = String(member?.name || 'Athlete');
+    const contribution = Number(member?.contribution) || 0;
+    const isMvp = Boolean(member?.isMvp);
+    return {
+      id: member?.athleteId ?? `${name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${idx}`,
+      name,
+      points: contribution,
+      damage: Number(member?.damage) || 0,
+      block: Number(member?.block) || 0,
+      cleanse: Number(member?.cleanse) || 0,
+      dailyDamage: Number(member?.dailyDamage) || 0,
+      dailyContribution: Number(member?.dailyContribution) || 0,
+      rank: Number(member?.rank) || idx + 1,
+      isMe: Boolean(member?.isMe),
+      goalMet: isMvp,
+      isWinner: isMvp,
+      isMvp,
+      isAggro: Boolean(member?.isAggro),
+      isSlayer: Boolean(member?.isSlayer),
+      isShieldwall: Boolean(member?.isShieldwall),
+      titleLabel: member?.titleLabel ? String(member.titleLabel) : '',
+      equipment: normalizeServerEquipment(member?.equipment, name),
+    };
+  });
+
+  return capRosterWithMe(mapped, MAX_PARTY_SIZE);
+}
+
 function buildDemoSlice(count) {
   const size = Math.max(1, Math.min(MAX_PARTY_SIZE, count));
   const slice = PARTY_DEMO_ROSTER.slice(0, size).map((entry) => ({
@@ -68,6 +122,11 @@ function buildDemoSlice(count) {
     isMe: Boolean(entry.isMe),
     goalMet: entry.points >= DAILY_GOAL_PTS,
     isWinner: false,
+    isMvp: false,
+    isAggro: false,
+    isSlayer: false,
+    isShieldwall: false,
+    titleLabel: '',
   }));
 
   const ranked = [...slice].sort((a, b) => b.points - a.points);
@@ -75,6 +134,8 @@ function buildDemoSlice(count) {
   ranked.forEach((member, idx) => {
     member.rank = idx + 1;
     member.isWinner = topPoints > 0 && idx === 0;
+    member.isMvp = member.isWinner;
+    member.isAggro = topPoints > 0 && idx === 0;
   });
 
   return ranked.map(attachEquipment);
@@ -97,6 +158,11 @@ export function parseLiveRaceFromDom() {
         rank,
         isMe,
         isWinner,
+        isMvp: isWinner,
+        isAggro: false,
+        isSlayer: false,
+        isShieldwall: false,
+        titleLabel: '',
         goalMet,
         points,
         streak,
@@ -124,6 +190,11 @@ export function parseLiveRaceFromDom() {
         rank: idx + 1,
         isMe,
         isWinner: false,
+        isMvp: false,
+        isAggro: false,
+        isSlayer: false,
+        isShieldwall: false,
+        titleLabel: '',
         goalMet,
         points: 0,
         streak,
@@ -138,13 +209,19 @@ export function parseLiveRaceFromDom() {
 }
 
 export function buildSimRoster(mode) {
-  if (mode === 'live' || mode == null || mode === '') {
-    return parseLiveRaceFromDom();
-  }
   const numeric = Number(mode);
   if (numeric === 4 || numeric === 8 || numeric === 11) {
-    return buildDemoSlice(numeric);
+    const allowDemo = DEV_MODE || !getBootstrapState();
+    if (allowDemo) {
+      return buildDemoSlice(numeric);
+    }
   }
+
+  const bootstrap = getBootstrapState();
+  if (bootstrap && Array.isArray(bootstrap.party)) {
+    return mapArenaParty(bootstrap.party);
+  }
+
   return parseLiveRaceFromDom();
 }
 
@@ -153,7 +230,7 @@ export function mountPartySync() {
   try {
     const param = new URLSearchParams(window.location.search).get('party');
     const numeric = Number(param);
-    if (numeric === 4 || numeric === 8 || numeric === 11) {
+    if ((numeric === 4 || numeric === 8 || numeric === 11) && (DEV_MODE || !getBootstrapState())) {
       simMode = numeric;
     }
   } catch {
@@ -189,6 +266,8 @@ export function mountPartySync() {
 
   const onAfterSwap = (evt) => {
     if (simMode !== 'live') return;
+    // When real bootstrap state is active, authoritative updates arrive via arena:sync/arena:action.
+    if (getBootstrapState()) return;
     const targetId = evt?.detail?.target?.id;
     if (targetId === 'dashboard-body') {
       sync();

@@ -1,0 +1,69 @@
+<section id="arena-cards-bar" class="arena-cards-bar" aria-label="Weekly Arena cards">
+  {% if arena_state.boss.status == "defeated" %}
+  <div class="arena-cards-victory">
+    <div class="arena-cards-victory-head">
+      <img class="px-ui-icon" src="/assets/arena/ui_icon_trophy.png" alt="">
+      <span class="arena-cards-victory-title">BOSS DEFEATED</span>
+    </div>
+    <div class="arena-cards-victory-meta">
+      {% match arena_state.boss.slayer_name %}
+        {% when Some with (slayer) %}
+        <span class="badge badge-accent">SLAYER: {{ slayer }}</span>
+        {% when None %}{% endmatch %}
+      {% match arena_state.boss.mvp_name %}
+        {% when Some with (mvp) %}
+        <span class="badge badge-ok">MVP: {{ mvp }}</span>
+        {% when None %}{% endmatch %}
+    </div>
+  </div>
+  {% else %}
+    {% match arena_state.my_loadout %}
+      {% when None %}
+      <div class="arena-cards-prompt">
+        <div class="arena-cards-prompt-copy">
+          <img class="px-ui-icon" src="/assets/arena/ui_icon_gem.png" alt="">
+          <div>
+            <strong>Weekly Arena Loadout</strong>
+            <span>Lock in 2 tactical cards for this week&rsquo;s raid.</span>
+          </div>
+        </div>
+        <button type="button"
+                class="btn btn-sm arena-cards-pick-btn"
+                data-card-picker-open
+                aria-controls="card-picker-modal"
+                aria-expanded="false">
+          Pick 2 Weekly Arena Cards
+        </button>
+      </div>
+      {% when Some with (loadout) %}
+      <div class="arena-cards-slots">
+        {% for card in loadout.cards %}
+          {% if card.status == "ready" %}
+          <button type="button"
+                  class="slot-card is-ready"
+                  hx-post="/arena/cards/cast"
+                  hx-vals='{"card_id": "{{ card.card_id }}"}'
+                  hx-target="#arena-cards-bar"
+                  hx-swap="outerHTML">
+            <span class="slot-card-top">
+              <span class="slot-card-name">{{ card.short_name }}</span>
+              <span class="slot-card-status is-ready">READY</span>
+            </span>
+            <span class="slot-card-hint">{{ card.condition_hint }}</span>
+          </button>
+          {% else %}
+          <div class="slot-card {% if card.status == "active" %}is-active{% else if card.status == "used" %}is-used{% else %}is-locked{% endif %}">
+            <span class="slot-card-top">
+              <span class="slot-card-name">{{ card.short_name }}</span>
+              <span class="slot-card-status {% if card.status == "active" %}is-active{% else if card.status == "used" %}is-used{% else %}is-locked{% endif %}">
+                {% if card.status == "active" %}ACTIVE{% else if card.status == "used" %}USED{% else %}LOCKED{% endif %}
+              </span>
+            </span>
+            <span class="slot-card-hint">{{ card.condition_hint }}</span>
+          </div>
+          {% endif %}
+        {% endfor %}
+      </div>
+    {% endmatch %}
+  {% endif %}
+</section>

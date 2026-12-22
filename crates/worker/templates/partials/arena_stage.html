@@ -1,10 +1,15 @@
-<section id="arena-stage" class="arena-frame" hx-preserve="true" aria-label="Colosseum boss arena (visual prototype)">
+<section id="arena-stage" class="arena-frame {% if arena_state.boss.phase >= 2 %}is-phase2{% endif %}" hx-preserve="true" aria-label="Colosseum boss arena">
   <div id="arena-canvas" class="arena-canvas"></div>
   <div id="arena-nametags" class="arena-nametags" aria-hidden="true"></div>
   <div class="arena-hud" aria-live="polite">
     <div class="arena-hud-top">
       <div class="boss-plate">
-        <span class="boss-name">IRON GOLEM</span>
+        <span class="boss-plate-left">
+          <span class="boss-name">{{ arena_state.boss.name }}</span>
+          {% if !arena_state.boss.weakness_label.is_empty() %}
+          <span class="boss-weakness-badge" data-arena-weakness>{{ arena_state.boss.weakness_label }}</span>
+          {% endif %}
+        </span>
         <span class="boss-intent" data-arena-intent>
           <svg class="px-icon" viewBox="0 0 16 16" width="12" height="12" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true">
             <rect x="12" y="1" width="3" height="3"/>
@@ -18,62 +23,59 @@
             <rect x="8" y="11" width="2" height="2"/>
             <rect x="2" y="11" width="3" height="3"/>
           </svg>
-          <span>SLAM</span>
+          <span>{{ arena_state.boss.intent_label }}</span>
         </span>
       </div>
-      <div class="boss-hp" role="progressbar" aria-label="Boss HP" aria-valuemin="0" aria-valuemax="10000" aria-valuenow="10000">
-        <div class="boss-hp-drain" data-arena-hp-drain style="width: 100%;"></div>
-        <div class="boss-hp-fill" data-arena-hp-fill style="width: 100%;"></div>
-        <span class="boss-hp-text" data-arena-hp-text>10,000 / 10,000</span>
+
+      <div class="boss-hp" role="progressbar" aria-label="Boss HP" aria-valuemin="0" aria-valuemax="{{ arena_state.boss.max_hp }}" aria-valuenow="{{ arena_state.boss.hp }}">
+        <div class="boss-hp-drain" data-arena-hp-drain style="width: {{ arena_state.boss.hp_pct }}%;"></div>
+        <div class="boss-hp-fill" data-arena-hp-fill style="width: {{ arena_state.boss.hp_pct }}%;"></div>
+        <span class="boss-hp-text" data-arena-hp-text>{{ arena_state.boss.hp_fmt }} / {{ arena_state.boss.max_hp_fmt }}</span>
       </div>
-      <div class="boss-armor" data-arena-armor aria-label="Boss armor segments">
-        <i class="seg is-on"></i>
-        <i class="seg is-on"></i>
-        <i class="seg is-on"></i>
-        <i class="seg is-on"></i>
+
+      <div class="boss-meta-row">
+        <div class="boss-armor" data-arena-armor aria-label="Boss armor segments">
+          <i class="seg {% if arena_state.boss.armor_segments >= 1 %}is-on{% else %}is-broken{% endif %}"></i>
+          <i class="seg {% if arena_state.boss.armor_segments >= 2 %}is-on{% else %}is-broken{% endif %}"></i>
+          <i class="seg {% if arena_state.boss.armor_segments >= 3 %}is-on{% else %}is-broken{% endif %}"></i>
+          <i class="seg {% if arena_state.boss.armor_segments >= 4 %}is-on{% else %}is-broken{% endif %}"></i>
+        </div>
+
+        <div class="arena-status-pills" data-arena-status-pills>
+          <span class="arena-status-pill is-shield" data-arena-status-shield {% if !arena_state.boss.phase_shield_active %}hidden{% endif %}>PHASE SHIELD</span>
+          <span class="arena-status-pill is-vuln" data-arena-status-vuln {% if !arena_state.boss.vulnerable_active %}hidden{% endif %}>VULNERABLE +25%</span>
+          <span class="arena-status-pill is-cursed" data-arena-status-cursed {% if !arena_state.team.cursed_active %}hidden{% endif %}>CURSED -15%</span>
+          {% if arena_state.boss.status == "defeated" %}
+          <span class="arena-status-pill is-defeated">DEFEATED</span>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="arena-team-bar" aria-label="Team HP and daily block">
+        <div class="arena-team-meter">
+          <span class="arena-team-label" data-arena-team-hp-text>TEAM HP {{ arena_state.team.hp_fmt }}/{{ arena_state.team.max_hp_fmt }}</span>
+          <span class="arena-team-track">
+            <span class="arena-team-fill" data-arena-team-hp-fill style="width: {{ arena_state.team.hp_pct }}%;"></span>
+          </span>
+        </div>
+        <span class="arena-team-block" title="Daily Block">
+          <img class="px-ui-icon" src="/assets/arena/ui_icon_shield.png" alt="">
+          <span data-arena-daily-block>BLK {{ arena_state.team.daily_block_fmt }}</span>
+        </span>
       </div>
     </div>
 
-    <div class="arena-ticker" data-arena-ticker hidden></div>
-    <div class="arena-banner" data-arena-banner hidden>VICTORY</div>
-
-    <div class="arena-loadout" aria-label="Quick cosmetic strikes">
-      <button type="button" class="loadout-card loadout-card--thunder" data-arena-card="thunder_strike">
-        <div>
-          <span class="loadout-sub">SLOT I</span>
-          <span class="loadout-name">THUNDER</span>
-        </div>
-      </button>
-      <button type="button" class="loadout-card loadout-card--frost" data-arena-card="frost_shatter">
-        <div>
-          <span class="loadout-sub">SLOT II</span>
-          <span class="loadout-name">FROST</span>
-        </div>
-      </button>
+    <div class="arena-ticker-wrap">
+      <div class="arena-ticker" data-arena-ticker hidden></div>
+      <button type="button" class="arena-ticker-skip" data-arena-skip hidden>SKIP &#9197;</button>
     </div>
+    <div class="arena-banner" data-arena-banner {% if arena_state.boss.status != "defeated" %}hidden{% endif %}>{% if arena_state.boss.status == "defeated" %}VICTORY{% endif %}</div>
   </div>
 </section>
 
-<div class="arena-cta-bar">
-  <button type="button"
-          class="btn arena-cta-btn arena-cta-btn--primary"
-          data-drawer-open
-          aria-controls="log-drawer"
-          aria-expanded="false">
-    <img class="px-ui-icon" src="/assets/arena/ui_icon_sword.png" alt="">
-    <span>ATTACK &middot; LOG A SET</span>
-  </button>
-  <button type="button"
-          class="btn arena-cta-btn arena-cta-btn--secondary"
-          data-armory-open
-          aria-controls="armory-drawer"
-          aria-expanded="false">
-    <img class="px-ui-icon" src="/assets/arena/ui_icon_armor.png" alt="">
-    <span>ARMORY &middot; GEAR</span>
-  </button>
-</div>
+{% include "partials/arena_cards_bar.html" %}
 
-{% if nav.is_organizer %}
+{% if show_arena_dev %}
 <details id="arena-dev-panel" class="px-panel arena-dev">
   <summary><span class="arena-dev-badge">[DEV]</span> Arena Visual Controls</summary>
   <div class="arena-dev-body">

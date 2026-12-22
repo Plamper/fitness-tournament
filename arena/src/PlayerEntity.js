@@ -35,6 +35,11 @@ export class PlayerEntity {
       rank: Number(meta.rank) || 1,
       goalMet: Boolean(meta.goalMet),
       isWinner: Boolean(meta.isWinner),
+      isMvp: Boolean(meta.isMvp ?? meta.isWinner),
+      isAggro: Boolean(meta.isAggro),
+      isSlayer: Boolean(meta.isSlayer),
+      isShieldwall: Boolean(meta.isShieldwall),
+      titleLabel: meta.titleLabel ? String(meta.titleLabel) : '',
       streak: Number(meta.streak) || 0,
       equipment: eq,
     };
@@ -84,6 +89,11 @@ export class PlayerEntity {
     // Subtle emerald/gold ground highlight ring ONLY for the local player (`isMe`)
     this.meRing = this.meta.isMe
       ? scene.add.graphics().setDepth(DEPTH.SHADOW + 0.05)
+      : null;
+
+    // Subtle ember/red-orange ground halo pulse for the player holding boss aggro
+    this.aggroRing = this.meta.isAggro
+      ? scene.add.graphics().setDepth(DEPTH.SHADOW + 0.04)
       : null;
 
     const armorCfg = ARMORS[this.armorId];
@@ -226,6 +236,19 @@ export class PlayerEntity {
     this.shield.setScale(this.shieldScale * this._motion.shieldScaleMul);
 
     this._drawMeRing();
+    this._drawAggroRing();
+  }
+
+  _drawAggroRing() {
+    if (!this.aggroRing) return;
+    const rx = Math.max(10, this.dispW * 0.72);
+    const ry = Math.max(4, this.dispW * 0.20);
+    const strokePx = Math.max(1, Math.round(this.px * 0.7));
+    this.aggroRing.clear();
+    this.aggroRing.fillStyle(0xff5a26, 0.16);
+    this.aggroRing.fillEllipse(0, 0, rx * 2, ry * 2);
+    this.aggroRing.lineStyle(strokePx, 0xff7a3c, 0.72);
+    this.aggroRing.strokeEllipse(0, 0, rx * 2, ry * 2);
   }
 
   _drawMeRing() {
@@ -245,6 +268,7 @@ export class PlayerEntity {
   setDepthBase(baseDepth) {
     this.depthBase = baseDepth;
     this.shadow.setDepth(DEPTH.SHADOW);
+    this.aggroRing?.setDepth(DEPTH.SHADOW + 0.04);
     this.meRing?.setDepth(DEPTH.SHADOW + 0.05);
     this.shield.setDepth(baseDepth + 0.03);
     this.sprite.setDepth(baseDepth);
@@ -265,6 +289,7 @@ export class PlayerEntity {
 
     this.sprite.setPosition(Math.round(sx), Math.round(sy));
     this.shadow.setPosition(Math.round(sx), Math.round(sy - 2));
+    this.aggroRing?.setPosition(Math.round(sx), Math.round(sy - 1));
     this.meRing?.setPosition(Math.round(sx), Math.round(sy - 1));
 
     const armorCfg = ARMORS[this.armorId];
@@ -568,8 +593,12 @@ export class PlayerEntity {
     );
   }
 
-  update(_time, _dtMs) {
+  update(time, _dtMs) {
     if (this.destroyed) return;
+    if (this.aggroRing && !this.scene.reducedMotion) {
+      const pulse = 0.62 + Math.sin(time * 0.0055) * 0.28;
+      this.aggroRing.setAlpha(pulse);
+    }
     this._syncTransforms();
   }
 
@@ -592,6 +621,7 @@ export class PlayerEntity {
     this._stopActionTweens();
 
     this.shadow.destroy();
+    this.aggroRing?.destroy();
     this.meRing?.destroy();
     this.sprite.destroy();
     this.weapon.destroy();

@@ -1,6 +1,5 @@
 import Phaser from 'phaser';
 import {
-  DAILY_GOAL_PTS,
   DEPTH,
   ARMORS,
   WEAPONS,
@@ -13,14 +12,55 @@ import {
   BG_BRAZIER_FLAMES,
   DEFAULT_VALUES,
   REPLAY_AUTO,
-  FONT_DISPLAY,
 } from './config.js';
 import { createProceduralTextures, makeCrisp } from './textures.js';
 import { COSMETICS } from './cosmetics.js';
 import { PlayerEntity } from './PlayerEntity.js';
 import { BossEntity } from './BossEntity.js';
 import { VfxEngine } from './VfxEngine.js';
-import { attach, detach } from './bridge.js';
+import {
+  attach,
+  detach,
+  getBootstrapState,
+  getLastSeenEventId,
+  setLastSeenEventId,
+} from './bridge.js';
+
+const REPLAYABLE_EVENT_TYPES = new Set([
+  'attack',
+  'crit',
+  'armor_break',
+  'block',
+  'cleanse',
+  'kill',
+  'phase_break',
+]);
+
+function mapBackendEventToAction(evt) {
+  if (!evt || typeof evt !== 'object') return null;
+  const rawType = String(evt.eventType || '').toLowerCase();
+  if (!REPLAYABLE_EVENT_TYPES.has(rawType)) return null;
+
+  let type = 'hit';
+  if (rawType === 'crit' || evt.isCrit) type = 'crit';
+  else if (rawType === 'armor_break') type = 'armor_break';
+  else if (rawType === 'block') type = 'block';
+  else if (rawType === 'cleanse') type = 'cleanse';
+  else if (rawType === 'kill') type = 'kill';
+  else if (rawType === 'phase_break') type = 'phase2';
+
+  const fxId = typeof evt.fxId === 'string' && evt.fxId in COSMETICS ? evt.fxId : undefined;
+  return {
+    type,
+    actor: evt.actorName || undefined,
+    damage: Number(evt.damage) || undefined,
+    block: Number(evt.block) || undefined,
+    isCrit: Boolean(evt.isCrit),
+    cosmetic: fxId,
+    fxId,
+    eventId: evt.id,
+  };
+}
 
 export class ArenaStage extends Phaser.Scene {
   constructor() {
@@ -255,23 +295,15 @@ export class ArenaStage extends Phaser.Scene {
         .setData('phase', index * 2.1)
     );
 
-    // 5b. Daily Race 500 PT Goal Line drawn on the sandy Colosseum floor
-    this.goalLineGraphics = this.add.graphics().setDepth(DEPTH.GOAL_LINE);
-    this.goalLineLabel = this.add
-      .text(0, 0, `${DAILY_GOAL_PTS}`, {
-        fontFamily: FONT_DISPLAY,
-        fontSize: '8px',
-        color: '#f3d27a',
-        stroke: '#2b1a10',
-        strokeThickness: 3,
-      })
-      .setOrigin(0.5, 1)
-      .setDepth(DEPTH.GOAL_LINE + 0.01);
-
-    // 6. Raid Party & Boss Entities + VFX Engine (wired mutually)
+    // 5b. Raid Party & Boss Entities + VFX Engine (wired mutually)
     this.boss = new BossEntity(this, null);
     this.vfx = new VfxEngine(this, this.boss);
     this.boss.vfx = this.vfx;
+
+    const bootstrapState = getBootstrapState();
+    if (bootstrapState?.boss) {
+      this.boss.applyAuthoritativeState(bootstrapState.boss);
+    }
 
     const initialRoster =
       Array.isArray(this._pendingRoster) && this._pendingRoster.length > 0
@@ -381,12 +413,59 @@ export class ArenaStage extends Phaser.Scene {
     // Attach bridge so HUD/controls can drive stage actions
     attach(this);
 
-    // Auto-replay recent party actions shortly after load (unless reduced motion)
-    if (!this.reducedMotion && Array.isArray(REPLAY_AUTO) && REPLAY_AUTO.length > 0) {
+    // Unseen-event replay on boot when backed by real D1 state;
+    // standalone prototype fallback uses REPLAY_AUTO only when #arena-bootstrap is absent.
+    const bootState = getBootstrapState();
+    if (bootState) {
+      const runId = bootState.runId;
+      const latestEventId = Number(bootState.latestEventId) || 0;
+      const lastSeen = getLastSeenEventId(runId);
+      const events = Array.isArray(bootState.recentEvents) ? bootState.recentEvents : [];
+
+      if (this.reducedMotion) {
+        if (runId != null && latestEventId > 0) {
+          setLastSeenEventId(runId, latestEventId);
+        }
+        window.ArenaStage?.syncState?.(bootState);
+      } else {
+        const unseen = events
+          .filter((evt) => Number(evt?.id) > lastSeen && REPLAYABLE_EVENT_TYPES.has(String(evt?.eventType || '').toLowerCase()))
+          .sort((a, b) => Number(a.id) - Number(b.id));
+        const cap = lastSeen === 0 ? 3 : 8;
+        const selected = unseen.slice(-cap);
+
+        if (selected.length > 0) {
+          const actions = selected.map(mapBackendEventToAction).filter(Boolean);
+          if (actions.length > 0) {
+            const dmgDelta = selected.reduce(
+              (sum, evt) => sum + Math.max(0, Number(evt?.damage) || 0),
+              0
+            );
+            const blkDelta = selected.reduce(
+              (sum, evt) => sum + Math.max(0, Number(evt?.block) || 0),
+              0
+            );
+            this._schedule(() => {
+              if (this._destroyed || this._queue.length > 0) return;
+              this._isAutoReplaying = true;
+              this.onRewind?.(dmgDelta, blkDelta);
+              this.onTicker?.('REPLAYING RECENT HITS...', { showSkip: true });
+              for (const action of actions) {
+                this.enqueue(action);
+              }
+            }, 550);
+          } else if (runId != null && latestEventId > 0) {
+            setLastSeenEventId(runId, latestEventId);
+          }
+        } else if (runId != null && latestEventId > 0) {
+          setLastSeenEventId(runId, latestEventId);
+        }
+      }
+    } else if (!this.reducedMotion && Array.isArray(REPLAY_AUTO) && REPLAY_AUTO.length > 0) {
       this._schedule(() => {
         if (this._destroyed || this._queue.length > 0) return;
         this._isAutoReplaying = true;
-        this.onTicker?.('REPLAYING RECENT PARTY ACTIONS...');
+        this.onTicker?.('REPLAYING RECENT PARTY ACTIONS...', { showSkip: true });
         for (const action of REPLAY_AUTO) {
           this.enqueue(action);
         }
@@ -595,6 +674,11 @@ export class ArenaStage extends Phaser.Scene {
         rank: Number(entry?.rank) || idx + 1,
         goalMet: Boolean(entry?.goalMet),
         isWinner: Boolean(entry?.isWinner),
+        isMvp: Boolean(entry?.isMvp ?? entry?.isWinner),
+        isAggro: Boolean(entry?.isAggro),
+        isSlayer: Boolean(entry?.isSlayer),
+        isShieldwall: Boolean(entry?.isShieldwall),
+        titleLabel: entry?.titleLabel ? String(entry.titleLabel) : '',
         equipment,
       });
 
@@ -616,44 +700,6 @@ export class ArenaStage extends Phaser.Scene {
     this._rebuildNametags();
   }
 
-  _drawGoalLine(goalX, floorY, px) {
-    if (!this.goalLineGraphics) return;
-    const g = this.goalLineGraphics;
-    const gx = Math.round(goalX);
-    const halfSpan = Math.round(14 * px);
-    const yTop = Math.round(floorY - halfSpan);
-    const yBot = Math.round(floorY + halfSpan);
-    const dashW = Math.max(1, Math.round(px));
-    const dashLen = Math.max(3, Math.round(3 * px));
-    const gapLen = Math.max(2, Math.round(2 * px));
-
-    g.clear();
-    g.fillStyle(0x2b1a10, 0.34);
-    for (let y = yTop; y < yBot; y += dashLen + gapLen) {
-      const seg = Math.min(dashLen, yBot - y);
-      g.fillRect(gx + 1, y + 1, dashW, seg);
-    }
-    g.fillStyle(0xf3d27a, 0.8);
-    for (let y = yTop; y < yBot; y += dashLen + gapLen) {
-      const seg = Math.min(dashLen, yBot - y);
-      g.fillRect(gx, y, dashW, seg);
-    }
-
-    const tick = Math.max(2, Math.round(px * 1.2));
-    g.fillStyle(0x2b1a10, 0.45);
-    g.fillRect(gx - tick + 1, yTop - tick + 1, tick * 2 + dashW, tick);
-    g.fillStyle(0xf3d27a, 0.92);
-    g.fillRect(gx - tick, yTop - tick, tick * 2 + dashW, tick);
-
-    if (this.goalLineLabel) {
-      const fontPx = Math.max(8, Math.round(5.5 * px));
-      this.goalLineLabel
-        .setFontSize(`${fontPx}px`)
-        .setPosition(gx + Math.round(dashW * 0.5), yTop - tick - 2)
-        .setAlpha(0.9);
-    }
-  }
-
   _layoutParty() {
     if (this.party.length === 0) return;
 
@@ -664,22 +710,17 @@ export class ArenaStage extends Phaser.Scene {
     const floorY = this._floorY;
     const isNarrow = W < 640;
 
-    const rawPoints = this.party.map((p) => Math.max(0, p.meta.points || 0));
-    const maxPts = Math.max(DAILY_GOAL_PTS, ...rawPoints);
+    // Position heroes left-to-right dynamically by weekly boss contribution
+    // so the highest contributors stand closest to the boss.
+    const ranked = this._assignRanks();
+    const rawPoints = ranked.map((p) => Math.max(0, p.meta.points || 0));
+    const maxPts = Math.max(1, ...rawPoints);
     const minPts = rawPoints.length > 0 ? Math.min(...rawPoints) : 0;
-    // Compress empty leading space when everyone already has high scores,
-    // while keeping the 500-pt goal line strictly accurate for every player.
-    const ptsFloor = minPts >= 200 ? Math.min(minPts * 0.55, DAILY_GOAL_PTS * 0.45) : 0;
-    const ptsSpan = Math.max(1, maxPts - ptsFloor);
+    const ptsSpan = Math.max(1, maxPts - minPts);
 
     const minX = W * (isNarrow ? 0.08 : 0.10);
     const maxX = W * (isNarrow ? 0.55 : 0.57);
     const spanX = Math.max(1, maxX - minX);
-    const goalX = minX + ((DAILY_GOAL_PTS - ptsFloor) / ptsSpan) * spanX;
-
-    this._drawGoalLine(goalX, floorY, px);
-
-    const ranked = this._assignRanks();
 
     const N = ranked.length;
     const numLanes = N <= 2 ? 1 : N <= 6 ? 2 : 3;
@@ -705,7 +746,8 @@ export class ArenaStage extends Phaser.Scene {
 
     ranked.forEach((hero, idx) => {
       const pts = Math.max(0, hero.meta.points || 0);
-      const rawX = minX + (Math.max(0, pts - ptsFloor) / ptsSpan) * spanX;
+      const t = maxPts === minPts ? (N > 1 ? 1 - idx / (N - 1) : 1) : (pts - minPts) / ptsSpan;
+      const rawX = minX + t * spanX;
       const laneIndex = idx % numLanes;
       lanes[laneIndex].push({ hero, x: rawX, y: laneYs[laneIndex] });
     });
@@ -762,39 +804,77 @@ export class ArenaStage extends Phaser.Scene {
 
     const cssW = this.game?.canvas?.getBoundingClientRect?.().width || this.viewW;
     const isDense = this.party.length >= 7 && cssW < 560;
+    const maxContribution = Math.max(1, ...this.party.map((h) => Math.max(0, h.meta.points || 0)));
 
     for (let i = 0; i < this.party.length; i++) {
       const hero = this.party[i];
       const el = document.createElement('div');
       el.className = 'arena-nametag';
 
-      const isLeader = hero.meta.rank === 1 && hero.meta.points > 0;
+      const isMvp = Boolean(hero.meta.isMvp || (hero.meta.rank === 1 && hero.meta.points > 0));
       if (hero.meta.isMe) el.classList.add('is-me');
-      if (isLeader) el.classList.add('is-leader');
-      if (hero.meta.goalMet) el.classList.add('is-goal');
+      if (isMvp) el.classList.add('is-leader');
+      if (hero.meta.isAggro) el.classList.add('is-aggro');
       if (isDense) el.classList.add('is-dense');
 
       const fullName = String(hero.meta.name || 'YOU');
       const row = document.createElement('span');
       row.className = 'nt-row';
 
+      if (isMvp) {
+        const crownEl = document.createElement('span');
+        crownEl.className = 'nt-crown';
+        crownEl.textContent = '♛';
+        crownEl.setAttribute('aria-label', 'MVP');
+        row.appendChild(crownEl);
+      }
+
       const nameEl = document.createElement('span');
       nameEl.className = 'nt-name';
       nameEl.textContent = isDense ? fullName.slice(0, 6) : fullName;
+      row.appendChild(nameEl);
+
+      if (hero.meta.isSlayer) {
+        const slayerEl = document.createElement('span');
+        slayerEl.className = 'nt-badge nt-slayer';
+        slayerEl.textContent = '⚔';
+        slayerEl.title = 'Slayer';
+        row.appendChild(slayerEl);
+      }
+      if (hero.meta.isShieldwall) {
+        const shieldEl = document.createElement('span');
+        shieldEl.className = 'nt-badge nt-shieldwall';
+        shieldEl.textContent = '🛡';
+        shieldEl.title = 'Shieldwall';
+        row.appendChild(shieldEl);
+      }
 
       const ptsEl = document.createElement('span');
       ptsEl.className = 'nt-pts';
-      ptsEl.textContent = String(Math.round(hero.meta.points || 0));
-
-      row.appendChild(nameEl);
+      ptsEl.textContent = Math.max(0, Math.round(hero.meta.points || 0)).toLocaleString('en-US');
       row.appendChild(ptsEl);
+
+      if (hero.meta.isAggro) {
+        const aggroEl = document.createElement('span');
+        aggroEl.className = 'nt-aggro';
+        aggroEl.textContent = 'AGGRO';
+        row.appendChild(aggroEl);
+      }
+
       el.appendChild(row);
+
+      if (!isDense && hero.meta.titleLabel) {
+        const titleEl = document.createElement('span');
+        titleEl.className = 'nt-title';
+        titleEl.textContent = hero.meta.titleLabel;
+        el.appendChild(titleEl);
+      }
 
       const bar = document.createElement('span');
       bar.className = 'nt-bar';
       const fill = document.createElement('span');
       fill.className = 'nt-fill';
-      const pct = Math.min(100, Math.max(0, ((hero.meta.points || 0) / DAILY_GOAL_PTS) * 100));
+      const pct = Math.min(100, Math.max(0, ((hero.meta.points || 0) / maxContribution) * 100));
       fill.style.width = `${pct.toFixed(1)}%`;
       bar.appendChild(fill);
       el.appendChild(bar);
@@ -1100,13 +1180,39 @@ export class ArenaStage extends Phaser.Scene {
     this._processQueue();
   }
 
+  skipReplay() {
+    this._queue.length = 0;
+    this._isAutoReplaying = false;
+    this.onTicker?.('', { showSkip: false });
+
+    const bootState = getBootstrapState();
+    if (bootState) {
+      if (bootState.runId != null && bootState.latestEventId != null) {
+        setLastSeenEventId(bootState.runId, bootState.latestEventId);
+      }
+      window.ArenaStage?.syncState?.(bootState);
+    }
+  }
+
+  syncBossState(bossData) {
+    if (!bossData) return;
+    this.boss?.applyAuthoritativeState?.(bossData);
+  }
+
   async _processQueue() {
     if (this._processing || this._destroyed) return;
 
     if (this._queue.length === 0) {
       if (this._isAutoReplaying) {
         this._isAutoReplaying = false;
-        this.onTicker?.('');
+        this.onTicker?.('', { showSkip: false });
+        const bootState = getBootstrapState();
+        if (bootState) {
+          if (bootState.runId != null && bootState.latestEventId != null) {
+            setLastSeenEventId(bootState.runId, bootState.latestEventId);
+          }
+          window.ArenaStage?.syncState?.(bootState);
+        }
       }
       return;
     }
@@ -1118,6 +1224,12 @@ export class ArenaStage extends Phaser.Scene {
       await this._executeAction(payload);
     } catch (err) {
       console.error('ArenaStage action failed:', err);
+    } finally {
+      try {
+        payload?._onSettled?.();
+      } catch (err) {
+        console.warn('ArenaStage _onSettled failed:', err);
+      }
     }
 
     if (this._destroyed) {
@@ -1215,8 +1327,8 @@ export class ArenaStage extends Phaser.Scene {
       }
 
       case 'block': {
-        const blocked = payload.damage ?? DEFAULT_VALUES.block;
-        const targetHero = this.myHero || this.party[0];
+        const blocked = payload.block ?? payload.damage ?? DEFAULT_VALUES.block;
+        const targetHero = this._resolveActorHero(payload.actor);
         if (!targetHero) break;
         const heroCenter = targetHero.getCenter();
         const heroBounds = targetHero.getBounds();
@@ -1235,8 +1347,35 @@ export class ArenaStage extends Phaser.Scene {
             isCrit: false,
             actor: payload.actor || '',
           });
-          this.onImpact?.({ ...payload, type: 'block', damage: blocked, cosmetic: cosmeticId });
+          this.onImpact?.({ ...payload, type: 'block', damage: blocked, block: blocked, cosmetic: cosmeticId });
         });
+        break;
+      }
+
+      case 'cleanse': {
+        const healAmount = Number(payload.damage ?? payload.block) || 250;
+        const targetHero = this._resolveActorHero(payload.actor);
+        const cx = targetHero ? targetHero.getCenter().x : this.viewW * 0.35;
+        const cy = targetHero ? targetHero.getHead().y : this._floorY - 60;
+        this.screenFlash(0x52d69c, 0.14, 180);
+        this.vfx.sparkEmitter?.updateConfig?.({
+          speed: { min: 45, max: 130 },
+          gravityY: -120,
+          color: [0xa8ffd8, 0x52d69c, 0x2f9e6f],
+          scale: { start: Math.max(1, this._px * 0.5), end: 0 },
+          lifespan: { min: 340, max: 620 },
+        });
+        this.vfx.sparkEmitter?.explode?.(20, cx, cy + 28);
+        this.vfx.spawnDamageNumber({
+          x: cx,
+          y: cy,
+          text: `+${healAmount} HEAL`,
+          color: '#7ef0be',
+          isCrit: false,
+          actor: payload.actor || '',
+        });
+        this.onImpact?.({ ...payload, type: 'cleanse', damage: healAmount });
+        await this._wait(260);
         break;
       }
 
@@ -1414,8 +1553,6 @@ export class ArenaStage extends Phaser.Scene {
       this._nametagLayer.textContent = '';
       this._nametagLayer = null;
     }
-    this.goalLineGraphics?.destroy();
-    this.goalLineLabel?.destroy();
     this.boss?.destroy();
     this.vfx?.destroy();
 
