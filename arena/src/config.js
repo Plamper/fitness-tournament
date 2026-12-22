@@ -72,7 +72,7 @@ export const ARMORS = {
     attackKey: 'hero_paladin_attack',
     icon: '/assets/arena/ui_icon_trophy.png',
     accent: '#f3d27a',
-    handSocket: { x: 0.27, y: -0.265 },
+    handSocket: { x: 0.25, y: -0.275 },
     shieldSocket: { x: -0.14, y: -0.305 },
   },
   vanguard: {
@@ -95,9 +95,9 @@ export const WEAPONS = {
     file: 'weapon_broadsword_mini.png',
     icon: '/assets/arena/weapon_broadsword.png',
     accent: '#9fc6e8',
-    scale: 1.0,
-    hiltOrigin: [0.18, 0.83],
-    baseAngle: 8,
+    scale: 0.90,
+    hiltOrigin: [0.24, 0.76],
+    baseAngle: 0,
   },
   greataxe: {
     id: 'greataxe',
@@ -106,9 +106,9 @@ export const WEAPONS = {
     file: 'weapon_greataxe_mini.png',
     icon: '/assets/arena/weapon_greataxe.png',
     accent: '#ff9b4a',
-    scale: 1.04,
-    hiltOrigin: [0.23, 0.74],
-    baseAngle: 10,
+    scale: 1.00,
+    hiltOrigin: [0.24, 0.72],
+    baseAngle: 0,
   },
   stormblade: {
     id: 'stormblade',
@@ -117,9 +117,9 @@ export const WEAPONS = {
     file: 'weapon_stormblade_mini.png',
     icon: '/assets/arena/weapon_stormblade.png',
     accent: '#7fe8ff',
-    scale: 1.02,
-    hiltOrigin: [0.19, 0.83],
-    baseAngle: 8,
+    scale: 1.12,
+    hiltOrigin: [0.20, 0.80],
+    baseAngle: 0,
   },
   frosthalberd: {
     id: 'frosthalberd',
@@ -128,9 +128,9 @@ export const WEAPONS = {
     file: 'weapon_frosthalberd_mini.png',
     icon: '/assets/arena/weapon_frosthalberd.png',
     accent: '#bff2ff',
-    scale: 1.06,
-    hiltOrigin: [0.28, 0.70],
-    baseAngle: 12,
+    scale: 1.15,
+    hiltOrigin: [0.23, 0.72],
+    baseAngle: 0,
   },
 };
 
@@ -142,7 +142,7 @@ export const SHIELDS = {
     file: 'shield_iron_mini.png',
     icon: '/assets/arena/shield_iron.png',
     accent: '#9fc6e8',
-    scale: 1.0,
+    scale: 1.10,
   },
   sun: {
     id: 'sun',
@@ -151,7 +151,7 @@ export const SHIELDS = {
     file: 'shield_sun_mini.png',
     icon: '/assets/arena/shield_sun.png',
     accent: '#f3d27a',
-    scale: 1.0,
+    scale: 1.00,
   },
   aegis: {
     id: 'aegis',
@@ -160,7 +160,7 @@ export const SHIELDS = {
     file: 'shield_aegis_mini.png',
     icon: '/assets/arena/shield_aegis.png',
     accent: '#8fdcec',
-    scale: 1.0,
+    scale: 1.25,
   },
 };
 

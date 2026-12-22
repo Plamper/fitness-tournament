@@ -112,7 +112,7 @@ export class PlayerEntity {
       .image(0, 0, shieldCfg.key)
       .setOrigin(0.5, 0.5)
       .setVertexRoundMode('full')
-      .setDepth(this.depthBase - 0.05);
+      .setDepth(this.depthBase + 0.03);
 
     // Equipment swap sparkle burst
     this.sparkle = scene.add
@@ -246,7 +246,7 @@ export class PlayerEntity {
     this.depthBase = baseDepth;
     this.shadow.setDepth(DEPTH.SHADOW);
     this.meRing?.setDepth(DEPTH.SHADOW + 0.05);
-    this.shield.setDepth(baseDepth - 0.05);
+    this.shield.setDepth(baseDepth + 0.03);
     this.sprite.setDepth(baseDepth);
     this.weapon.setDepth(baseDepth + 0.05);
   }
