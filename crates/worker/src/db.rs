@@ -140,6 +140,34 @@ pub struct StreakRepairBannerView {
     pub restored_streak: i64,
 }
 
+pub fn build_streak_repair_banner(broken_streak: i64, today_points: f64) -> StreakRepairBannerView {
+    let repaired = today_points >= STREAK_REPAIR_POINTS;
+    let (cur_display, remaining_display) = if repaired {
+        (today_points, 0.0)
+    } else {
+        let cur = if today_points.round() >= STREAK_REPAIR_POINTS {
+            STREAK_REPAIR_POINTS - 1.0
+        } else {
+            today_points
+        };
+        let rem = (STREAK_REPAIR_POINTS - today_points)
+            .max(0.0)
+            .round()
+            .max(1.0);
+        (cur, rem)
+    };
+    let pct = ((today_points / STREAK_REPAIR_POINTS) * 100.0).min(100.0);
+    StreakRepairBannerView {
+        broken_streak,
+        target_pts_fmt: fmt_rounded(STREAK_REPAIR_POINTS),
+        cur_pts_fmt: fmt_rounded(cur_display),
+        remaining_fmt: fmt_rounded(remaining_display),
+        pct,
+        repaired,
+        restored_streak: broken_streak + 2,
+    }
+}
+
 impl NavDailyStatus {
     pub fn from_values_with_repair(
         today_points: f64,
@@ -945,7 +973,14 @@ pub async fn build_dashboard_data(
             .iter()
             .filter(|a| {
                 let pts = points_by_id.get(&a.id).copied().unwrap_or(0.0);
-                let (goal_met, _) = compute_live_streak(&scoring.settings, a.current_streak, pts);
+                let is_repair_day = a.repair_expires_date.as_deref() == Some(today.as_str());
+                let (goal_met, _, _) = compute_live_streak_with_repair(
+                    &scoring.settings,
+                    a.current_streak,
+                    pts,
+                    a.repairable_streak,
+                    is_repair_day,
+                );
                 Some(a.id) != my_athlete_id && !goal_met && a.current_streak > 0
             })
             .map(|a| a.id)
@@ -1234,18 +1269,10 @@ pub async fn build_dashboard_data(
         my_athlete_id.and_then(|aid| {
             let a = active_athletes.iter().find(|x| x.id == aid)?;
             if a.repairable_streak > 0 && a.repair_expires_date.as_deref() == Some(today.as_str()) {
-                let repaired = my_today_points >= STREAK_REPAIR_POINTS;
-                let rem = (STREAK_REPAIR_POINTS - my_today_points).max(0.0);
-                let pct = ((my_today_points / STREAK_REPAIR_POINTS) * 100.0).min(100.0);
-                Some(StreakRepairBannerView {
-                    broken_streak: a.repairable_streak,
-                    target_pts_fmt: fmt_rounded(STREAK_REPAIR_POINTS),
-                    cur_pts_fmt: fmt_rounded(my_today_points),
-                    remaining_fmt: fmt_rounded(rem),
-                    pct,
-                    repaired,
-                    restored_streak: a.repairable_streak + 1,
-                })
+                Some(build_streak_repair_banner(
+                    a.repairable_streak,
+                    my_today_points,
+                ))
             } else {
                 None
             }
@@ -1737,5 +1764,20 @@ mod tests {
         assert!(goal_met_by_id[&1]);
         assert!((points_by_id[&2] - 310.0).abs() < 1e-6);
         assert!(!goal_met_by_id[&2]);
+    }
+
+    #[test]
+    fn test_build_streak_repair_banner_rounding_and_restore() {
+        let near = build_streak_repair_banner(15, 4999.7);
+        assert!(!near.repaired);
+        assert_eq!(near.cur_pts_fmt, "4999");
+        assert_eq!(near.remaining_fmt, "1");
+        assert_eq!(near.restored_streak, 17);
+
+        let done = build_streak_repair_banner(15, 5000.0);
+        assert!(done.repaired);
+        assert_eq!(done.cur_pts_fmt, "5000");
+        assert_eq!(done.remaining_fmt, "0");
+        assert_eq!(done.restored_streak, 17);
     }
 }

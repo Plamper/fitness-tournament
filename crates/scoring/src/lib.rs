@@ -1264,7 +1264,7 @@ pub fn compute_live_streak_with_repair(
     is_repair_day: bool,
 ) -> (bool, i64, bool) {
     if is_repair_day && repairable_streak > 0 && today_points >= STREAK_REPAIR_POINTS {
-        return (true, repairable_streak + 1, true);
+        return (true, repairable_streak + 2, true);
     }
     let (goal_met, live_streak) = compute_live_streak(settings, stored_streak, today_points);
     (goal_met, live_streak, false)
@@ -2086,10 +2086,10 @@ mod tests {
             compute_live_streak_with_repair(&settings, 0, 200.0, 12, true),
             (false, 0, false)
         );
-        // On repair day at or above 5000 pts: restores broken streak + 1.
+        // On repair day at or above 5000 pts: restores broken streak + 2 (bridges missed day + today).
         assert_eq!(
             compute_live_streak_with_repair(&settings, 0, 5000.0, 12, true),
-            (true, 13, true)
+            (true, 14, true)
         );
         // Not a repair day: 5000 pts does not resurrect an expired streak.
         assert_eq!(

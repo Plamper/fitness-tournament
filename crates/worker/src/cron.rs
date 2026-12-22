@@ -46,7 +46,7 @@ fn compute_athlete_rollover_streak(
         && points >= STREAK_REPAIR_POINTS
     {
         return RolloverStreakTransition {
-            new_streak: repairable_streak + 1,
+            new_streak: repairable_streak + 2,
             new_repairable_streak: 0,
             new_repair_expires_date: None,
             repaired_from_streak: Some(repairable_streak),
@@ -1075,8 +1075,13 @@ fn reconcile_snapshot_timeline_with_yesterday(
         };
 
         let prev_day_after = prev_entry_info.and_then(|(sa, _, _)| sa);
-        let mut pending_repair: Option<i64> =
-            prev_entry_info.and_then(|(_, gm, sb)| if !gm { sb.filter(|&s| s > 0) } else { None });
+        let mut pending_repair: Option<i64> = prev_entry_info.and_then(|(sa, gm, sb)| {
+            if !gm && sa == Some(0) {
+                sb.filter(|&s| s > 0)
+            } else {
+                None
+            }
+        });
 
         let mut running_streak = if let Some(b) = recorded_before {
             b.max(0)
@@ -1104,7 +1109,7 @@ fn reconcile_snapshot_timeline_with_yesterday(
                 if let Some(entry) = entries.iter_mut().find(|e| e.athlete_id == aid) {
                     let (after, repaired_from) = match pending_repair {
                         Some(broken) if entry.points >= STREAK_REPAIR_POINTS => {
-                            (broken + 1, Some(broken))
+                            (broken + 2, Some(broken))
                         }
                         _ if entry.goal_met => (streak_before + 1, None),
                         _ => (0, None),
@@ -1126,7 +1131,7 @@ fn reconcile_snapshot_timeline_with_yesterday(
                     });
                     (false, 0)
                 };
-            pending_repair = if !goal_met && streak_before > 0 {
+            pending_repair = if !goal_met && after == 0 && streak_before > 0 {
                 Some(streak_before)
             } else {
                 None
@@ -1874,7 +1879,7 @@ mod tests {
         assert_eq!(miss.new_repair_expires_date.as_deref(), Some("2026-12-20"));
         assert_eq!(miss.repaired_from_streak, None);
 
-        // Hitting 5000 pts on repair day restores 10 + 1 = 11 and clears repair window.
+        // Hitting 5000 pts on repair day restores 10 + 2 = 12 (bridges missed day + today) and clears repair window.
         let repaired = compute_athlete_rollover_streak(
             0,
             10,
@@ -1884,7 +1889,7 @@ mod tests {
             5000.0,
             500.0,
         );
-        assert_eq!(repaired.new_streak, 11);
+        assert_eq!(repaired.new_streak, 12);
         assert_eq!(repaired.new_repairable_streak, 0);
         assert_eq!(repaired.new_repair_expires_date, None);
         assert_eq!(repaired.repaired_from_streak, Some(10));
@@ -1951,7 +1956,7 @@ mod tests {
         ];
         let state = HashMap::from([(2, ("Oliver".to_string(), 16, 1))]);
 
-        // Retroactive edit bumps Dec 20 from 600 -> 5000 pts: restores streak 15 -> 16 without changing goals or winner.
+        // Retroactive edit bumps Dec 20 from 600 -> 5000 pts: restores streak 15 -> 17 (bridges missed day + today) without changing goals or winner.
         let out = reconcile_snapshot_timeline_with_yesterday(
             timeline,
             None,
@@ -1961,11 +1966,60 @@ mod tests {
             500.0,
             Some("2026-12-20"),
         );
-        assert_eq!(out.athlete_updates, vec![(2, 16, 16)]);
+        assert_eq!(out.athlete_updates, vec![(2, 16, 17)]);
         assert_eq!(out.athlete_repair_updates, vec![(2, 0, None)]);
         let dec20 = &out.updated_snapshots[0].1[0];
         assert!(dec20.winner);
-        assert_eq!(dec20.streak_after, Some(16));
+        assert_eq!(dec20.streak_after, Some(17));
         assert_eq!(dec20.repaired_from_streak, Some(15));
+    }
+
+    #[test]
+    fn test_reconcile_timeline_preserves_admin_adjusted_streak_on_5000pt_day() {
+        // Dec 19 has goal_met=false, streak_before=15, but admin adjusted streak_after=20.
+        let timeline = vec![
+            (
+                "2026-12-19".to_string(),
+                vec![SnapshotEntry {
+                    athlete_id: 2,
+                    display_name: "Oliver".to_string(),
+                    points: 100.0,
+                    goal_met: false,
+                    winner: false,
+                    streak_before: Some(15),
+                    streak_after: Some(20),
+                    repaired_from_streak: None,
+                }],
+            ),
+            (
+                "2026-12-20".to_string(),
+                vec![SnapshotEntry {
+                    athlete_id: 2,
+                    display_name: "Oliver".to_string(),
+                    points: 600.0,
+                    goal_met: true,
+                    winner: false,
+                    streak_before: Some(20),
+                    streak_after: Some(21),
+                    repaired_from_streak: None,
+                }],
+            ),
+        ];
+        let state = HashMap::from([(2, ("Oliver".to_string(), 21, 21))]);
+
+        // Bumping Dec 20 to 5100 pts must NOT treat Dec 19 as a broken repair window.
+        let out = reconcile_snapshot_timeline_with_yesterday(
+            timeline,
+            None,
+            None,
+            &state,
+            &HashMap::from([((2, "2026-12-20".to_string()), 5100.0)]),
+            500.0,
+            Some("2026-12-20"),
+        );
+        assert_eq!(out.athlete_updates, vec![(2, 21, 21)]);
+        let dec20 = &out.updated_snapshots[0].1[0];
+        assert_eq!(dec20.streak_after, Some(21));
+        assert_eq!(dec20.repaired_from_streak, None);
     }
 }
