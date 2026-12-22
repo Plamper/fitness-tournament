@@ -2,7 +2,7 @@
  * Caches ONLY public static shell assets and serves /offline.html on navigation failure.
  * Never caches authenticated HTML pages, HTMX partials, POST/DELETE requests, or /auth/* routes.
  */
-const CACHE_NAME = "ft-static-v3";
+const CACHE_NAME = "ft-static-v4";
 const PRECACHE_URLS = [
   "/offline.html",
   "/assets/css/style.css",
@@ -102,7 +102,7 @@ self.addEventListener("push", (event) => {
     }
   }
 
-  event.waitUntil(
+  const tasks = [
     self.registration.showNotification(data.title, {
       body: data.body,
       icon: "/assets/icons/icon-192.png",
@@ -110,8 +110,15 @@ self.addEventListener("push", (event) => {
       tag: data.tag,
       renotify: true,
       data: { url: data.url || "/" },
-    })
-  );
+    }),
+  ];
+  if (typeof data.badge === "number" && data.badge > 0 && self.navigator && typeof self.navigator.setAppBadge === "function") {
+    tasks.push(self.navigator.setAppBadge(data.badge).catch(() => {}));
+  } else if (data.badge === 0 && self.navigator && typeof self.navigator.clearAppBadge === "function") {
+    tasks.push(self.navigator.clearAppBadge().catch(() => {}));
+  }
+
+  event.waitUntil(Promise.all(tasks));
 });
 
 self.addEventListener("notificationclick", (event) => {

@@ -1315,6 +1315,7 @@ pub async fn post_admin_test_push(
             tag: format!("ft-test-{kind}"),
             ttl_secs: 300,
             urgency: copy.urgency.to_string(),
+            badge: copy.badge,
         })
         .collect();
 
@@ -1379,6 +1380,7 @@ async fn enqueue_wrapped_live_push(
             tag: copy.tag.clone(),
             ttl_secs: 24 * 3600,
             urgency: copy.urgency.to_string(),
+            badge: copy.badge,
         })
         .collect();
     enqueue_push_jobs(env, jobs)
@@ -1667,6 +1669,7 @@ pub async fn post_admin_wrapped_test_push(
             tag: format!("ft-test-wrapped-{}", ed.id),
             ttl_secs: 300,
             urgency: copy.urgency.to_string(),
+            badge: copy.badge,
         })
         .collect();
 

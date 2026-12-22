@@ -377,6 +377,7 @@ pub async fn run_daily_win_for_date(
                                     tag: copy.tag.clone(),
                                     ttl_secs: DAILY_NOTIFICATION_TTL_SECS,
                                     urgency: copy.urgency.to_string(),
+                                    badge: copy.badge,
                                 })
                             })
                             .collect();
