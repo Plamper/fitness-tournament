@@ -15,14 +15,33 @@ const IDLE_FRAME_BOB = [0, -1, -1, 0];
  * Placed on the LEFT facing RIGHT toward the Boss.
  */
 export class PlayerEntity {
-  constructor(scene) {
+  constructor(scene, meta = {}) {
     this.scene = scene;
     this.isWebGL = scene.renderer.type === Phaser.WEBGL;
     this.destroyed = false;
 
-    this.armorId = DEFAULT_EQUIPMENT.armor;
-    this.weaponId = DEFAULT_EQUIPMENT.weapon;
-    this.shieldId = DEFAULT_EQUIPMENT.shield;
+    const rawEq = meta.equipment || DEFAULT_EQUIPMENT;
+    const eq = {
+      armor: rawEq.armor && ARMORS[rawEq.armor] ? rawEq.armor : DEFAULT_EQUIPMENT.armor,
+      weapon: rawEq.weapon && WEAPONS[rawEq.weapon] ? rawEq.weapon : DEFAULT_EQUIPMENT.weapon,
+      shield: rawEq.shield && SHIELDS[rawEq.shield] ? rawEq.shield : DEFAULT_EQUIPMENT.shield,
+    };
+
+    this.meta = {
+      id: meta.id ?? String(meta.name || 'you').toLowerCase(),
+      name: meta.name ?? 'YOU',
+      isMe: Boolean(meta.isMe ?? true),
+      points: Number(meta.points) || 0,
+      rank: Number(meta.rank) || 1,
+      goalMet: Boolean(meta.goalMet),
+      isWinner: Boolean(meta.isWinner),
+      streak: Number(meta.streak) || 0,
+      equipment: eq,
+    };
+
+    this.armorId = eq.armor;
+    this.weaponId = eq.weapon;
+    this.shieldId = eq.shield;
 
     this.baseX = 0;
     this.baseY = 0;
@@ -31,6 +50,7 @@ export class PlayerEntity {
     this.dispH = 0;
     this.weaponScale = 1;
     this.shieldScale = 1;
+    this.depthBase = DEPTH.HERO;
 
     this._isAttacking = false;
     this._motion = {
@@ -61,30 +81,38 @@ export class PlayerEntity {
       this.shadow.setTint(0x000000);
     }
 
+    // Subtle emerald/gold ground highlight ring ONLY for the local player (`isMe`)
+    this.meRing = this.meta.isMe
+      ? scene.add.graphics().setDepth(DEPTH.SHADOW + 0.05)
+      : null;
+
     const armorCfg = ARMORS[this.armorId];
     const weaponCfg = WEAPONS[this.weaponId];
     const shieldCfg = SHIELDS[this.shieldId];
+
+    // Stagger idle start frame across party members so the raid doesn't bob in lockstep
+    const startFrame = this.meta.isMe ? 0 : this._idleStartFrame(this.meta.id);
 
     // Crisp pixel-art hero sprite — NO filters ever
     this.sprite = scene.add
       .sprite(0, 0, armorCfg.idleKey)
       .setOrigin(0.5, 1)
       .setVertexRoundMode('full')
-      .setDepth(DEPTH.HERO)
-      .play(`hero_${this.armorId}_idle`);
+      .setDepth(this.depthBase)
+      .play({ key: `hero_${this.armorId}_idle`, startFrame });
 
-    // Crisp pixel-art weapon & shield overlays — NO filters ever
+    // Crisp pixel-art mini weapon & shield overlays — NO filters ever
     this.weapon = scene.add
       .image(0, 0, weaponCfg.key)
-      .setOrigin(0.18, 0.85)
+      .setOrigin(weaponCfg.hiltOrigin[0], weaponCfg.hiltOrigin[1])
       .setVertexRoundMode('full')
-      .setDepth(DEPTH.HERO_GEAR);
+      .setDepth(this.depthBase + 0.05);
 
     this.shield = scene.add
       .image(0, 0, shieldCfg.key)
       .setOrigin(0.5, 0.5)
       .setVertexRoundMode('full')
-      .setDepth(DEPTH.HERO_GEAR - 0.1);
+      .setDepth(this.depthBase - 0.05);
 
     // Equipment swap sparkle burst
     this.sparkle = scene.add
@@ -100,6 +128,15 @@ export class PlayerEntity {
         maxAliveParticles: 16,
       })
       .setDepth(DEPTH.FX);
+  }
+
+  _idleStartFrame(id) {
+    const str = String(id || '');
+    let hash = 0;
+    for (let i = 0; i < str.length; i++) {
+      hash = (hash * 31 + str.charCodeAt(i)) | 0;
+    }
+    return Math.abs(hash) % 4;
   }
 
   _registerAnimations() {
@@ -180,54 +217,67 @@ export class PlayerEntity {
     // Match boss ground shadow proportions cleanly
     this.shadow.setDisplaySize(1.06 * this.dispW, 0.19 * this.dispW);
 
-    // Keep exact pixel density when assets are already hero-proportioned
-    const wNat = this._getNativeSize(weaponCfg.key);
-    const wMul = weaponCfg.scale ?? 1;
-    this.weaponScale =
-      wNat.height >= 24 && wNat.height <= 56
-        ? scale * wMul
-        : (44 * scale * wMul) / Math.max(1, wNat.height);
+    // Mini weapons and shields are already 1:1 native pixel density with the 36px heroes
+    this.weaponScale = this.px * (weaponCfg.scale || 1);
     this.weapon.setScale(this.weaponScale);
+    this.weapon.setOrigin(weaponCfg.hiltOrigin[0], weaponCfg.hiltOrigin[1]);
 
-    const sNat = this._getNativeSize(shieldCfg.key);
-    const sMul = shieldCfg.scale ?? 1;
-    this.shieldScale =
-      sNat.height >= 18 && sNat.height <= 40
-        ? scale * sMul
-        : (28 * scale * sMul) / Math.max(1, sNat.height);
+    this.shieldScale = this.px * (shieldCfg.scale || 1);
     this.shield.setScale(this.shieldScale * this._motion.shieldScaleMul);
+
+    this._drawMeRing();
+  }
+
+  _drawMeRing() {
+    if (!this.meRing) return;
+    const rx = Math.max(8, this.dispW * 0.62);
+    const ry = Math.max(3, this.dispW * 0.16);
+    const strokePx = Math.max(1, Math.round(this.px * 0.75));
+    this.meRing.clear();
+    this.meRing.fillStyle(0x43bc89, 0.14);
+    this.meRing.fillEllipse(0, 0, rx * 2, ry * 2);
+    this.meRing.lineStyle(strokePx, 0xf3d27a, 0.55);
+    this.meRing.strokeEllipse(0, 0, rx * 2 + this.px * 2, ry * 2 + this.px);
+    this.meRing.lineStyle(strokePx, 0x43bc89, 0.92);
+    this.meRing.strokeEllipse(0, 0, rx * 2, ry * 2);
+  }
+
+  setDepthBase(baseDepth) {
+    this.depthBase = baseDepth;
+    this.shadow.setDepth(DEPTH.SHADOW);
+    this.meRing?.setDepth(DEPTH.SHADOW + 0.05);
+    this.shield.setDepth(baseDepth - 0.05);
+    this.sprite.setDepth(baseDepth);
+    this.weapon.setDepth(baseDepth + 0.05);
   }
 
   _getFrameBobOffset() {
     if (this.scene.reducedMotion || this._isAttacking) return 0;
-    const idx = this.sprite.anims?.currentFrame?.index ?? 0;
-    const step = IDLE_FRAME_BOB[idx % IDLE_FRAME_BOB.length] ?? 0;
+    const idx = this.sprite.anims?.currentFrame?.index ?? 1;
+    const step = IDLE_FRAME_BOB[(idx - 1 + IDLE_FRAME_BOB.length) % IDLE_FRAME_BOB.length] ?? 0;
     return step * Math.max(1, this.px);
   }
 
   _syncTransforms() {
     const sx = this.baseX + this._motion.lungeX + this._motion.recoilX;
     const sy = this.baseY;
-    const bobY = this._getFrameBobOffset();
+    const bobPx = this._getFrameBobOffset();
 
-    this.sprite.setPosition(sx, sy);
-    this.shadow.setPosition(sx, sy - 2);
+    this.sprite.setPosition(Math.round(sx), Math.round(sy));
+    this.shadow.setPosition(Math.round(sx), Math.round(sy - 2));
+    this.meRing?.setPosition(Math.round(sx), Math.round(sy - 1));
 
-    const wCfg = WEAPONS[this.weaponId];
-    const handX = wCfg.handX ?? 0.24;
-    const handY = wCfg.handY ?? -0.34;
-    const baseAngle = wCfg.baseAngle ?? -16;
+    const armorCfg = ARMORS[this.armorId];
+    const weaponCfg = WEAPONS[this.weaponId];
 
-    this.weapon.setPosition(
-      sx + handX * this.dispW,
-      sy + handY * this.dispH + bobY
-    );
-    this.weapon.setAngle(baseAngle + this._motion.weaponAngleOffset);
+    const handX = sx + armorCfg.handSocket.x * this.dispW;
+    const handY = sy + armorCfg.handSocket.y * this.dispH + bobPx;
+    this.weapon.setPosition(Math.round(handX), Math.round(handY));
+    this.weapon.setAngle(weaponCfg.baseAngle + this._motion.weaponAngleOffset);
 
-    this.shield.setPosition(
-      sx - 0.18 * this.dispW + this._motion.shieldOffsetX,
-      sy - 0.30 * this.dispH + bobY * 0.75
-    );
+    const shieldX = sx + armorCfg.shieldSocket.x * this.dispW + this._motion.shieldOffsetX;
+    const shieldY = sy + armorCfg.shieldSocket.y * this.dispH + bobPx;
+    this.shield.setPosition(Math.round(shieldX), Math.round(shieldY));
     this.shield.setScale(this.shieldScale * this._motion.shieldScaleMul);
   }
 
@@ -257,7 +307,9 @@ export class PlayerEntity {
     if (weapon && WEAPONS[weapon] && weapon !== this.weaponId) {
       this.weaponId = weapon;
       changed = true;
-      this.weapon.setTexture(WEAPONS[weapon].key);
+      const weaponCfg = WEAPONS[weapon];
+      this.weapon.setTexture(weaponCfg.key);
+      this.weapon.setOrigin(weaponCfg.hiltOrigin[0], weaponCfg.hiltOrigin[1]);
     }
 
     if (shield && SHIELDS[shield] && shield !== this.shieldId) {
@@ -267,6 +319,7 @@ export class PlayerEntity {
     }
 
     if (changed) {
+      this.meta.equipment = this.getEquipment();
       this._applySizing();
       this._syncTransforms();
 
@@ -295,8 +348,12 @@ export class PlayerEntity {
   getHead() {
     return {
       x: this.sprite.x,
-      y: this.sprite.y - this.dispH * 0.88,
+      y: this.sprite.y - this.dispH,
     };
+  }
+
+  getHeadScreenPoint() {
+    return this.getHead();
   }
 
   getBounds() {
@@ -535,6 +592,7 @@ export class PlayerEntity {
     this._stopActionTweens();
 
     this.shadow.destroy();
+    this.meRing?.destroy();
     this.sprite.destroy();
     this.weapon.destroy();
     this.shield.destroy();

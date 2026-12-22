@@ -112,45 +112,48 @@
   </div>
 </div>
 
-<h2 class="section-title" style="margin-top: 1.5rem;">Daily Race ({{ data.date }})</h2>
-{% if data.leaderboard.is_empty() %}
-<div class="card">
-  <p style="color: var(--fg-muted);">No points logged on {{ data.date }} yet. Log a set above to take the lead!</p>
-</div>
-{% else %}
-<div class="race-list">
-  {% for row in data.leaderboard %}
-  <div class="race-card {% if row.is_me %}is-me{% endif %}">
-    <div class="race-top">
-      <span class="race-athlete">
-        <span class="race-rank">#{{ row.rank }}</span>
-        <a href="/profiles/{{ row.athlete_id }}">{{ row.display_name }}</a>
-        {% if row.is_winner %}<span class="icon-crown" title="Day Winner"><svg class="icon" aria-hidden="true"><use href="#icon-crown"/></svg></span>{% endif %}
-        {% if row.goal_met %}<span class="badge badge-ok">{{ daily_goal_fmt }}+</span>{% endif %}
-      </span>
-      <span class="race-meta">
-        <span class="race-gap">{{ row.gap_label }}</span>
-        <strong style="color: {% if row.goal_met %}var(--ok){% else %}var(--accent){% endif %};">{{ row.points_fmt }} pts</strong>
-        <span class="badge inline-icon">{{ row.live_streak }}<svg class="icon icon-streak {% if row.live_streak > 0 %}is-active{% endif %}" aria-hidden="true"><use href="#icon-flame"/></svg></span>
-      </span>
-    </div>
-
-    <div class="race-track" title="{{ row.points_fmt }} pts ({{ daily_goal_fmt }} pt goal marker)">
-      <div class="race-fill {% if row.goal_met %}done{% endif %}" style="width: {{ row.bar_pct }}%;"></div>
-      <div class="race-goal-line" style="left: {{ data.goal_line_pct }}%;"></div>
-    </div>
-
-    {% if !row.exercise_chips.is_empty() %}
-    <div class="race-chips">
-      {% for chip in row.exercise_chips %}
-      <span class="race-chip">{{ chip }}</span>
-      {% endfor %}
-    </div>
-    {% endif %}
+<details class="race-details">
+  <summary class="race-details-summary">Daily Race Breakdown ({{ data.date }} · {{ data.leaderboard.len() }} active)</summary>
+  <h2 class="section-title" style="margin-top: 0.75rem;">Daily Race ({{ data.date }})</h2>
+  {% if data.leaderboard.is_empty() %}
+  <div class="card">
+    <p style="color: var(--fg-muted);">No points logged on {{ data.date }} yet. Log a set above to take the lead!</p>
   </div>
-  {% endfor %}
-</div>
-{% endif %}
+  {% else %}
+  <div class="race-list">
+    {% for row in data.leaderboard %}
+    <div class="race-card {% if row.is_me %}is-me{% endif %}">
+      <div class="race-top">
+        <span class="race-athlete">
+          <span class="race-rank">#{{ row.rank }}</span>
+          <a href="/profiles/{{ row.athlete_id }}">{{ row.display_name }}</a>
+          {% if row.is_winner %}<span class="icon-crown" title="Day Winner"><svg class="icon" aria-hidden="true"><use href="#icon-crown"/></svg></span>{% endif %}
+          {% if row.goal_met %}<span class="badge badge-ok">{{ daily_goal_fmt }}+</span>{% endif %}
+        </span>
+        <span class="race-meta">
+          <span class="race-gap">{{ row.gap_label }}</span>
+          <strong style="color: {% if row.goal_met %}var(--ok){% else %}var(--accent){% endif %};">{{ row.points_fmt }} pts</strong>
+          <span class="badge inline-icon">{{ row.live_streak }}<svg class="icon icon-streak {% if row.live_streak > 0 %}is-active{% endif %}" aria-hidden="true"><use href="#icon-flame"/></svg></span>
+        </span>
+      </div>
+
+      <div class="race-track" title="{{ row.points_fmt }} pts ({{ daily_goal_fmt }} pt goal marker)">
+        <div class="race-fill {% if row.goal_met %}done{% endif %}" style="width: {{ row.bar_pct }}%;"></div>
+        <div class="race-goal-line" style="left: {{ data.goal_line_pct }}%;"></div>
+      </div>
+
+      {% if !row.exercise_chips.is_empty() %}
+      <div class="race-chips">
+        {% for chip in row.exercise_chips %}
+        <span class="race-chip">{{ chip }}</span>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</details>
 
 {% if !data.feed.is_empty() %}
 <div class="card" style="margin-top: 1.25rem;">

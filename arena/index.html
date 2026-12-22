@@ -16,6 +16,7 @@
     <main class="site-wrap">
       <section id="arena-stage" class="arena-frame" hx-preserve="true" aria-label="Colosseum boss arena (visual prototype)">
         <div id="arena-canvas" class="arena-canvas"></div>
+        <div id="arena-nametags" class="arena-nametags" aria-hidden="true"></div>
         <div class="arena-hud" aria-live="polite">
           <div class="arena-hud-top">
             <div class="boss-plate">
@@ -124,6 +125,14 @@
               <button type="button" class="btn btn-sm btn-ghost" data-arena-res="2">2&times;</button>
             </div>
             <span class="arena-dev-fps">FPS: <strong data-arena-fps>--</strong></span>
+          </div>
+
+          <div class="arena-dev-party" role="group" aria-label="Party size">
+            <span class="arena-dev-label">Party:</span>
+            <button type="button" class="btn btn-sm btn-ghost is-active" data-arena-party="live">Live</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-arena-party="4">4</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-arena-party="8">8</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-arena-party="11">11</button>
           </div>
         </div>
       </details>

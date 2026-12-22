@@ -772,6 +772,71 @@
   z-index: 1;
 }
 
+.theme-pixel .arena-nametags {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  overflow: hidden;
+}
+
+.theme-pixel .arena-nametag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: center bottom;
+  background: rgba(24, 15, 10, 0.86);
+  border: 2px solid var(--px-wood-hi);
+  color: var(--px-cream);
+  font-family: var(--px-font-body);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.1;
+  padding: 2px 5px;
+  white-space: nowrap;
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.7);
+  will-change: transform;
+}
+
+.theme-pixel .arena-nametag.is-me {
+  border-color: var(--px-emerald);
+  color: #e8fff4;
+  box-shadow:
+    0 0 8px rgba(67, 188, 137, 0.55),
+    0 2px 0 rgba(0, 0, 0, 0.75);
+}
+
+.theme-pixel .arena-nametag.is-leader {
+  border-color: var(--px-gold-hi);
+}
+
+.theme-pixel .arena-nametag.is-leader::before {
+  content: "♛ ";
+  color: var(--px-gold-hi);
+}
+
+.theme-pixel .arena-nametag .nt-bar {
+  height: 3px;
+  width: 100%;
+  background: rgba(0, 0, 0, 0.65);
+  margin-top: 2px;
+}
+
+.theme-pixel .arena-nametag .nt-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--px-gold-dk) 0%, var(--px-gold-hi) 100%);
+}
+
+.theme-pixel .arena-nametag.is-goal .nt-fill {
+  background: linear-gradient(90deg, var(--px-emerald-dk) 0%, var(--px-emerald-hi) 100%);
+}
+
+.theme-pixel .arena-nametag.is-dense {
+  font-size: 8.5px;
+  padding: 1px 3px;
+  border-width: 1px;
+}
+
 .theme-pixel .arena-frame.is-phase2 {
   border-color: var(--px-ember-hi);
   animation: px-phase2-pulse 1.8s steps(4) infinite;
@@ -1352,6 +1417,28 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.theme-pixel .arena-dev-party {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 2px solid var(--px-wood-dk);
+}
+
+.theme-pixel .arena-dev-label {
+  font-family: var(--px-font-display);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--px-tan);
+  margin-right: 2px;
+}
+
+.theme-pixel .arena-dev-party button {
+  min-width: 42px;
 }
 
 /* ── Slide-Up Drawers ("Log a Set" & "Equipment / Armory") ────────────────── */
@@ -2086,6 +2173,71 @@
   background: var(--px-emerald-text);
 }
 
+.theme-pixel .race-details {
+  margin-top: 18px;
+  background-color: var(--px-wood-mid);
+  border: 10px solid transparent;
+  border-image: url(/assets/arena/ui_panel_wood.png) 12 fill / 10px stretch;
+  image-rendering: pixelated;
+  box-shadow: var(--px-drop-md);
+  color: var(--px-cream);
+  padding: 2px 8px 6px;
+}
+
+.theme-pixel .race-details-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+  cursor: pointer;
+  list-style: none;
+  font-family: var(--px-font-display);
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--px-cream);
+  text-shadow: 1px 1px 0 var(--px-wood-dk);
+  user-select: none;
+}
+
+.theme-pixel .race-details-summary::-webkit-details-marker {
+  display: none;
+}
+
+.theme-pixel .race-details-summary::before {
+  content: "▸";
+  color: var(--px-emerald-hi);
+  font-family: var(--px-font-body);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.theme-pixel .race-details[open] > .race-details-summary {
+  color: #fff6e0;
+  border-bottom: 2px solid var(--px-wood-dk);
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+}
+
+.theme-pixel .race-details[open] > .race-details-summary::before {
+  content: "▾";
+}
+
+.theme-pixel .race-details > .section-title {
+  color: var(--px-cream);
+  text-shadow: var(--px-text-shadow);
+  border-bottom-color: var(--px-emerald);
+  box-shadow: 0 2px 0 0 var(--px-wood-dk);
+  font-size: 10px;
+  margin: 4px 0 10px;
+  padding-bottom: 5px;
+}
+
+.theme-pixel .race-details .race-list {
+  margin-bottom: 4px;
+}
+
 .theme-pixel .race-list {
   gap: 12px;
 }
@@ -2399,6 +2551,44 @@
   .theme-pixel .armory-slot-box {
     width: 48px;
     height: 48px;
+  }
+
+  .theme-pixel .feed-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "time who pts"
+      "item item item";
+    align-items: baseline;
+    gap: 2px 8px;
+    padding: 7px 9px;
+  }
+
+  .theme-pixel .feed-time {
+    grid-area: time;
+    min-width: 0;
+    white-space: nowrap;
+  }
+
+  .theme-pixel .feed-who {
+    grid-area: who;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .theme-pixel .feed-item {
+    grid-area: item;
+    min-width: 0;
+    overflow-wrap: break-word;
+  }
+
+  .theme-pixel .feed-pts {
+    grid-area: pts;
+    margin-left: 0;
+    white-space: nowrap;
+    justify-self: end;
   }
 }
 

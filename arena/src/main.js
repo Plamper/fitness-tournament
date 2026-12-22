@@ -6,6 +6,7 @@ import { DPR_CAP } from './config.js';
 import { mountDevPanel } from './devpanel.js';
 import { mountLogDrawer } from './drawer.js';
 import { createHud } from './hud.js';
+import { mountPartySync } from './partySync.js';
 
 function boot() {
   const canvasHost = document.getElementById('arena-canvas');
@@ -21,6 +22,7 @@ function boot() {
   mountDevPanel();
   mountLogDrawer();
   mountArmory();
+  mountPartySync();
 
   let currentDpr = Math.min(window.devicePixelRatio || 1, DPR_CAP);
 

@@ -1,18 +1,19 @@
 import Phaser from 'phaser';
 import {
+  DAILY_GOAL_PTS,
   DEPTH,
-  FLOOR_Y_NORM,
-  HERO_X_NORM_DESKTOP,
-  HERO_X_NORM_MOBILE,
-  BOSS_X_NORM_DESKTOP,
-  BOSS_X_NORM_MOBILE,
-  BG_BRAZIER_FLAMES,
-  SPRITESHEETS,
+  ARMORS,
   WEAPONS,
   SHIELDS,
+  SPRITESHEETS,
+  BOSS_X_NORM_DESKTOP,
+  BOSS_X_NORM_MOBILE,
   DEFAULT_EQUIPMENT,
+  FLOOR_Y_NORM,
+  BG_BRAZIER_FLAMES,
   DEFAULT_VALUES,
   REPLAY_AUTO,
+  FONT_DISPLAY,
 } from './config.js';
 import { createProceduralTextures, makeCrisp } from './textures.js';
 import { COSMETICS } from './cosmetics.js';
@@ -42,6 +43,15 @@ export class ArenaStage extends Phaser.Scene {
 
     this.activeCosmeticId = Object.keys(COSMETICS)[0] || 'default_strike';
     this._equipment = { ...DEFAULT_EQUIPMENT };
+
+    this.party = [];
+    this.myHero = null;
+    this._pendingRoster = null;
+    this._nametagLayer = null;
+    this._nametags = new Map();
+    this._floorY = 0;
+    this._px = 2;
+    this._heroPx = 2;
 
     this._camX = 0;
     this._camY = 0;
@@ -245,11 +255,30 @@ export class ArenaStage extends Phaser.Scene {
         .setData('phase', index * 2.1)
     );
 
-    // 6. Player & Boss Entities + VFX Engine (wired mutually)
-    this.player = new PlayerEntity(this);
+    // 5b. Daily Race 500 PT Goal Line drawn on the sandy Colosseum floor
+    this.goalLineGraphics = this.add.graphics().setDepth(DEPTH.GOAL_LINE);
+    this.goalLineLabel = this.add
+      .text(0, 0, `${DAILY_GOAL_PTS}`, {
+        fontFamily: FONT_DISPLAY,
+        fontSize: '8px',
+        color: '#f3d27a',
+        stroke: '#2b1a10',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5, 1)
+      .setDepth(DEPTH.GOAL_LINE + 0.01);
+
+    // 6. Raid Party & Boss Entities + VFX Engine (wired mutually)
     this.boss = new BossEntity(this, null);
     this.vfx = new VfxEngine(this, this.boss);
     this.boss.vfx = this.vfx;
+
+    const initialRoster =
+      Array.isArray(this._pendingRoster) && this._pendingRoster.length > 0
+        ? this._pendingRoster
+        : [{ name: 'YOU', points: 0, rank: 1, isMe: true, equipment: this._equipment }];
+    this._pendingRoster = null;
+    this.setParty(initialRoster);
 
     // 7. Foreground framing animated braziers, flame halos, and warm floor pools
     this.fgLeft = this.add
@@ -438,17 +467,19 @@ export class ArenaStage extends Phaser.Scene {
     const golemNatH = golemFrame ? golemFrame.height : 110;
 
     let px = Math.max(1, Math.round((H * 0.50) / golemNatH));
-    while (px > 1 && 82 * px > W * 0.42) {
+    while (px > 1 && 116 * px > W * 0.44) {
       px -= 1;
     }
 
     const isNarrow = W < 640;
-    const heroX = W * (isNarrow ? HERO_X_NORM_MOBILE : HERO_X_NORM_DESKTOP);
     const bossX = W * (isNarrow ? BOSS_X_NORM_MOBILE : BOSS_X_NORM_DESKTOP);
 
-    this.player.layout({ x: heroX, floorY, px });
-    this.player.setEquipment(this._equipment, { silent: true });
+    this._floorY = floorY;
+    this._px = px;
+    this._heroPx = Math.max(1, px);
+
     this.boss.layout({ x: bossX, floorY, px });
+    this._layoutParty();
     this.vfx.setMetrics({ px, floorY, width: W, height: H });
 
     // Background brazier halos
@@ -491,6 +522,362 @@ export class ArenaStage extends Phaser.Scene {
     this._emberSources = emberSources;
 
     this.flashRect.setPosition(-24, -24).setSize(W + 48, H + 48);
+  }
+
+  _normalizeEquipment(raw, fallbackIndex = 0, isMe = false) {
+    if (isMe) {
+      return {
+        armor: this._equipment.armor && ARMORS[this._equipment.armor] ? this._equipment.armor : DEFAULT_EQUIPMENT.armor,
+        weapon: this._equipment.weapon && WEAPONS[this._equipment.weapon] ? this._equipment.weapon : DEFAULT_EQUIPMENT.weapon,
+        shield: this._equipment.shield && SHIELDS[this._equipment.shield] ? this._equipment.shield : DEFAULT_EQUIPMENT.shield,
+      };
+    }
+
+    const armorIds = Object.keys(ARMORS);
+    const weaponIds = Object.keys(WEAPONS);
+    const shieldIds = Object.keys(SHIELDS);
+
+    const defArmor = armorIds[fallbackIndex % armorIds.length] || DEFAULT_EQUIPMENT.armor;
+    const defWeapon = weaponIds[(fallbackIndex * 3 + 1) % weaponIds.length] || DEFAULT_EQUIPMENT.weapon;
+    const defShield = shieldIds[(fallbackIndex * 2 + 1) % shieldIds.length] || DEFAULT_EQUIPMENT.shield;
+
+    return {
+      armor: raw?.armor && ARMORS[raw.armor] ? raw.armor : defArmor,
+      weapon: raw?.weapon && WEAPONS[raw.weapon] ? raw.weapon : defWeapon,
+      shield: raw?.shield && SHIELDS[raw.shield] ? raw.shield : defShield,
+    };
+  }
+
+  _assignRanks() {
+    const ranked = [...this.party].sort((a, b) => {
+      const dp = (b.meta.points || 0) - (a.meta.points || 0);
+      if (dp !== 0) return dp;
+      if (a.meta.isMe !== b.meta.isMe) return a.meta.isMe ? -1 : 1;
+      return String(a.meta.name).localeCompare(String(b.meta.name));
+    });
+    ranked.forEach((hero, idx) => {
+      hero.meta.rank = idx + 1;
+    });
+    return ranked;
+  }
+
+  setParty(roster) {
+    const list =
+      Array.isArray(roster) && roster.length > 0
+        ? roster.slice(0, 11)
+        : [{ name: 'YOU', points: 0, rank: 1, isMe: true, equipment: this._equipment }];
+
+    if (!this.boss || !this.textures) {
+      this._pendingRoster = list;
+      return;
+    }
+
+    for (const hero of this.party) {
+      hero.destroy();
+    }
+    this.party = [];
+    this.myHero = null;
+
+    list.forEach((entry, idx) => {
+      const isMe = Boolean(entry?.isMe);
+      const name = String(entry?.name || (isMe ? 'YOU' : `HERO ${idx + 1}`));
+      const id =
+        entry?.id ??
+        `${name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${idx}`;
+      const equipment = this._normalizeEquipment(entry?.equipment, idx, isMe);
+
+      const hero = new PlayerEntity(this, {
+        id,
+        name,
+        isMe,
+        points: Number(entry?.points) || 0,
+        streak: Number(entry?.streak) || 0,
+        rank: Number(entry?.rank) || idx + 1,
+        goalMet: Boolean(entry?.goalMet),
+        isWinner: Boolean(entry?.isWinner),
+        equipment,
+      });
+
+      this.party.push(hero);
+      if (isMe && !this.myHero) {
+        this.myHero = hero;
+      }
+    });
+
+    if (!this.myHero && this.party.length > 0) {
+      this.myHero = this.party[0];
+    }
+
+    this._assignRanks();
+
+    if (this._floorY > 0 && this.viewW > 0) {
+      this._layoutParty();
+    }
+    this._rebuildNametags();
+  }
+
+  _drawGoalLine(goalX, floorY, px) {
+    if (!this.goalLineGraphics) return;
+    const g = this.goalLineGraphics;
+    const gx = Math.round(goalX);
+    const halfSpan = Math.round(14 * px);
+    const yTop = Math.round(floorY - halfSpan);
+    const yBot = Math.round(floorY + halfSpan);
+    const dashW = Math.max(1, Math.round(px));
+    const dashLen = Math.max(3, Math.round(3 * px));
+    const gapLen = Math.max(2, Math.round(2 * px));
+
+    g.clear();
+    g.fillStyle(0x2b1a10, 0.34);
+    for (let y = yTop; y < yBot; y += dashLen + gapLen) {
+      const seg = Math.min(dashLen, yBot - y);
+      g.fillRect(gx + 1, y + 1, dashW, seg);
+    }
+    g.fillStyle(0xf3d27a, 0.8);
+    for (let y = yTop; y < yBot; y += dashLen + gapLen) {
+      const seg = Math.min(dashLen, yBot - y);
+      g.fillRect(gx, y, dashW, seg);
+    }
+
+    const tick = Math.max(2, Math.round(px * 1.2));
+    g.fillStyle(0x2b1a10, 0.45);
+    g.fillRect(gx - tick + 1, yTop - tick + 1, tick * 2 + dashW, tick);
+    g.fillStyle(0xf3d27a, 0.92);
+    g.fillRect(gx - tick, yTop - tick, tick * 2 + dashW, tick);
+
+    if (this.goalLineLabel) {
+      const fontPx = Math.max(8, Math.round(5.5 * px));
+      this.goalLineLabel
+        .setFontSize(`${fontPx}px`)
+        .setPosition(gx + Math.round(dashW * 0.5), yTop - tick - 2)
+        .setAlpha(0.9);
+    }
+  }
+
+  _layoutParty() {
+    if (this.party.length === 0) return;
+
+    const W = this.viewW;
+    const H = this.viewH;
+    const px = this._px;
+    const heroPx = this._heroPx;
+    const floorY = this._floorY;
+    const isNarrow = W < 640;
+
+    const maxPts = Math.max(
+      DAILY_GOAL_PTS,
+      ...this.party.map((p) => p.meta.points || 0)
+    );
+    const minX = W * (isNarrow ? 0.09 : 0.11);
+    const maxX = W * (isNarrow ? 0.54 : 0.56);
+    const spanX = Math.max(1, maxX - minX);
+    const goalX = minX + (DAILY_GOAL_PTS / maxPts) * spanX;
+
+    this._drawGoalLine(goalX, floorY, px);
+
+    const ranked = this._assignRanks();
+
+    const N = ranked.length;
+    const numLanes = N <= 2 ? 1 : N <= 6 ? 2 : 3;
+
+    const canvasRect = this.game?.canvas?.getBoundingClientRect?.();
+    const cssH = canvasRect?.height > 0 ? canvasRect.height : H;
+    const maxSafeY = H - 36 * (H / cssH);
+
+    const laneTop = floorY - 12 * px;
+    const laneBot = Math.min(floorY + 10 * px, maxSafeY);
+    const laneYs = [];
+    if (numLanes === 1) {
+      laneYs.push(Math.min(floorY, maxSafeY));
+    } else {
+      for (let l = 0; l < numLanes; l++) {
+        const t = l / (numLanes - 1);
+        laneYs.push(Math.round(laneTop + t * (laneBot - laneTop)));
+      }
+    }
+
+    const minSep = 18 * heroPx;
+    const lanes = Array.from({ length: numLanes }, () => []);
+
+    ranked.forEach((hero, idx) => {
+      const pts = Math.max(0, hero.meta.points || 0);
+      const rawX = minX + (pts / maxPts) * spanX;
+      const laneIndex = idx % numLanes;
+      lanes[laneIndex].push({ hero, x: rawX, y: laneYs[laneIndex] });
+    });
+
+    for (const lane of lanes) {
+      if (lane.length <= 1) continue;
+      lane.sort((a, b) => a.x - b.x);
+      for (let pass = 0; pass < 3; pass++) {
+        for (let i = 1; i < lane.length; i++) {
+          const prev = lane[i - 1];
+          const curr = lane[i];
+          const gap = curr.x - prev.x;
+          if (gap < minSep) {
+            const push = (minSep - gap) * 0.5;
+            prev.x = Math.max(minX, prev.x - push);
+            curr.x = Math.min(maxX, curr.x + push);
+          }
+        }
+        for (let i = lane.length - 2; i >= 0; i--) {
+          const curr = lane[i];
+          const next = lane[i + 1];
+          if (next.x - curr.x < minSep) {
+            curr.x = Math.max(minX, next.x - minSep);
+          }
+        }
+      }
+    }
+
+    for (const lane of lanes) {
+      for (const item of lane) {
+        item.hero.layout({
+          x: Math.round(item.x),
+          floorY: Math.round(item.y),
+          px: heroPx,
+        });
+      }
+    }
+
+    this.party.sort((a, b) => a.baseY - b.baseY || a.baseX - b.baseX);
+    this.party.forEach((hero, i) => {
+      hero.setDepthBase(DEPTH.HERO + i * 0.12);
+    });
+
+    this._syncNametags();
+  }
+
+  _rebuildNametags() {
+    const layer = document.getElementById('arena-nametags');
+    this._nametagLayer = layer;
+    this._nametags.clear();
+    if (!layer) return;
+
+    layer.textContent = '';
+
+    const cssW = this.game?.canvas?.getBoundingClientRect?.().width || this.viewW;
+    const isDense = this.party.length >= 7 && cssW < 560;
+
+    for (let i = 0; i < this.party.length; i++) {
+      const hero = this.party[i];
+      const el = document.createElement('div');
+      el.className = 'arena-nametag';
+
+      const isLeader = hero.meta.rank === 1 && hero.meta.points > 0;
+      if (hero.meta.isMe) el.classList.add('is-me');
+      if (isLeader) el.classList.add('is-leader');
+      if (hero.meta.goalMet) el.classList.add('is-goal');
+      if (isDense) el.classList.add('is-dense');
+
+      if (isLeader) {
+        const crown = document.createElement('span');
+        crown.className = 'nt-crown';
+        crown.textContent = '👑';
+        crown.setAttribute('aria-hidden', 'true');
+        el.appendChild(crown);
+      }
+
+      const fullName = String(hero.meta.name || 'YOU');
+      const row = document.createElement('span');
+      row.className = 'nt-row';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'nt-name';
+      nameEl.textContent = isDense ? fullName.slice(0, 6) : fullName;
+
+      const ptsEl = document.createElement('span');
+      ptsEl.className = 'nt-pts';
+      ptsEl.textContent = String(Math.round(hero.meta.points || 0));
+
+      row.appendChild(nameEl);
+      row.appendChild(ptsEl);
+      el.appendChild(row);
+
+      const bar = document.createElement('span');
+      bar.className = 'nt-bar';
+      const fill = document.createElement('span');
+      fill.className = 'nt-fill';
+      const pct = Math.min(100, Math.max(0, ((hero.meta.points || 0) / DAILY_GOAL_PTS) * 100));
+      fill.style.width = `${pct.toFixed(1)}%`;
+      bar.appendChild(fill);
+      el.appendChild(bar);
+
+      const zIndex = hero.meta.isMe ? 30 : 10 + i;
+      el.style.zIndex = String(zIndex);
+
+      layer.appendChild(el);
+      this._nametags.set(hero, {
+        el,
+        nameEl,
+        fullName,
+        dense: isDense,
+        zIndex,
+      });
+    }
+
+    this._syncNametags();
+  }
+
+  _syncNametags() {
+    const layer = this._nametagLayer || document.getElementById('arena-nametags');
+    if (!layer || this._nametags.size === 0) return;
+    this._nametagLayer = layer;
+
+    const canvas = this.game?.canvas;
+    if (!canvas) return;
+
+    const canvasRect = canvas.getBoundingClientRect();
+    const layerRect = layer.getBoundingClientRect();
+    if (canvasRect.width <= 0 || canvasRect.height <= 0) return;
+
+    const scaleX = canvasRect.width / Math.max(1, this.scale.width);
+    const scaleY = canvasRect.height / Math.max(1, this.scale.height);
+    const offsetX = canvasRect.left - layerRect.left;
+    const offsetY = canvasRect.top - layerRect.top;
+
+    const cam = this.cameras.main;
+    const scrollX = cam.scrollX;
+    const scrollY = cam.scrollY;
+    const isDense = this.party.length >= 7 && canvasRect.width < 560;
+
+    for (let i = 0; i < this.party.length; i++) {
+      const hero = this.party[i];
+      const entry = this._nametags.get(hero);
+      if (!entry) continue;
+
+      if (entry.dense !== isDense) {
+        entry.dense = isDense;
+        entry.el.classList.toggle('is-dense', isDense);
+        entry.nameEl.textContent = isDense
+          ? entry.fullName.slice(0, 6)
+          : entry.fullName;
+      }
+
+      const head = hero.getHeadScreenPoint();
+      const cssX = offsetX + (head.x - scrollX) * scaleX;
+      const cssY = offsetY + (head.y - scrollY) * scaleY - 6;
+      entry.el.style.transform = `translate3d(${cssX.toFixed(1)}px, ${cssY.toFixed(1)}px, 0) translate(-50%, -100%)`;
+
+      const nextZ = hero.meta.isMe ? 30 : 10 + i;
+      if (entry.zIndex !== nextZ) {
+        entry.zIndex = nextZ;
+        entry.el.style.zIndex = String(nextZ);
+      }
+    }
+  }
+
+  _resolveActorHero(actorName) {
+    if (actorName && typeof actorName === 'string') {
+      const needle = actorName.trim().toLowerCase();
+      if (needle) {
+        const match = this.party.find(
+          (h) => String(h.meta.name || '').trim().toLowerCase() === needle
+        );
+        if (match) return match;
+      }
+    }
+    return this.myHero || this.party[0] || null;
   }
 
   _handlePointerMove(pointer) {
@@ -539,9 +926,12 @@ export class ArenaStage extends Phaser.Scene {
       halo.setAlpha(flick);
     }
 
-    this.player.update(time, delta);
+    for (const hero of this.party) {
+      hero.update(time, delta);
+    }
     this.boss.update(time, delta);
     this.vfx.update(delta);
+    this._syncNametags();
   }
 
   // --- Juice helpers ---
@@ -645,10 +1035,11 @@ export class ArenaStage extends Phaser.Scene {
     switch (type) {
       case 'hit': {
         const damage = payload.damage ?? DEFAULT_VALUES.hit;
+        const actorHero = this._resolveActorHero(payload.actor);
         let impactPromise = null;
         let impactResult = null;
 
-        await this.player.playAttackLunge(this.boss.getCenter().x, () => {
+        const onHitImpact = () => {
           impactPromise = this.vfx.playAttackVfx(cosmeticId, { isCrit: false });
           this.boss.hitFlash(70);
           this.boss.knockback();
@@ -662,7 +1053,13 @@ export class ArenaStage extends Phaser.Scene {
             actor: payload.actor || '',
           });
           impactResult = this.onImpact?.({ ...payload, type: 'hit', damage, cosmetic: cosmeticId });
-        });
+        };
+
+        if (actorHero) {
+          await actorHero.playAttackLunge(this.boss.getCenter().x, onHitImpact);
+        } else {
+          onHitImpact();
+        }
 
         if (impactPromise) await impactPromise;
         if (impactResult?.shouldPhase2) {
@@ -677,10 +1074,11 @@ export class ArenaStage extends Phaser.Scene {
 
       case 'crit': {
         const damage = payload.damage ?? DEFAULT_VALUES.crit;
+        const actorHero = this._resolveActorHero(payload.actor);
         let impactPromise = null;
         let impactResult = null;
 
-        await this.player.playAttackLunge(this.boss.getCenter().x, () => {
+        const onCritImpact = () => {
           impactPromise = this.vfx.playAttackVfx(cosmeticId, { isCrit: true });
           this.boss.hitFlash(95);
           this.boss.knockback();
@@ -694,7 +1092,13 @@ export class ArenaStage extends Phaser.Scene {
             actor: payload.actor || '',
           });
           impactResult = this.onImpact?.({ ...payload, type: 'crit', damage, cosmetic: cosmeticId });
-        });
+        };
+
+        if (actorHero) {
+          await actorHero.playAttackLunge(this.boss.getCenter().x, onCritImpact);
+        } else {
+          onCritImpact();
+        }
 
         if (impactPromise) await impactPromise;
         if (impactResult?.shouldPhase2) {
@@ -709,11 +1113,13 @@ export class ArenaStage extends Phaser.Scene {
 
       case 'block': {
         const blocked = payload.damage ?? DEFAULT_VALUES.block;
-        const heroCenter = this.player.getCenter();
-        const heroBounds = this.player.getBounds();
-        const heroHead = this.player.getHead();
+        const targetHero = this.myHero || this.party[0];
+        if (!targetHero) break;
+        const heroCenter = targetHero.getCenter();
+        const heroBounds = targetHero.getBounds();
+        const heroHead = targetHero.getHead();
 
-        this.player.playBlockStance();
+        targetHero.playBlockStance();
         this.vfx.spawnShieldDome(heroCenter.x, heroBounds.bottom);
 
         await this.boss.playAttack(heroCenter.x, () => {
@@ -733,11 +1139,20 @@ export class ArenaStage extends Phaser.Scene {
 
       case 'boss_attack': {
         const damage = payload.damage ?? DEFAULT_VALUES.bossAttack;
-        const heroCenter = this.player.getCenter();
-        const heroHead = this.player.getHead();
+        const targetHero = this.myHero || this.party[0];
+        if (!targetHero) break;
+        const heroCenter = targetHero.getCenter();
+        const heroHead = targetHero.getHead();
 
         await this.boss.playAttack(heroCenter.x, () => {
-          this.player.playHitRecoil();
+          const slamX = this.boss.sprite.x - this.boss.dispW * 0.42;
+          targetHero.playHitRecoil();
+          for (const hero of this.party) {
+            if (hero === targetHero) continue;
+            if (Math.abs(hero.baseX - slamX) <= 120) {
+              hero.playHitRecoil();
+            }
+          }
           this.shake(190, 0.007);
           this.screenFlash(0xff6a2a, 0.22, 130);
           this.vfx.spawnDamageNumber({
@@ -841,11 +1256,11 @@ export class ArenaStage extends Phaser.Scene {
   setEquipment(eq = {}) {
     if (!eq || typeof eq !== 'object') return;
     this._equipment = { ...this._equipment, ...eq };
-    this.player?.setEquipment(this._equipment);
+    this.myHero?.setEquipment(this._equipment);
   }
 
   getEquipment() {
-    return this.player ? this.player.getEquipment() : { ...this._equipment };
+    return this.myHero ? this.myHero.getEquipment() : { ...this._equipment };
   }
 
   getFps() {
@@ -886,7 +1301,18 @@ export class ArenaStage extends Phaser.Scene {
     this.input.off(Phaser.Input.Events.POINTER_MOVE, this._onPointerMove);
     this._mql?.removeEventListener?.('change', this._onMotionChange);
 
-    this.player?.destroy();
+    for (const hero of this.party) {
+      hero.destroy();
+    }
+    this.party = [];
+    this.myHero = null;
+    this._nametags.clear();
+    if (this._nametagLayer) {
+      this._nametagLayer.textContent = '';
+      this._nametagLayer = null;
+    }
+    this.goalLineGraphics?.destroy();
+    this.goalLineLabel?.destroy();
     this.boss?.destroy();
     this.vfx?.destroy();
 

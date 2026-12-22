@@ -24,6 +24,15 @@ function syncResolutionButtons(panel, activeDpr) {
   });
 }
 
+function syncPartyButtons(panel, activeMode) {
+  const target = String(activeMode);
+  panel.querySelectorAll('[data-arena-party]').forEach((btn) => {
+    const isActive = String(btn.dataset.arenaParty) === target;
+    btn.classList.toggle('is-active', isActive);
+    btn.setAttribute('aria-pressed', String(isActive));
+  });
+}
+
 export function mountDevPanel() {
   const panel = document.getElementById('arena-dev-panel');
   const stage = document.getElementById('arena-stage');
@@ -47,6 +56,7 @@ export function mountDevPanel() {
 
     const initialDpr = Math.min(2, Math.max(1, Math.round(window.devicePixelRatio || 1)));
     syncResolutionButtons(panel, initialDpr);
+    syncPartyButtons(panel, 'live');
 
     panel.addEventListener('click', (evt) => {
       const actionBtn = evt.target.closest('[data-arena-action]');
@@ -74,6 +84,16 @@ export function mountDevPanel() {
           const clamped = dpr >= 2 ? 2 : 1;
           window.ArenaStage?.setResolution?.(clamped);
           syncResolutionButtons(panel, clamped);
+        }
+        return;
+      }
+
+      const partyBtn = evt.target.closest('[data-arena-party]');
+      if (partyBtn && panel.contains(partyBtn)) {
+        const val = partyBtn.dataset.arenaParty;
+        if (val) {
+          window.ArenaStage?.setPartySimMode?.(val);
+          syncPartyButtons(panel, val);
         }
       }
     });

@@ -122,16 +122,19 @@ export class BossEntity {
   _registerAnimations() {
     const anims = this.scene.anims;
     const defs = [
-      { key: 'golem_p1_idle', sheet: 'eisen_golem_p1_idle', frameRate: 5.5, repeat: -1 },
-      { key: 'golem_p1_attack', sheet: 'eisen_golem_p1_attack', frameRate: 9, repeat: 0 },
-      { key: 'golem_p2_idle', sheet: 'eisen_golem_p2_idle', frameRate: 6.5, repeat: -1 },
-      { key: 'golem_p2_attack', sheet: 'eisen_golem_p2_attack', frameRate: 10, repeat: 0 },
+      { key: 'golem_p1_idle', sheet: 'eisen_golem_p1_idle', frames: [0, 1, 2, 1], frameRate: 5.5, repeat: -1 },
+      { key: 'golem_p1_attack', sheet: 'eisen_golem_p1_attack', start: 0, end: 3, frameRate: 9, repeat: 0 },
+      { key: 'golem_p2_idle', sheet: 'eisen_golem_p2_idle', frames: [0, 1, 2, 1], frameRate: 6.5, repeat: -1 },
+      { key: 'golem_p2_attack', sheet: 'eisen_golem_p2_attack', start: 0, end: 3, frameRate: 10, repeat: 0 },
     ];
     for (const def of defs) {
       if (!anims.exists(def.key)) {
+        const frameCfg = def.frames
+          ? { frames: def.frames }
+          : { start: def.start, end: def.end };
         anims.create({
           key: def.key,
-          frames: anims.generateFrameNumbers(def.sheet, { start: 0, end: 3 }),
+          frames: anims.generateFrameNumbers(def.sheet, frameCfg),
           frameRate: def.frameRate,
           repeat: def.repeat,
         });

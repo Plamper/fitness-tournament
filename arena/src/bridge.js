@@ -52,6 +52,8 @@ let currentCosmetic = currentEquipment.cosmetic;
 let equipListeners = new Set();
 let postFx = { bloom: true, rays: true, tiltShift: true };
 let gameHooks = { setResolution: null };
+let currentParty = null;
+let partySimSetter = null;
 let listenerInstalled = false;
 
 function notifyEquipChange() {
@@ -80,6 +82,12 @@ export function setGameHooks(hooks) {
   gameHooks = { ...gameHooks, ...hooks };
 }
 
+export function setPartyHooks(hooks) {
+  if (hooks && typeof hooks.setSimMode === 'function') {
+    partySimSetter = hooks.setSimMode;
+  }
+}
+
 export function attach(arenaScene) {
   scene = arenaScene;
 
@@ -92,6 +100,9 @@ export function attach(arenaScene) {
 
   scene.setCosmetic?.(currentCosmetic);
   scene.setEquipment?.({ ...currentEquipment });
+  if (currentParty) {
+    scene.setParty?.(currentParty);
+  }
   scene.setPostFx?.({ ...postFx });
 
   const api = ensureGlobalApi();
@@ -169,6 +180,20 @@ export function installGlobalBridge() {
 
     getEquipment() {
       return { ...currentEquipment };
+    },
+
+    setParty(roster) {
+      if (!Array.isArray(roster)) return;
+      currentParty = roster;
+      scene?.setParty?.(currentParty);
+    },
+
+    getParty() {
+      return currentParty ? [...currentParty] : null;
+    },
+
+    setPartySimMode(mode) {
+      partySimSetter?.(mode);
     },
 
     onEquipChange(fn) {
