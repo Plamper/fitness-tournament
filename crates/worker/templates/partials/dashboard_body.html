@@ -1,3 +1,10 @@
+<div id="rest-timer-sync"
+     data-is-today="{% if data.is_today %}1{% else %}0{% endif %}"
+     data-today-berlin="{{ data.today_berlin }}"
+     data-rest-athlete-id="{{ data.my_athlete_id_str }}"
+     data-last-set-at="{{ data.my_last_set_at_iso.as_deref().unwrap_or("") }}"
+     hidden></div>
+
 {% match flash_msg %}
   {% when Some with (msg) %}
   <div class="notice notice-{{ flash_kind }} notice-row" role="status">
