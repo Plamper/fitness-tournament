@@ -170,6 +170,7 @@ pub struct MatrixRow {
 #[derive(Debug, Clone)]
 pub struct DashboardData {
     pub date: String,
+    pub today_berlin: String,
     pub prev_date: String,
     pub next_date: String,
     pub has_next_date: bool,
@@ -182,6 +183,8 @@ pub struct DashboardData {
     pub feed: Vec<FeedItem>,
     pub goal_line_pct: f64,
     pub my_today_points: f64,
+    pub my_athlete_id_str: String,
+    pub my_last_set_at_iso: Option<String>,
 }
 
 pub fn now_utc_iso() -> String {
@@ -1081,9 +1084,21 @@ pub async fn build_dashboard_data(
     let my_today_points = my_athlete_id
         .and_then(|id| points_by_id.get(&id).copied())
         .unwrap_or(0.0);
+    let my_last_set_at_iso = if is_today {
+        my_athlete_id.and_then(|aid| {
+            logs.iter()
+                .find(|l| {
+                    l.athlete_id == aid && l.entry_type == "exercise" && l.is_retroactive == 0
+                })
+                .map(|l| l.logged_at.clone())
+        })
+    } else {
+        None
+    };
 
     Ok(DashboardData {
         date: date.to_string(),
+        today_berlin: today,
         prev_date,
         next_date,
         has_next_date,
@@ -1096,6 +1111,8 @@ pub async fn build_dashboard_data(
         feed,
         goal_line_pct,
         my_today_points,
+        my_athlete_id_str: my_athlete_id.map(|id| id.to_string()).unwrap_or_default(),
+        my_last_set_at_iso,
     })
 }
 
