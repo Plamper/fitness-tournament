@@ -1,0 +1,160 @@
+<div id="profile-armory-card" class="card profile-armory-card">
+  <div class="card-title profile-armory-head">
+    <span>Arena Armory &amp; Title</span>
+    {% match cosmetics.equipped_title_label %}
+      {% when Some with (tlabel) %}
+      <span class="badge badge-accent">{{ tlabel }}</span>
+      {% when None %}{% endmatch %}
+  </div>
+
+  {% if cosmetics.can_edit %}
+  <form hx-post="/arena/cosmetics"
+        hx-target="#profile-armory-card"
+        hx-swap="outerHTML"
+        class="profile-armory-form">
+    <input type="hidden" name="athlete_id" value="{{ cosmetics.athlete_id }}">
+  {% endif %}
+
+    <div class="profile-armory-sections">
+      <section class="profile-armory-group" aria-label="Armor">
+        <span class="armory-group-label">ARMOR</span>
+        <div class="profile-armory-grid">
+          {% for item in cosmetics.armors %}
+          <label class="armory-choice {% if item.id.as_str() == cosmetics.equipped_armor_id.as_str() %}is-equipped{% endif %} {% if !item.unlocked %}is-locked{% endif %}"
+                 title="{% if item.unlocked %}{{ item.label }}{% else %}{{ item.unlock_hint }}{% endif %}">
+            <input type="radio"
+                   name="armor_id"
+                   value="{{ item.id }}"
+                   {% if item.id.as_str() == cosmetics.equipped_armor_id.as_str() %}checked{% endif %}
+                   {% if !cosmetics.can_edit || !item.unlocked %}disabled{% endif %}>
+            <span class="armory-choice-box">
+              <img src="{{ item.icon_path }}" alt="">
+              {% if !item.unlocked %}<span class="armory-lock-badge" aria-hidden="true">&#128274;</span>{% endif %}
+            </span>
+            <span class="armory-choice-name">{{ item.label }}</span>
+            {% if !item.unlocked && !item.unlock_hint.is_empty() %}
+            <span class="armory-choice-hint">{{ item.unlock_hint }}</span>
+            {% endif %}
+          </label>
+          {% endfor %}
+        </div>
+      </section>
+
+      <section class="profile-armory-group" aria-label="Weapon">
+        <span class="armory-group-label">WEAPON</span>
+        <div class="profile-armory-grid">
+          {% for item in cosmetics.weapons %}
+          <label class="armory-choice {% if item.id.as_str() == cosmetics.equipped_weapon_id.as_str() %}is-equipped{% endif %} {% if !item.unlocked %}is-locked{% endif %}"
+                 title="{% if item.unlocked %}{{ item.label }}{% else %}{{ item.unlock_hint }}{% endif %}">
+            <input type="radio"
+                   name="weapon_id"
+                   value="{{ item.id }}"
+                   {% if item.id.as_str() == cosmetics.equipped_weapon_id.as_str() %}checked{% endif %}
+                   {% if !cosmetics.can_edit || !item.unlocked %}disabled{% endif %}>
+            <span class="armory-choice-box">
+              <img src="{{ item.icon_path }}" alt="">
+              {% if !item.unlocked %}<span class="armory-lock-badge" aria-hidden="true">&#128274;</span>{% endif %}
+            </span>
+            <span class="armory-choice-name">{{ item.label }}</span>
+            {% if !item.unlocked && !item.unlock_hint.is_empty() %}
+            <span class="armory-choice-hint">{{ item.unlock_hint }}</span>
+            {% endif %}
+          </label>
+          {% endfor %}
+        </div>
+      </section>
+
+      <section class="profile-armory-group" aria-label="Shield">
+        <span class="armory-group-label">SHIELD</span>
+        <div class="profile-armory-grid">
+          {% for item in cosmetics.shields %}
+          <label class="armory-choice {% if item.id.as_str() == cosmetics.equipped_shield_id.as_str() %}is-equipped{% endif %} {% if !item.unlocked %}is-locked{% endif %}"
+                 title="{% if item.unlocked %}{{ item.label }}{% else %}{{ item.unlock_hint }}{% endif %}">
+            <input type="radio"
+                   name="shield_id"
+                   value="{{ item.id }}"
+                   {% if item.id.as_str() == cosmetics.equipped_shield_id.as_str() %}checked{% endif %}
+                   {% if !cosmetics.can_edit || !item.unlocked %}disabled{% endif %}>
+            <span class="armory-choice-box">
+              <img src="{{ item.icon_path }}" alt="">
+              {% if !item.unlocked %}<span class="armory-lock-badge" aria-hidden="true">&#128274;</span>{% endif %}
+            </span>
+            <span class="armory-choice-name">{{ item.label }}</span>
+            {% if !item.unlocked && !item.unlock_hint.is_empty() %}
+            <span class="armory-choice-hint">{{ item.unlock_hint }}</span>
+            {% endif %}
+          </label>
+          {% endfor %}
+        </div>
+      </section>
+
+      <section class="profile-armory-group" aria-label="Attack FX">
+        <span class="armory-group-label">ATTACK FX</span>
+        <div class="profile-armory-grid">
+          {% for item in cosmetics.fx_options %}
+          <label class="armory-choice {% if item.id.as_str() == cosmetics.equipped_fx_id.as_str() %}is-equipped{% endif %} {% if !item.unlocked %}is-locked{% endif %}"
+                 title="{% if item.unlocked %}{{ item.label }}{% else %}{{ item.unlock_hint }}{% endif %}">
+            <input type="radio"
+                   name="fx_id"
+                   value="{{ item.id }}"
+                   {% if item.id.as_str() == cosmetics.equipped_fx_id.as_str() %}checked{% endif %}
+                   {% if !cosmetics.can_edit || !item.unlocked %}disabled{% endif %}>
+            <span class="armory-choice-box">
+              <img src="{{ item.icon_path }}" alt="">
+              {% if !item.unlocked %}<span class="armory-lock-badge" aria-hidden="true">&#128274;</span>{% endif %}
+            </span>
+            <span class="armory-choice-name">{{ item.label }}</span>
+            {% if !item.unlocked && !item.unlock_hint.is_empty() %}
+            <span class="armory-choice-hint">{{ item.unlock_hint }}</span>
+            {% endif %}
+          </label>
+          {% endfor %}
+        </div>
+      </section>
+    </div>
+
+    <section class="profile-armory-titles" aria-label="Equipped Title">
+      <span class="armory-group-label">EQUIPPED TITLE</span>
+      {% if cosmetics.can_edit %}
+      <div class="armory-title-grid">
+        <label class="armory-title-option {% if cosmetics.equipped_title_id.is_empty() %}is-equipped{% endif %}">
+          <input type="radio" name="title_id" value="" {% if cosmetics.equipped_title_id.is_empty() %}checked{% endif %}>
+          <span class="armory-title-label">None</span>
+        </label>
+        {% for t in cosmetics.titles %}
+        <label class="armory-title-option {% if t.id.as_str() == cosmetics.equipped_title_id.as_str() %}is-equipped{% endif %} {% if !t.unlocked %}is-locked{% endif %}"
+               title="{% if t.unlocked %}{{ t.label }}{% else %}{{ t.unlock_hint }}{% endif %}">
+          <input type="radio"
+                 name="title_id"
+                 value="{{ t.id }}"
+                 {% if t.id.as_str() == cosmetics.equipped_title_id.as_str() %}checked{% endif %}
+                 {% if !t.unlocked %}disabled{% endif %}>
+          <span class="armory-title-meta">
+            <span class="armory-title-label">{{ t.label }}</span>
+            <span class="badge {% if t.source == "ARENA" %}badge-ok{% else %}badge-accent{% endif %}">{{ t.source }}</span>
+          </span>
+          {% if !t.unlocked && !t.unlock_hint.is_empty() %}
+          <span class="armory-choice-hint">{{ t.unlock_hint }}</span>
+          {% endif %}
+        </label>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="armory-title-readonly">
+        {% match cosmetics.equipped_title_label %}
+          {% when Some with (tlabel) %}
+          <span class="badge badge-accent">{{ tlabel }}</span>
+          {% when None %}
+          <span class="armory-choice-hint">No title equipped.</span>
+        {% endmatch %}
+      </div>
+      {% endif %}
+    </section>
+
+  {% if cosmetics.can_edit %}
+    <div class="profile-armory-actions">
+      <button type="submit" class="btn btn-sm">Save Gear &amp; Title</button>
+    </div>
+  </form>
+  {% endif %}
+</div>

@@ -16,6 +16,12 @@
       <span class="roster-name">{{ r.display_name }} {% if r.is_me %}<span class="badge badge-accent">you</span>{% endif %}</span>
       <span class="mono inline-icon" style="color: var(--accent); font-size: 0.85rem;">{{ r.current_streak }}<svg class="icon icon-streak {% if r.current_streak > 0 %}is-active{% endif %}" aria-hidden="true"><use href="#icon-flame"/></svg></span>
     </div>
+    {% match r.equipped_title_label %}
+      {% when Some with (tlabel) %}
+      <div class="roster-title-row">
+        <span class="badge badge-ok roster-title-badge">{{ tlabel }}</span>
+      </div>
+      {% when None %}{% endmatch %}
 
     <div class="roster-stats">
       <span><strong>{{ r.wins }}</strong> wins</span>

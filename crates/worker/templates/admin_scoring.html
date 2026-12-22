@@ -78,6 +78,7 @@
           <th>Mode</th>
           <th>Fixed Base</th>
           <th>Categories</th>
+          <th>Tags</th>
           <th>Order</th>
           <th class="num">Live Base</th>
           <th>Status</th>
@@ -108,6 +109,9 @@
               <label class="cat-check"><input form="core-ex-{{ ex.id }}" type="checkbox" name="categories" value="legs" {% if ex.has_legs %}checked{% endif %}>Legs</label>
               <label class="cat-check"><input form="core-ex-{{ ex.id }}" type="checkbox" name="categories" value="core" {% if ex.has_core %}checked{% endif %}>Core</label>
             </div>
+          </td>
+          <td>
+            <input form="core-ex-{{ ex.id }}" type="text" name="tags" value="{{ ex.tags_csv }}" placeholder="push,classic" aria-label="Tags for {{ ex.name }}" style="min-width: 110px;">
           </td>
           <td>
             <input form="core-ex-{{ ex.id }}" type="number" step="1" name="sort_order" value="{{ ex.sort_order }}" aria-label="Sort order for {{ ex.name }}" style="width: 60px;">
@@ -166,6 +170,10 @@
           <label class="cat-check"><input type="checkbox" name="categories" value="core">Core</label>
         </div>
       </div>
+      <div class="field">
+        <label for="nc_tags">Tags (comma-separated)</label>
+        <input id="nc_tags" name="tags" type="text" placeholder="push,classic">
+      </div>
       <div class="field" style="align-self: end;">
         <button type="submit" class="btn">Add Core Exercise</button>
       </div>
@@ -188,6 +196,7 @@
           <th>2nd Base (opt)</th>
           <th>2nd Wt</th>
           <th>Categories</th>
+          <th>Tags</th>
           <th>Order</th>
           <th class="num">Live Base</th>
           <th>Status</th>
@@ -230,6 +239,9 @@
               <label class="cat-check"><input form="var-ex-{{ ex.id }}" type="checkbox" name="categories" value="legs" {% if ex.has_legs %}checked{% endif %}>Legs</label>
               <label class="cat-check"><input form="var-ex-{{ ex.id }}" type="checkbox" name="categories" value="core" {% if ex.has_core %}checked{% endif %}>Core</label>
             </div>
+          </td>
+          <td>
+            <input form="var-ex-{{ ex.id }}" type="text" name="tags" value="{{ ex.tags_csv }}" placeholder="push,classic" aria-label="Tags for {{ ex.name }}" style="min-width: 110px;">
           </td>
           <td>
             <input form="var-ex-{{ ex.id }}" type="number" step="1" name="sort_order" value="{{ ex.sort_order }}" aria-label="Sort order for {{ ex.name }}" style="width: 60px;">
@@ -301,6 +313,10 @@
           <label class="cat-check"><input type="checkbox" name="categories" value="legs">Legs</label>
           <label class="cat-check"><input type="checkbox" name="categories" value="core">Core</label>
         </div>
+      </div>
+      <div class="field">
+        <label for="nv_tags">Tags (comma-separated)</label>
+        <input id="nv_tags" name="tags" type="text" placeholder="push,variation">
       </div>
       <div class="field" style="align-self: end;">
         <button type="submit" class="btn">Add Variation</button>

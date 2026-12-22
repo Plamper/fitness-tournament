@@ -26,6 +26,48 @@
   </div>
 </div>
 
+{% if !arena_hof_runs.is_empty() %}
+<h2 class="section-title">Colosseum Raid Trophies</h2>
+<div class="trophy-grid">
+  {% for run in arena_hof_runs %}
+  <div class="trophy-card arena-hof-card">
+    <h3>
+      <span>{{ run.boss_name }}</span>
+      <span class="badge badge-ok">{{ run.week_key }}</span>
+    </h3>
+    <div class="arena-hof-date">Cleared {{ run.achieved_date }}</div>
+    {% match run.mvp %}
+      {% when Some with (name) %}
+      <div class="trophy-item">
+        <span class="trophy-who">
+          <span class="badge badge-accent">MVP</span>
+          <span>{{ name }}</span>
+        </span>
+      </div>
+      {% when None %}{% endmatch %}
+    {% match run.slayer %}
+      {% when Some with (name) %}
+      <div class="trophy-item">
+        <span class="trophy-who">
+          <span class="badge badge-danger">SLAYER</span>
+          <span>{{ name }}</span>
+        </span>
+      </div>
+      {% when None %}{% endmatch %}
+    {% match run.shieldwall %}
+      {% when Some with (name) %}
+      <div class="trophy-item">
+        <span class="trophy-who">
+          <span class="badge badge-ok">SHIELDWALL</span>
+          <span>{{ name }}</span>
+        </span>
+      </div>
+      {% when None %}{% endmatch %}
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
 <h2 class="section-title">Skills &amp; Mastery Clubs</h2>
 <div class="trophy-grid">
   {% for g in skill_groups %}

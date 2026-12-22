@@ -7,6 +7,10 @@
     <a href="/profiles">← all profiles</a>
     <span class="page-crumb-sep">/</span>
     <strong>{{ athlete.display_name }}</strong>
+    {% match cosmetics.equipped_title_label %}
+      {% when Some with (tlabel) %}
+      <span class="badge badge-accent profile-title-badge">{{ tlabel }}</span>
+      {% when None %}{% endmatch %}
   </div>
   <a href="/logs?athlete_id={{ athlete.id }}" class="btn btn-ghost btn-sm">View activity logs →</a>
 </div>
@@ -102,6 +106,8 @@
   </form>
   {% endif %}
 </div>
+
+{% include "partials/profile_armory.html" %}
 
 <figure class="table-card">
   <figcaption class="table-header">
