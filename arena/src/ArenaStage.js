@@ -664,14 +664,18 @@ export class ArenaStage extends Phaser.Scene {
     const floorY = this._floorY;
     const isNarrow = W < 640;
 
-    const maxPts = Math.max(
-      DAILY_GOAL_PTS,
-      ...this.party.map((p) => p.meta.points || 0)
-    );
-    const minX = W * (isNarrow ? 0.09 : 0.11);
-    const maxX = W * (isNarrow ? 0.54 : 0.56);
+    const rawPoints = this.party.map((p) => Math.max(0, p.meta.points || 0));
+    const maxPts = Math.max(DAILY_GOAL_PTS, ...rawPoints);
+    const minPts = rawPoints.length > 0 ? Math.min(...rawPoints) : 0;
+    // Compress empty leading space when everyone already has high scores,
+    // while keeping the 500-pt goal line strictly accurate for every player.
+    const ptsFloor = minPts >= 200 ? Math.min(minPts * 0.55, DAILY_GOAL_PTS * 0.45) : 0;
+    const ptsSpan = Math.max(1, maxPts - ptsFloor);
+
+    const minX = W * (isNarrow ? 0.08 : 0.10);
+    const maxX = W * (isNarrow ? 0.55 : 0.57);
     const spanX = Math.max(1, maxX - minX);
-    const goalX = minX + (DAILY_GOAL_PTS / maxPts) * spanX;
+    const goalX = minX + ((DAILY_GOAL_PTS - ptsFloor) / ptsSpan) * spanX;
 
     this._drawGoalLine(goalX, floorY, px);
 
@@ -684,8 +688,8 @@ export class ArenaStage extends Phaser.Scene {
     const cssH = canvasRect?.height > 0 ? canvasRect.height : H;
     const maxSafeY = H - 36 * (H / cssH);
 
-    const laneTop = floorY - 12 * px;
-    const laneBot = Math.min(floorY + 10 * px, maxSafeY);
+    const laneTop = floorY - 15 * px;
+    const laneBot = Math.min(floorY + 13 * px, maxSafeY);
     const laneYs = [];
     if (numLanes === 1) {
       laneYs.push(Math.min(floorY, maxSafeY));
@@ -696,12 +700,12 @@ export class ArenaStage extends Phaser.Scene {
       }
     }
 
-    const minSep = 18 * heroPx;
+    const minSep = (isNarrow ? 16 : 22) * heroPx;
     const lanes = Array.from({ length: numLanes }, () => []);
 
     ranked.forEach((hero, idx) => {
       const pts = Math.max(0, hero.meta.points || 0);
-      const rawX = minX + (pts / maxPts) * spanX;
+      const rawX = minX + (Math.max(0, pts - ptsFloor) / ptsSpan) * spanX;
       const laneIndex = idx % numLanes;
       lanes[laneIndex].push({ hero, x: rawX, y: laneYs[laneIndex] });
     });
@@ -770,14 +774,6 @@ export class ArenaStage extends Phaser.Scene {
       if (hero.meta.goalMet) el.classList.add('is-goal');
       if (isDense) el.classList.add('is-dense');
 
-      if (isLeader) {
-        const crown = document.createElement('span');
-        crown.className = 'nt-crown';
-        crown.textContent = '👑';
-        crown.setAttribute('aria-hidden', 'true');
-        el.appendChild(crown);
-      }
-
       const fullName = String(hero.meta.name || 'YOU');
       const row = document.createElement('span');
       row.className = 'nt-row';
@@ -807,12 +803,27 @@ export class ArenaStage extends Phaser.Scene {
       el.style.zIndex = String(zIndex);
 
       layer.appendChild(el);
+      const w = el.offsetWidth || 64;
+      const h = el.offsetHeight || 20;
       this._nametags.set(hero, {
         el,
         nameEl,
         fullName,
         dense: isDense,
         zIndex,
+        w,
+        h,
+      });
+    }
+
+    if (document.fonts && typeof document.fonts.ready?.then === 'function') {
+      document.fonts.ready.then(() => {
+        if (this._destroyed) return;
+        for (const entry of this._nametags.values()) {
+          entry.w = entry.el.offsetWidth || entry.w;
+          entry.h = entry.el.offsetHeight || entry.h;
+        }
+        this._syncNametags();
       });
     }
 
@@ -840,7 +851,11 @@ export class ArenaStage extends Phaser.Scene {
     const scrollX = cam.scrollX;
     const scrollY = cam.scrollY;
     const isDense = this.party.length >= 7 && canvasRect.width < 560;
+    const layerW = layerRect.width || canvasRect.width;
+    const topSafeY = canvasRect.width < 560 ? 54 : 64;
+    const edgePad = 4;
 
+    const items = [];
     for (let i = 0; i < this.party.length; i++) {
       const hero = this.party[i];
       const entry = this._nametags.get(hero);
@@ -852,17 +867,105 @@ export class ArenaStage extends Phaser.Scene {
         entry.nameEl.textContent = isDense
           ? entry.fullName.slice(0, 6)
           : entry.fullName;
+        entry.w = entry.el.offsetWidth || entry.w || 64;
+        entry.h = entry.el.offsetHeight || entry.h || 20;
       }
 
       const head = hero.getHeadScreenPoint();
-      const cssX = offsetX + (head.x - scrollX) * scaleX;
+      const rawX = offsetX + (head.x - scrollX) * scaleX;
+      const halfW = entry.w * 0.5;
+      const cssX = Phaser.Math.Clamp(rawX, edgePad + halfW, Math.max(edgePad + halfW, layerW - edgePad - halfW));
       const cssY = offsetY + (head.y - scrollY) * scaleY - 6;
-      entry.el.style.transform = `translate3d(${cssX.toFixed(1)}px, ${cssY.toFixed(1)}px, 0) translate(-50%, -100%)`;
 
-      const nextZ = hero.meta.isMe ? 30 : 10 + i;
-      if (entry.zIndex !== nextZ) {
-        entry.zIndex = nextZ;
-        entry.el.style.zIndex = String(nextZ);
+      items.push({
+        hero,
+        entry,
+        idx: i,
+        x: cssX,
+        y: cssY,
+        w: entry.w,
+        h: entry.h,
+      });
+    }
+
+    // Greedy 2D de-overlap: keep `isMe` and front-most / highest-ranked tags anchored cleanly,
+    // and step colliding neighbor tags monotonically upward so 0 tags overlap even with 11 players on mobile.
+    const ordered = [...items].sort((a, b) => {
+      const meDiff = (b.hero.meta.isMe ? 1 : 0) - (a.hero.meta.isMe ? 1 : 0);
+      if (meDiff !== 0) return meDiff;
+      const yDiff = b.y - a.y;
+      if (Math.abs(yDiff) > 4) return yDiff;
+      return (b.hero.meta.points || 0) - (a.hero.meta.points || 0);
+    });
+
+    const placed = [];
+    const gapX = 3;
+    const gapY = 3;
+
+    for (const item of ordered) {
+      let cx = item.x;
+      let bottom = item.y;
+      const halfW = item.w * 0.5;
+      const h = item.h;
+
+      const overlapsAny = (testX, testBottom) => {
+        const left = testX - halfW;
+        const right = testX + halfW;
+        const top = testBottom - h;
+        const bot = testBottom;
+        for (let j = 0; j < placed.length; j++) {
+          const p = placed[j];
+          if (
+            left < p.right + gapX &&
+            right > p.left - gapX &&
+            top < p.bot + gapY &&
+            bot > p.top - gapY
+          ) {
+            return p;
+          }
+        }
+        return null;
+      };
+
+      let guard = 0;
+      let blocker = overlapsAny(cx, bottom);
+      while (blocker && guard < 16) {
+        guard += 1;
+        // Step strictly above blocker's top minus gapY so the blocker is immediately cleared.
+        const nextBottom = blocker.top - gapY;
+        if (nextBottom - h >= topSafeY) {
+          bottom = nextBottom;
+        } else {
+          // Near top HUD ceiling: try shifting horizontally to an open pocket
+          const shiftRight = Math.min(layerW - edgePad - halfW, blocker.right + halfW + gapX);
+          const shiftLeft = Math.max(edgePad + halfW, blocker.left - halfW - gapX);
+          if (!overlapsAny(shiftRight, bottom)) {
+            cx = shiftRight;
+            break;
+          }
+          if (!overlapsAny(shiftLeft, bottom)) {
+            cx = shiftLeft;
+            break;
+          }
+          bottom = Math.max(topSafeY + h, nextBottom);
+          break;
+        }
+        blocker = overlapsAny(cx, bottom);
+      }
+
+      placed.push({
+        left: cx - halfW,
+        right: cx + halfW,
+        top: bottom - h,
+        bot: bottom,
+      });
+
+      item.entry.el.style.transform = `translate3d(${cx.toFixed(1)}px, ${bottom.toFixed(1)}px, 0) translate(-50%, -100%)`;
+
+      const nextZ = item.hero.meta.isMe ? 30 : 10 + item.idx;
+      if (item.entry.zIndex !== nextZ) {
+        item.entry.zIndex = nextZ;
+        item.entry.el.style.zIndex = String(nextZ);
       }
     }
   }

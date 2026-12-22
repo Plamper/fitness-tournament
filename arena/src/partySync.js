@@ -150,9 +150,24 @@ export function buildSimRoster(mode) {
 
 export function mountPartySync() {
   let simMode = 'live';
+  try {
+    const param = new URLSearchParams(window.location.search).get('party');
+    const numeric = Number(param);
+    if (numeric === 4 || numeric === 8 || numeric === 11) {
+      simMode = numeric;
+    }
+  } catch {
+    // Ignore malformed location search
+  }
 
   const sync = () => {
     window.ArenaStage?.setParty?.(buildSimRoster(simMode));
+    const activeVal = String(simMode);
+    document.querySelectorAll('[data-arena-party]').forEach((btn) => {
+      const isMatch = btn.dataset.arenaParty === activeVal;
+      btn.classList.toggle('is-active', isMatch);
+      btn.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
+    });
   };
 
   const setSimMode = (mode) => {

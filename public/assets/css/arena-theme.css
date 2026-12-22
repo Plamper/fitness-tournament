@@ -784,8 +784,12 @@
   position: absolute;
   top: 0;
   left: 0;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
   transform-origin: center bottom;
-  background: rgba(24, 15, 10, 0.86);
+  background: rgba(24, 15, 10, 0.88);
   border: 2px solid var(--px-wood-hi);
   color: var(--px-cream);
   font-family: var(--px-font-body);
@@ -794,8 +798,24 @@
   line-height: 1.1;
   padding: 2px 5px;
   white-space: nowrap;
-  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.7);
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.72);
   will-change: transform;
+}
+
+.theme-pixel .arena-nametag .nt-row {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 5px;
+}
+
+.theme-pixel .arena-nametag .nt-pts {
+  color: var(--px-gold-hi);
+  font-variant-numeric: tabular-nums;
+}
+
+.theme-pixel .arena-nametag.is-goal .nt-pts {
+  color: var(--px-emerald-hi);
 }
 
 .theme-pixel .arena-nametag.is-me {
@@ -810,19 +830,20 @@
   border-color: var(--px-gold-hi);
 }
 
-.theme-pixel .arena-nametag.is-leader::before {
+.theme-pixel .arena-nametag.is-leader .nt-name::before {
   content: "♛ ";
   color: var(--px-gold-hi);
 }
 
 .theme-pixel .arena-nametag .nt-bar {
+  display: block;
   height: 3px;
   width: 100%;
-  background: rgba(0, 0, 0, 0.65);
-  margin-top: 2px;
+  background: rgba(0, 0, 0, 0.7);
 }
 
 .theme-pixel .arena-nametag .nt-fill {
+  display: block;
   height: 100%;
   background: linear-gradient(90deg, var(--px-gold-dk) 0%, var(--px-gold-hi) 100%);
 }
@@ -835,6 +856,11 @@
   font-size: 8.5px;
   padding: 1px 3px;
   border-width: 1px;
+  gap: 1px;
+}
+
+.theme-pixel .arena-nametag.is-dense .nt-row {
+  gap: 3px;
 }
 
 .theme-pixel .arena-frame.is-phase2 {
