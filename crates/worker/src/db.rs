@@ -357,6 +357,12 @@ struct ExerciseDbRow {
     categories: String,
     sort_order: i64,
     is_active: i64,
+    #[serde(default)]
+    is_isometric: i64,
+    #[serde(default)]
+    form_cue: Option<String>,
+    #[serde(default)]
+    guide_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -367,6 +373,21 @@ struct ScoringModifierDbRow {
     standalone_difficulty_cap: Option<f64>,
     sort_order: i64,
     is_active: i64,
+}
+
+fn sanitize_guide_url(raw: Option<String>) -> Option<String> {
+    let s = raw?;
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let has_http_scheme = matches!(trimmed.get(..7), Some(p) if p.eq_ignore_ascii_case("http://"))
+        || matches!(trimmed.get(..8), Some(p) if p.eq_ignore_ascii_case("https://"));
+    if has_http_scheme {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
 }
 
 pub async fn load_scoring_config(db: &D1Database) -> Result<ScoringConfig> {
@@ -384,7 +405,8 @@ pub async fn load_scoring_config(db: &D1Database) -> Result<ScoringConfig> {
             db.prepare(
                 "SELECT id, name, kind, base_points_mode, fixed_base_points, base_exercise, \
                  variation_scaler, secondary_base_exercise, secondary_weight, categories, \
-                 sort_order, is_active FROM exercises ORDER BY sort_order ASC, id ASC",
+                 sort_order, is_active, is_isometric, form_cue, guide_url \
+                 FROM exercises ORDER BY sort_order ASC, id ASC",
             ),
             db.prepare(
                 "SELECT id, name, multiplier, standalone_difficulty_cap, sort_order, is_active \
@@ -457,6 +479,12 @@ pub async fn load_scoring_config(db: &D1Database) -> Result<ScoringConfig> {
             categories: MovementCategory::parse_csv(&r.categories),
             sort_order: r.sort_order,
             is_active: r.is_active == 1,
+            is_isometric: r.is_isometric == 1,
+            form_cue: r
+                .form_cue
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+            guide_url: sanitize_guide_url(r.guide_url),
         })
         .collect();
 
@@ -1577,5 +1605,28 @@ mod tests {
         assert!(goal_met_by_id[&1]);
         assert!((points_by_id[&2] - 310.0).abs() < 1e-6);
         assert!(!goal_met_by_id[&2]);
+    }
+
+    #[test]
+    fn test_sanitize_guide_url() {
+        assert_eq!(sanitize_guide_url(None), None);
+        assert_eq!(sanitize_guide_url(Some("   ".to_string())), None);
+        assert_eq!(
+            sanitize_guide_url(Some("  https://example.com/guide  ".to_string())),
+            Some("https://example.com/guide".to_string())
+        );
+        assert_eq!(
+            sanitize_guide_url(Some("HTTP://example.com/guide".to_string())),
+            Some("HTTP://example.com/guide".to_string())
+        );
+        assert_eq!(
+            sanitize_guide_url(Some("javascript:alert(1)".to_string())),
+            None
+        );
+        assert_eq!(
+            sanitize_guide_url(Some("ftp://example.com".to_string())),
+            None
+        );
+        assert_eq!(sanitize_guide_url(Some("äöü".to_string())), None);
     }
 }

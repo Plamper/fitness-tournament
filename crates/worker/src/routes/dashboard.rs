@@ -18,7 +18,7 @@ use crate::wrapped::{load_homepage_banners, load_nav_wrapped_link, WrappedBanner
 use askama::Template;
 use fitness_scoring::{
     high_rep_bonus_threshold, parse_modifiers, reps_needed_for_points, resolve_exercise_spec,
-    AthleteMaxes, ScoringConfig,
+    AthleteMaxes, ExerciseConfig, ScoringConfig,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -26,12 +26,20 @@ use url::Url;
 use wasm_bindgen::JsValue;
 use worker::{D1Database, D1PreparedStatement, Env, Request, Response, Result};
 
+#[derive(Debug, Clone)]
+pub struct ExerciseOptionView {
+    pub name: String,
+    pub is_isometric: bool,
+    pub form_cue: String,
+    pub guide_url: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PassTargetView {
     pub athlete_name: String,
     pub target_rank: usize,
     pub reps: u32,
-    pub is_hang: bool,
+    pub is_isometric: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -41,7 +49,9 @@ pub struct LogFormView {
     pub can_select_any_athlete: bool,
     pub is_own_athlete: bool,
     pub selected_exercise: String,
-    pub is_hang: bool,
+    pub is_isometric: bool,
+    pub selected_form_cue: Option<String>,
+    pub selected_guide_url: Option<String>,
     pub is_machine: bool,
     pub sets: i64,
     pub reps: String,
@@ -54,9 +64,10 @@ pub struct LogFormView {
     pub load_badge_label: String,
     pub load_computed_label: String,
     pub selected_modifiers: Vec<String>,
-    pub core_exercises: Vec<String>,
-    pub variation_exercises: Vec<String>,
-    pub machine_exercises: Vec<String>,
+    pub core_exercises: Vec<ExerciseOptionView>,
+    pub variation_exercises: Vec<ExerciseOptionView>,
+    pub isometric_exercises: Vec<ExerciseOptionView>,
+    pub machine_exercises: Vec<ExerciseOptionView>,
     pub modifiers: Vec<(String, String)>,
     pub today: String,
     pub target_date: String,
@@ -76,11 +87,16 @@ impl LogFormView {
     pub fn is_kg_mode(&self) -> bool {
         self.load_mode == "kg"
     }
+
+    pub fn has_exercise_guide(&self) -> bool {
+        self.selected_form_cue.is_some() || self.selected_guide_url.is_some()
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct SetPreviewView {
     pub is_machine: bool,
+    pub is_isometric: bool,
     pub load_mult_fmt: String,
     pub machine_missing_msg: Option<String>,
     pub eff_reps_fmt: String,
@@ -393,6 +409,15 @@ fn resolve_log_form_defaults(
     )
 }
 
+fn to_option_view(ex: &ExerciseConfig) -> ExerciseOptionView {
+    ExerciseOptionView {
+        name: ex.name.clone(),
+        is_isometric: ex.is_isometric,
+        form_cue: ex.form_cue.clone().unwrap_or_default(),
+        guide_url: ex.guide_url.clone().unwrap_or_default(),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_log_form_view(
     active_athletes: Vec<AthleteRow>,
@@ -409,7 +434,10 @@ fn build_log_form_view(
     target_date: String,
     scoring: &ScoringConfig,
 ) -> LogFormView {
-    let is_hang = selected_exercise == "Hang (sec)";
+    let selected_ex = scoring.find_exercise(&selected_exercise);
+    let is_isometric = selected_ex.map(|e| e.is_isometric).unwrap_or(false);
+    let selected_form_cue = selected_ex.and_then(|e| e.form_cue.clone());
+    let selected_guide_url = selected_ex.and_then(|e| e.guide_url.clone());
     let is_machine = scoring.is_machine_exercise(&selected_exercise);
     let pct_clean = added_load_pct.max(0.0);
     let bodyweight_kg = if is_own_athlete {
@@ -490,7 +518,9 @@ fn build_log_form_view(
         can_select_any_athlete,
         is_own_athlete,
         selected_exercise,
-        is_hang,
+        is_isometric,
+        selected_form_cue,
+        selected_guide_url,
         is_machine,
         sets,
         reps,
@@ -504,19 +534,24 @@ fn build_log_form_view(
         load_computed_label,
         selected_modifiers,
         core_exercises: scoring
-            .active_core_exercises()
+            .active_non_isometric_core_exercises()
             .into_iter()
-            .map(|e| e.name.clone())
+            .map(to_option_view)
             .collect(),
         variation_exercises: scoring
-            .active_variation_exercises()
+            .active_non_isometric_variation_exercises()
             .into_iter()
-            .map(|e| e.name.clone())
+            .map(to_option_view)
+            .collect(),
+        isometric_exercises: scoring
+            .active_isometric_exercises()
+            .into_iter()
+            .map(to_option_view)
             .collect(),
         machine_exercises: scoring
             .active_machine_exercises()
             .into_iter()
-            .map(|e| e.name.clone())
+            .map(to_option_view)
             .collect(),
         modifiers: scoring
             .active_modifiers()
@@ -554,6 +589,7 @@ async fn build_set_preview(
     scoring: &ScoringConfig,
 ) -> Result<SetPreviewView> {
     let is_machine = scoring.is_machine_exercise(exercise);
+    let is_isometric = scoring.is_isometric_exercise(exercise);
     let machine_missing_msg = if is_machine {
         if missing_bodyweight {
             Some("Enter bodyweight (kg)".to_string())
@@ -670,7 +706,7 @@ async fn build_set_preview(
                 athlete_name: name,
                 target_rank: rank,
                 reps: reps_needed,
-                is_hang: exercise == "Hang (sec)",
+                is_isometric,
             })
         })
     } else {
@@ -699,7 +735,7 @@ async fn build_set_preview(
         None
     };
 
-    let reps_unit = if exercise == "Hang (sec)" { "s" } else { "" };
+    let reps_unit = if is_isometric { "s" } else { "" };
     let qty_prefix = if sets > 1 {
         format!("{sets} × {}{reps_unit}", fmt_rounded(reps))
     } else {
@@ -713,6 +749,7 @@ async fn build_set_preview(
 
     Ok(SetPreviewView {
         is_machine,
+        is_isometric,
         load_mult_fmt,
         machine_missing_msg,
         eff_reps_fmt: fmt_rounded(eff_reps * (sets as f64)),
@@ -1954,7 +1991,35 @@ mod tests {
             "2026-12-17".to_string(),
             &scoring,
         );
-        assert!(form.is_hang);
+        assert!(form.is_isometric);
+        assert!(!form.has_exercise_guide());
+        assert!(!form.core_exercises.iter().any(|e| e.name == "Hang (sec)"));
+        assert!(!form
+            .variation_exercises
+            .iter()
+            .any(|e| e.name == "L-sit (sec)"));
+        let iso_names: Vec<&str> = form
+            .isometric_exercises
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
+        for expected_iso in [
+            "Hang (sec)",
+            "Hollow Body Hold (sec)",
+            "L-sit (sec)",
+            "Horse Stance (sec)",
+            "Single-Leg Bridge Hold (sec)",
+            "Handstand Hold (sec)",
+            "Copenhagen Plank (sec)",
+            "Front Lever - Tuck (sec)",
+            "Front Lever - Straddle (sec)",
+            "Front Lever - Full (sec)",
+        ] {
+            assert!(
+                iso_names.contains(&expected_iso),
+                "missing isometric option {expected_iso}"
+            );
+        }
         assert!(form.has_mod("rings"));
         assert!(!form.has_mod("Explosive"));
         assert!(form.is_kg_mode());
@@ -1963,6 +2028,45 @@ mod tests {
         assert_eq!(form.bodyweight_kg_fmt, "80");
         assert_eq!(form.load_badge_label, "Load: +200 kg (250%)");
         assert_eq!(form.load_computed_label, "= +250% BW");
+
+        // Selecting Horse Stance (sec) flags isometric mode and exposes its form cue guide
+        let horse_form = build_log_form_view(
+            vec![],
+            1,
+            false,
+            true,
+            "Horse Stance (sec)".to_string(),
+            1,
+            "45".to_string(),
+            0.0,
+            Some(&prefs),
+            vec!["Standard".to_string()],
+            "2026-12-17".to_string(),
+            "2026-12-17".to_string(),
+            &scoring,
+        );
+        assert!(horse_form.is_isometric);
+        assert!(horse_form.has_exercise_guide());
+        assert!(horse_form.selected_form_cue.is_some());
+
+        // Selecting Push-ups is non-isometric and has no guide box by default
+        let pushup_form = build_log_form_view(
+            vec![],
+            1,
+            false,
+            true,
+            "Push-ups".to_string(),
+            1,
+            "20".to_string(),
+            0.0,
+            Some(&prefs),
+            vec!["Standard".to_string()],
+            "2026-12-17".to_string(),
+            "2026-12-17".to_string(),
+            &scoring,
+        );
+        assert!(!pushup_form.is_isometric);
+        assert!(!pushup_form.has_exercise_guide());
 
         // Organizer logging for someone else never sees saved bodyweight
         let other_form = build_log_form_view(

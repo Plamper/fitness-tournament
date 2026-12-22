@@ -301,8 +301,10 @@ fn weekday_name(d: NaiveDate) -> &'static str {
     }
 }
 
-fn is_hang_exercise(name: &str) -> bool {
-    name.eq_ignore_ascii_case("Hang (sec)") || name.to_ascii_lowercase().contains("hang (sec)")
+fn is_timed_exercise(scoring: &ScoringConfig, name: &str) -> bool {
+    scoring.is_isometric_exercise(name)
+        || name.eq_ignore_ascii_case("Hang (sec)")
+        || name.to_ascii_lowercase().ends_with("(sec)")
 }
 
 fn build_period_buckets(
@@ -1518,7 +1520,7 @@ pub fn compute_wrapped_data(
             match log.entry_type.as_str() {
                 "exercise" => {
                     total_sets += 1;
-                    if is_hang_exercise(&log.item_name) {
+                    if is_timed_exercise(scoring, &log.item_name) {
                         total_hang_secs += log.reps.max(0.0);
                     } else {
                         total_reps += log.reps.max(0.0);
@@ -1609,7 +1611,7 @@ pub fn compute_wrapped_data(
             .into_iter()
             .take(5)
             .map(|(name, sets, reps, pts)| TopExerciseStat {
-                is_hang: is_hang_exercise(&name),
+                is_hang: is_timed_exercise(scoring, &name),
                 name,
                 sets,
                 total_reps: reps,
@@ -1681,7 +1683,7 @@ pub fn compute_wrapped_data(
                         "quest" => format!("Quest · {} pts", fmt_rounded(item_pts)),
                         "challenge" => format!("Challenge · {} pts", fmt_rounded(item_pts)),
                         _ => {
-                            if is_hang_exercise(&name) {
+                            if is_timed_exercise(scoring, &name) {
                                 format!("{count} sets · {}s", fmt_rounded(reps))
                             } else {
                                 format!("{count} sets · {} reps", fmt_rounded(reps))
@@ -3224,5 +3226,16 @@ mod tests {
         );
         assert_eq!(seb.goals_met, 1);
         assert_eq!(seb.wins, 1);
+    }
+
+    #[test]
+    fn test_is_timed_exercise_recognizes_isometrics_and_sec_suffix() {
+        let scoring = ScoringConfig::default();
+        assert!(is_timed_exercise(&scoring, "Hang (sec)"));
+        assert!(is_timed_exercise(&scoring, "Horse Stance (sec)"));
+        assert!(is_timed_exercise(&scoring, "Front Lever - Full (sec)"));
+        assert!(is_timed_exercise(&scoring, "Custom Hold (SEC)"));
+        assert!(!is_timed_exercise(&scoring, "Push-ups"));
+        assert!(!is_timed_exercise(&scoring, "Pistol Squat"));
     }
 }

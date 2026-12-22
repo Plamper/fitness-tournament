@@ -147,6 +147,7 @@ struct WrappedStoryTemplate {
     // Slide 6: Strength glow-up
     pr_count: usize,
     imp_exercise: String,
+    imp_is_timed: bool,
     imp_start_fmt: String,
     imp_end_fmt: String,
     imp_delta_fmt: String,
@@ -429,6 +430,7 @@ pub async fn get_wrapped_edition(
     let (
         has_improvement,
         imp_exercise,
+        imp_is_timed,
         imp_start_fmt,
         imp_end_fmt,
         imp_delta_fmt,
@@ -438,6 +440,8 @@ pub async fn get_wrapped_edition(
         Some(imp) => (
             true,
             imp.exercise.clone(),
+            imp.exercise.eq_ignore_ascii_case("Hang (sec)")
+                || imp.exercise.to_ascii_lowercase().ends_with("(sec)"),
             fmt_num(imp.start_max),
             fmt_num(imp.end_max),
             fmt_num(imp.delta),
@@ -447,6 +451,7 @@ pub async fn get_wrapped_edition(
         None => (
             false,
             String::new(),
+            false,
             String::new(),
             String::new(),
             String::new(),
@@ -580,6 +585,7 @@ pub async fn get_wrapped_edition(
 
         pr_count: athlete.pr_count,
         imp_exercise,
+        imp_is_timed,
         imp_start_fmt,
         imp_end_fmt,
         imp_delta_fmt,

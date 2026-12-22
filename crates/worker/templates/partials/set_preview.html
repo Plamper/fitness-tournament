@@ -34,9 +34,9 @@
       {% if preview.proj_goal_met && !preview.already_goal_met %}<span class="badge badge-ok">hits {{ preview.daily_goal_fmt }}!</span>{% endif %}
       {% if preview.is_retroactive_date %}<span class="badge badge-accent">retroactive · no day win</span>{% endif %}
       {% match preview.reps_to_goal %}
-        {% when Some with (r) %} · Need <strong>{{ r }}</strong> reps{% when None %}{% endmatch %}
+        {% when Some with (r) %} · Need <strong>{{ r }}</strong> {% if preview.is_isometric %}s{% else %}reps{% endif %}{% when None %}{% endmatch %}
       {% match preview.pass_target %}
-        {% when Some with (pt) %} · Need <strong>{{ pt.reps }}</strong> {% if pt.is_hang %}s{% else %}reps{% endif %} to pass <strong>{{ pt.athlete_name }}</strong> (#{{ pt.target_rank }}){% when None %}{% endmatch %}
+        {% when Some with (pt) %} · Need <strong>{{ pt.reps }}</strong> {% if pt.is_isometric %}s{% else %}reps{% endif %} to pass <strong>{{ pt.athlete_name }}</strong> (#{{ pt.target_rank }}){% when None %}{% endmatch %}
     </span>
     {% match preview.bonus_threshold %}
       {% when Some with (t) %}<span class="preview-hint">Bonus ≥ <strong>{{ t }}</strong></span>{% when None %}{% endmatch %}

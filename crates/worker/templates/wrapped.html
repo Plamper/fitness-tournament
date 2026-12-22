@@ -134,7 +134,7 @@
               {% if has_hang %}
               <div class="wr-stat-box">
                 <span class="wr-stat-val">{{ total_hang_fmt }}</span>
-                <span class="wr-stat-lbl">Dead Hang Time</span>
+                <span class="wr-stat-lbl">Isometric Hold Time</span>
               </div>
               {% endif %}
             </div>
@@ -272,7 +272,7 @@
               </div>
               <div class="wr-stat-box">
                 <span class="wr-stat-val wr-val-ok">+{{ imp_delta_fmt }}</span>
-                <span class="wr-stat-lbl">{% if imp_exercise == "Hang (sec)" %}Sec{% else %}Reps{% endif %} Max Gain</span>
+                <span class="wr-stat-lbl">{% if imp_is_timed %}Sec{% else %}Reps{% endif %} Max Gain</span>
               </div>
             </div>
             <div class="wr-chart-card wr-anim" style="--d: 300ms">

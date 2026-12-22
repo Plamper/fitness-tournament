@@ -1626,9 +1626,21 @@ details.collapsible > summary {
 
 .scoring-table input[type="text"],
 .scoring-table input[type="number"],
+.scoring-table input[type="url"],
 .scoring-table select {
   padding: 0.32rem 0.45rem;
   font-size: 0.82rem;
+}
+
+.admin-guide-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 190px;
+}
+
+.admin-guide-stack input {
+  width: 100%;
 }
 
 .cat-checks {
@@ -2002,6 +2014,42 @@ label {
   font-weight: 500;
   color: var(--accent);
   margin-right: auto;
+}
+
+.exercise-guide-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.55rem;
+  margin-top: 0.35rem;
+  padding: 0.35rem 0.55rem;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(24, 22, 22, 0.72);
+  font-family: var(--font-ui);
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+
+.exercise-guide-box[hidden],
+.exercise-guide-cue[hidden],
+.exercise-guide-link[hidden] {
+  display: none;
+}
+
+.exercise-guide-cue {
+  color: var(--fg-muted);
+}
+
+.exercise-guide-link {
+  color: var(--accent);
+  white-space: nowrap;
+  text-decoration: none;
+  border-bottom: 1px solid rgba(196, 178, 138, 0.35);
+}
+
+.exercise-guide-link:hover {
+  border-bottom-color: var(--accent);
 }
 
 .load-toggle-pill.is-active {
