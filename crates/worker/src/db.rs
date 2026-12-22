@@ -126,6 +126,7 @@ pub struct NavDailyStatus {
     pub goal_pct: f64,
     pub goal_met: bool,
     pub live_streak: i64,
+    pub today_berlin: String,
 }
 
 #[derive(Debug, Clone)]
@@ -173,6 +174,7 @@ impl NavDailyStatus {
             goal_pct,
             goal_met,
             live_streak,
+            today_berlin: today_berlin(),
         }
     }
 
@@ -934,8 +936,24 @@ pub async fn build_dashboard_data(
             .or_insert(0.0) += val;
     }
 
+    let sender_goal_met = my_athlete_id
+        .and_then(|id| goal_met_by_id.get(&id).copied())
+        .unwrap_or(false);
     let nudge_window = is_today && crate::push::is_peer_nudge_window(Utc::now());
-    let (nudged_targets, push_athletes) = if nudge_window {
+    let eligible_target_ids: Vec<i64> = if nudge_window {
+        display_athletes
+            .iter()
+            .filter(|a| {
+                let pts = points_by_id.get(&a.id).copied().unwrap_or(0.0);
+                let (goal_met, _) = compute_live_streak(&scoring.settings, a.current_streak, pts);
+                Some(a.id) != my_athlete_id && !goal_met && a.current_streak > 0
+            })
+            .map(|a| a.id)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let (nudged_targets, push_athletes) = if nudge_window && !eligible_target_ids.is_empty() {
         #[derive(Deserialize)]
         struct TargetRow {
             target_athlete_id: i64,
@@ -950,17 +968,39 @@ pub async fn build_dashboard_data(
             .all()
             .await?
             .results::<TargetRow>()?;
-        let push_rows = db
-            .prepare("SELECT DISTINCT athlete_id FROM push_subscriptions")
-            .all()
-            .await?
-            .results::<AthleteIdRow>()?;
         let nudged: std::collections::HashSet<i64> = nudged_rows
             .into_iter()
             .map(|r| r.target_athlete_id)
             .collect();
+        let un_nudged_target_ids: Vec<i64> = eligible_target_ids
+            .iter()
+            .copied()
+            .filter(|id| !nudged.contains(id))
+            .collect();
         let has_push: std::collections::HashSet<i64> =
-            push_rows.into_iter().map(|r| r.athlete_id).collect();
+            if my_athlete_id.is_some() && sender_goal_met && !un_nudged_target_ids.is_empty() {
+                let placeholders: Vec<String> = (1..=un_nudged_target_ids.len())
+                    .map(|i| format!("?{i}"))
+                    .collect();
+                let sql = format!(
+                    "SELECT DISTINCT athlete_id FROM push_subscriptions WHERE athlete_id IN ({})",
+                    placeholders.join(", ")
+                );
+                let params: Vec<JsValue> = un_nudged_target_ids
+                    .iter()
+                    .map(|&id| JsValue::from_f64(id as f64))
+                    .collect();
+                db.prepare(&sql)
+                    .bind(&params)?
+                    .all()
+                    .await?
+                    .results::<AthleteIdRow>()?
+                    .into_iter()
+                    .map(|r| r.athlete_id)
+                    .collect()
+            } else {
+                std::collections::HashSet::new()
+            };
         (nudged, has_push)
     } else {
         (
@@ -968,9 +1008,6 @@ pub async fn build_dashboard_data(
             std::collections::HashSet::new(),
         )
     };
-    let sender_goal_met = my_athlete_id
-        .and_then(|id| goal_met_by_id.get(&id).copied())
-        .unwrap_or(false);
 
     // Live streaks map
     let mut live_streak_by_id: HashMap<i64, i64> = HashMap::new();

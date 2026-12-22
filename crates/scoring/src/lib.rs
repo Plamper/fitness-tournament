@@ -1004,14 +1004,19 @@ pub fn compute_machine_set_points(
 }
 
 /// Compute Effective Reps for a single logged set (port of `Logs!G`).
-pub fn compute_effective_reps(
+struct EffectiveRepsParams {
+    variation_scaler: f64,
+    total_mod: f64,
+    scaled_max: f64,
+}
+
+fn precompute_effective_reps_params(
     config: &ScoringConfig,
     exercise: &str,
-    reps: f64,
     modifiers: &[String],
     added_load_pct_bw: f64,
     athlete_base_max: Option<f64>,
-) -> (f64, f64, f64, f64, f64, bool) {
+) -> (EffectiveRepsParams, f64, f64) {
     let (_, variation_scaler) = resolve_exercise_spec(config, exercise);
     let active_mods: Vec<&str> = modifiers
         .iter()
@@ -1048,26 +1053,61 @@ pub fn compute_effective_reps(
         0.0
     };
 
-    let high_rep_bonus_applied = reps >= config.settings.high_rep_min_reps
-        && scaled_max > 0.0
-        && reps >= config.settings.high_rep_min_max_ratio * scaled_max;
+    (
+        EffectiveRepsParams {
+            variation_scaler,
+            total_mod,
+            scaled_max,
+        },
+        mod_mult,
+        load_scaler,
+    )
+}
+
+fn effective_reps_from_params(
+    settings: &ScoringSettings,
+    params: &EffectiveRepsParams,
+    reps: f64,
+) -> (f64, bool) {
+    let high_rep_bonus_applied = reps >= settings.high_rep_min_reps
+        && params.scaled_max > 0.0
+        && reps >= settings.high_rep_min_max_ratio * params.scaled_max;
 
     let base_calc = if high_rep_bonus_applied {
-        let bonus_pct = ((reps / scaled_max) * config.settings.high_rep_slope
-            - config.settings.high_rep_offset)
+        let bonus_pct = ((reps / params.scaled_max) * settings.high_rep_slope
+            - settings.high_rep_offset)
             .max(0.0);
         reps * (1.0 + bonus_pct)
     } else {
         reps
     };
 
-    let effective_reps = base_calc * total_mod;
+    (base_calc * params.total_mod, high_rep_bonus_applied)
+}
+
+pub fn compute_effective_reps(
+    config: &ScoringConfig,
+    exercise: &str,
+    reps: f64,
+    modifiers: &[String],
+    added_load_pct_bw: f64,
+    athlete_base_max: Option<f64>,
+) -> (f64, f64, f64, f64, f64, bool) {
+    let (params, mod_mult, load_scaler) = precompute_effective_reps_params(
+        config,
+        exercise,
+        modifiers,
+        added_load_pct_bw,
+        athlete_base_max,
+    );
+    let (effective_reps, high_rep_bonus_applied) =
+        effective_reps_from_params(&config.settings, &params, reps);
     (
         effective_reps,
-        variation_scaler,
+        params.variation_scaler,
         mod_mult,
         load_scaler,
-        scaled_max,
+        params.scaled_max,
         high_rep_bonus_applied,
     )
 }
@@ -1279,23 +1319,51 @@ pub fn reps_needed_for_points(
     if target_points <= 0.0 {
         return Some(0);
     }
-    let max_reps = if config.is_machine_exercise(exercise) {
-        (config.settings.machine_rep_tier2_max.ceil() as u32).max(1)
-    } else {
-        2000
-    };
-    for r in 1..=max_reps {
-        let b = score_set(
-            config,
-            athlete_id,
-            exercise,
-            r as f64,
-            modifiers,
-            added_load_pct_bw,
-            athletes,
-        );
-        let pts = b.points?;
-        if pts >= target_points {
+    if config.is_machine_exercise(exercise) {
+        let max_reps = (config.settings.machine_rep_tier2_max.ceil() as u32).max(1);
+        let anchor_ps = machine_anchor_personal_scaler(config, athlete_id, exercise, athletes);
+        for r in 1..=max_reps {
+            let (pts, _) = compute_machine_set_points(
+                &config.settings,
+                r as f64,
+                added_load_pct_bw,
+                anchor_ps,
+            );
+            if pts >= target_points {
+                return Some(r);
+            }
+        }
+        return None;
+    }
+
+    let base_points_map = compute_base_points(config, athletes);
+    let scalers_map = compute_personal_scalers(config, athletes);
+    let base_points = *base_points_map.get(exercise).unwrap_or(&0.0);
+    let personal_scaler = scalers_map
+        .get(&(athlete_id, exercise.to_string()))
+        .copied()
+        .flatten()?;
+    let pts_per_eff = base_points * personal_scaler;
+    if pts_per_eff <= 0.0 {
+        return None;
+    }
+
+    let (base_exercise, _) = resolve_exercise_spec(config, exercise);
+    let athlete_base_max = athletes
+        .iter()
+        .find(|a| a.athlete_id == athlete_id)
+        .and_then(|a| a.maxes.get(base_exercise).copied().flatten());
+    let (params, _, _) = precompute_effective_reps_params(
+        config,
+        exercise,
+        modifiers,
+        added_load_pct_bw,
+        athlete_base_max,
+    );
+
+    for r in 1..=2000_u32 {
+        let (eff, _) = effective_reps_from_params(&config.settings, &params, r as f64);
+        if eff * pts_per_eff >= target_points {
             return Some(r);
         }
     }
@@ -2199,5 +2267,27 @@ mod tests {
             exercise_categories(&cfg, "Machine Core"),
             vec![MovementCategory::Core]
         );
+    }
+
+    #[test]
+    fn test_reps_needed_for_points_matches_score_set() {
+        let cfg = ScoringConfig::default();
+        let athletes = fixture_athletes();
+        for (ex, mods, load, target) in [
+            ("Push-ups", vec![], 0.0, 500.0),
+            ("Calf Raises", vec![], 0.0, 4500.0),
+            ("Push-ups", vec!["Unilateral".to_string()], 0.2, 500.0),
+            ("Hang (sec)", vec![], 0.0, 4500.0),
+            ("Machine Push", vec![], 0.75, 25.0),
+        ] {
+            let expected = (1..=2000_u32).find(|&r| {
+                score_set(&cfg, 1, ex, r as f64, &mods, load, &athletes)
+                    .points
+                    .map(|p| p >= target)
+                    .unwrap_or(false)
+            });
+            let actual = reps_needed_for_points(&cfg, 1, ex, &mods, load, target, &athletes);
+            assert_eq!(actual, expected, "mismatch for {ex} target={target}");
+        }
     }
 }

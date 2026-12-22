@@ -209,7 +209,9 @@ async fn render_admin(
     let raw_rollovers = db
         .prepare(
             "SELECT tournament_date, winner_athlete_ids, winner_points, processed_at, win_processed_at, streak_processed_at \
-             FROM daily_rollovers ORDER BY tournament_date DESC LIMIT 20",
+             FROM daily_rollovers \
+             WHERE (win_processed_at IS NOT NULL OR streak_processed_at IS NOT NULL) \
+             ORDER BY tournament_date DESC LIMIT 20",
         )
         .all()
         .await?
@@ -1745,7 +1747,7 @@ pub async fn get_export_json(db: &D1Database, user: &AuthUser) -> Result<Respons
         .await?
         .results::<QuestRow>()?;
     let rollovers = db
-        .prepare("SELECT tournament_date, winner_athlete_ids, winner_points, processed_at, win_processed_at, streak_processed_at FROM daily_rollovers ORDER BY tournament_date DESC")
+        .prepare("SELECT tournament_date, winner_athlete_ids, winner_points, processed_at, win_processed_at, streak_processed_at FROM daily_rollovers WHERE (win_processed_at IS NOT NULL OR streak_processed_at IS NOT NULL) ORDER BY tournament_date DESC")
         .all()
         .await?
         .results::<RolloverRow>()?;

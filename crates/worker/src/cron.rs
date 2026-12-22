@@ -423,6 +423,8 @@ pub async fn run_daily_win_for_date(
              ON CONFLICT(tournament_date) DO UPDATE SET \
                winner_athlete_ids = excluded.winner_athlete_ids, \
                winner_points = excluded.winner_points, \
+               scores_snapshot_json = CASE WHEN daily_rollovers.streak_processed_at IS NULL THEN excluded.scores_snapshot_json ELSE daily_rollovers.scores_snapshot_json END, \
+               processed_at = CASE WHEN daily_rollovers.streak_processed_at IS NULL THEN excluded.processed_at ELSE daily_rollovers.processed_at END, \
                win_processed_at = excluded.win_processed_at, \
                win_scores_snapshot_json = excluded.win_scores_snapshot_json",
         )
@@ -733,6 +735,20 @@ fn most_logged_calisthenics_exercise_for_athlete(
         .map(|(name, _)| name.to_string())
 }
 
+async fn mark_sniper_processed(db: &D1Database, tournament_date: &str) -> Result<()> {
+    let processed_at = now_utc_iso();
+    db.prepare(
+        "INSERT INTO daily_rollovers \
+         (tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json, processed_at, win_processed_at, streak_processed_at, win_scores_snapshot_json, sniper_processed_at) \
+         VALUES (?1, '[]', 0, '{\"sniper_only\":true}', ?2, NULL, NULL, NULL, ?2) \
+         ON CONFLICT(tournament_date) DO UPDATE SET sniper_processed_at = excluded.sniper_processed_at",
+    )
+    .bind(&[JsValue::from_str(tournament_date), JsValue::from_str(&processed_at)])?
+    .run()
+    .await?;
+    Ok(())
+}
+
 /// Dispatch the 21:05 Berlin pre-cutoff sniper push to #2 and #3 trailing #1 by `<= 500` pts.
 /// Reuses the existing hourly `"5 * * * *"` cron trigger and writes `sniper_processed_at`
 /// once per day for DST/retry idempotency.
@@ -752,17 +768,6 @@ pub async fn run_scheduled_sniper_push(env: &Env, db: &D1Database) -> Result<usi
         }
     }
 
-    let processed_at = now_utc_iso();
-    db.prepare(
-        "INSERT INTO daily_rollovers \
-         (tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json, processed_at, win_processed_at, streak_processed_at, win_scores_snapshot_json, sniper_processed_at) \
-         VALUES (?1, '[]', 0, '{\"sniper_only\":true}', ?2, NULL, NULL, NULL, ?2) \
-         ON CONFLICT(tournament_date) DO UPDATE SET sniper_processed_at = excluded.sniper_processed_at",
-    )
-    .bind(&[JsValue::from_str(&today), JsValue::from_str(&processed_at)])?
-    .run()
-    .await?;
-
     let scoring = load_scoring_config(db).await?;
     let active_athletes = list_athletes(db, true).await?;
     let athlete_maxes = get_athlete_maxes(db, &active_athletes, &scoring).await?;
@@ -773,6 +778,7 @@ pub async fn run_scheduled_sniper_push(env: &Env, db: &D1Database) -> Result<usi
 
     let targets = detect_sniper_targets(&win_points_by_id, SNIPER_MAX_GAP_POINTS);
     if targets.is_empty() {
+        mark_sniper_processed(db, &today).await?;
         worker::console_log!("Sniper push check for {}: no targets within 500 pts", today);
         return Ok(0);
     }
@@ -790,6 +796,7 @@ pub async fn run_scheduled_sniper_push(env: &Env, db: &D1Database) -> Result<usi
     let target_ids: Vec<i64> = targets.iter().map(|t| t.athlete_id).collect();
     let subs = list_subscriptions_for_athletes(db, &target_ids).await?;
     if subs.is_empty() {
+        mark_sniper_processed(db, &today).await?;
         return Ok(0);
     }
 
@@ -845,6 +852,7 @@ pub async fn run_scheduled_sniper_push(env: &Env, db: &D1Database) -> Result<usi
         })
         .collect();
 
+    mark_sniper_processed(db, &today).await?;
     let queued = enqueue_push_jobs(env, jobs).await?;
     worker::console_log!(
         "Sniper push dispatched for {}: targets={}, push_queued={}",
