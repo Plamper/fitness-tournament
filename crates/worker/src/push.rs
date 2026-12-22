@@ -2,6 +2,8 @@ use crate::auth::env_str;
 use crate::db::{fmt_rounded, now_utc_iso, opt_str_js};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
+use chrono::{DateTime, Timelike, Utc};
+use chrono_tz::Europe::Berlin;
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -16,6 +18,10 @@ type HmacSha256 = Hmac<Sha256>;
 pub const PUSH_QUEUE_BINDING: &str = "PUSH_QUEUE";
 const MAX_QUEUE_BATCH_SIZE: usize = 100;
 const OVERTAKE_NOTIFICATION_TTL_SECS: u32 = 3 * 3600;
+pub const SNIPER_MAX_GAP_POINTS: f64 = 500.0;
+pub const SNIPER_NOTIFICATION_TTL_SECS: u32 = 30 * 60;
+pub const PEER_NUDGE_START_HOUR_BERLIN: u32 = 15;
+pub const PEER_NUDGE_NOTIFICATION_TTL_SECS: u32 = 4 * 3600;
 const SCORE_EPS: f64 = 1e-6;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 const RECORD_SIZE: u32 = 4096;
@@ -637,6 +643,181 @@ pub fn build_wrapped_launch_copy(title: &str, slug: &str, is_test: bool) -> Noti
         tag: format!("ft-wrapped-{slug}"),
         urgency: "normal",
         badge: None,
+    }
+}
+
+const SNIPER_TEMPLATES: &[(&str, &str)] = &[
+    (
+        "25 min to snatch #1!",
+        "You're #{rank}, only {gap} pts behind {leader}{hint}. Win locks at 21:30.",
+    ),
+    (
+        "Final sprint: {gap} pts to #1",
+        "You're in #{rank} behind {leader}{hint}. 21:30 cutoff is right around the corner.",
+    ),
+    (
+        "Crown in reach before 21:30!",
+        "{leader} leads you by {gap} pts (#{rank}){hint}. Go take it!",
+    ),
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SniperTarget {
+    pub athlete_id: i64,
+    pub rank: usize,
+    pub your_points: f64,
+    pub leader_points: f64,
+    pub gap_points: f64,
+}
+
+/// Pure detector for ranks #2 and #3 trailing #1 by at most `max_gap` points.
+pub fn detect_sniper_targets(points_by_id: &HashMap<i64, f64>, max_gap: f64) -> Vec<SniperTarget> {
+    let mut ranked: Vec<(i64, f64)> = points_by_id
+        .iter()
+        .filter_map(|(&id, &pts)| (pts > SCORE_EPS).then_some((id, pts)))
+        .collect();
+    if ranked.len() < 2 {
+        return vec![];
+    }
+    ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+    let leader_points = ranked[0].1;
+    let mut targets = Vec::new();
+    for (idx, (athlete_id, your_points)) in ranked.iter().enumerate() {
+        let gap_points = leader_points - *your_points;
+        if gap_points <= SCORE_EPS {
+            continue;
+        }
+        if gap_points <= max_gap + SCORE_EPS {
+            targets.push(SniperTarget {
+                athlete_id: *athlete_id,
+                rank: idx + 1,
+                your_points: *your_points,
+                leader_points,
+                gap_points,
+            });
+            if targets.len() >= 2 {
+                break;
+            }
+        }
+    }
+    targets
+}
+
+pub fn build_sniper_copy(
+    tournament_date: &str,
+    target: &SniperTarget,
+    leader_name: &str,
+    goal_met: bool,
+    rep_hint: Option<(&str, u32)>,
+) -> NotificationCopy {
+    let gap = fmt_rounded(target.gap_points.max(1.0));
+    let hint = match rep_hint {
+        Some((ex, reps)) if reps > 0 => format!(" (~{reps} {ex})"),
+        _ => String::new(),
+    };
+    let idx = variant_index(
+        tournament_date,
+        target.athlete_id,
+        17,
+        SNIPER_TEMPLATES.len(),
+    );
+    let (title_tpl, body_tpl) = SNIPER_TEMPLATES[idx];
+    let fill = |tpl: &str| {
+        tpl.replace("{rank}", &target.rank.to_string())
+            .replace("{gap}", &gap)
+            .replace("{leader}", leader_name)
+            .replace("{hint}", &hint)
+    };
+    NotificationCopy {
+        title: fill(title_tpl),
+        body: fill(body_tpl),
+        url: "/".to_string(),
+        tag: format!("ft-sniper-{tournament_date}-{}", target.athlete_id),
+        urgency: "high",
+        badge: Some(if goal_met { 0 } else { 1 }),
+    }
+}
+
+pub fn is_peer_nudge_window(now_utc: DateTime<Utc>) -> bool {
+    now_utc.with_timezone(&Berlin).hour() >= PEER_NUDGE_START_HOUR_BERLIN
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeerNudgeState {
+    Hidden,
+    Ready,
+    AlreadyNudged,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn compute_peer_nudge_state(
+    is_today: bool,
+    is_window: bool,
+    sender_id: Option<i64>,
+    sender_goal_met: bool,
+    target_id: i64,
+    target_goal_met: bool,
+    target_streak: i64,
+    target_has_push: bool,
+    already_nudged: bool,
+) -> PeerNudgeState {
+    if !is_today
+        || !is_window
+        || target_goal_met
+        || target_streak <= 0
+        || sender_id == Some(target_id)
+    {
+        return PeerNudgeState::Hidden;
+    }
+    if already_nudged {
+        return PeerNudgeState::AlreadyNudged;
+    }
+    if sender_id.is_some() && sender_goal_met && target_has_push {
+        PeerNudgeState::Ready
+    } else {
+        PeerNudgeState::Hidden
+    }
+}
+
+const PEER_NUDGE_TEMPLATES: &[(&str, &str)] = &[
+    (
+        "{sender} nudged you!",
+        "Your {streak}-day streak needs {rem} more pts before midnight.",
+    ),
+    (
+        "Poke from {sender}: save your streak",
+        "Don't break a {streak}-day run — {rem} pts to go today.",
+    ),
+    (
+        "{sender} is calling you out",
+        "{rem} pts left before 00:00 to keep your {streak}-day streak alive.",
+    ),
+];
+
+pub fn build_peer_nudge_copy(
+    tournament_date: &str,
+    sender_name: &str,
+    target_id: i64,
+    target_points: f64,
+    daily_goal: f64,
+    target_streak: i64,
+) -> NotificationCopy {
+    let rem = fmt_rounded((daily_goal - target_points).max(1.0));
+    let idx = variant_index(tournament_date, target_id, 29, PEER_NUDGE_TEMPLATES.len());
+    let (title_tpl, body_tpl) = PEER_NUDGE_TEMPLATES[idx];
+    let fill = |tpl: &str| {
+        tpl.replace("{sender}", sender_name)
+            .replace("{streak}", &target_streak.to_string())
+            .replace("{rem}", &rem)
+    };
+    NotificationCopy {
+        title: fill(title_tpl),
+        body: fill(body_tpl),
+        url: "/".to_string(),
+        tag: format!("ft-nudge-{tournament_date}-{target_id}"),
+        urgency: "high",
+        badge: Some(1),
     }
 }
 
@@ -1451,5 +1632,139 @@ mod tests {
         }"#;
         let parsed: PushJob = serde_json::from_str(legacy_json).expect("legacy PushJob");
         assert_eq!(parsed.badge, None);
+    }
+
+    #[test]
+    fn test_detect_sniper_targets() {
+        assert!(detect_sniper_targets(&HashMap::new(), SNIPER_MAX_GAP_POINTS).is_empty());
+
+        let mut pts = HashMap::new();
+        pts.insert(1, 1000.0);
+        assert!(detect_sniper_targets(&pts, SNIPER_MAX_GAP_POINTS).is_empty());
+
+        pts.insert(2, 750.0); // rank 2, gap 250 -> included
+        pts.insert(3, 500.0); // rank 3, gap 500 -> included (boundary)
+        pts.insert(4, 499.0); // rank 4 -> excluded
+        let targets = detect_sniper_targets(&pts, SNIPER_MAX_GAP_POINTS);
+        assert_eq!(targets.len(), 2);
+        assert_eq!(targets[0].athlete_id, 2);
+        assert_eq!(targets[0].rank, 2);
+        assert!((targets[0].gap_points - 250.0).abs() < 1e-6);
+        assert_eq!(targets[1].athlete_id, 3);
+        assert_eq!(targets[1].rank, 3);
+        assert!((targets[1].gap_points - 500.0).abs() < 1e-6);
+
+        // Over 500 gap excluded
+        pts.insert(3, 499.0);
+        let targets_narrow = detect_sniper_targets(&pts, SNIPER_MAX_GAP_POINTS);
+        assert_eq!(targets_narrow.len(), 1);
+        assert_eq!(targets_narrow[0].athlete_id, 2);
+
+        // Tied at #1 is not trailing #1
+        pts.insert(2, 1000.0);
+        assert!(detect_sniper_targets(&pts, SNIPER_MAX_GAP_POINTS).is_empty());
+
+        // 3-way tie at #1 still selects the first trailing contender with 1-based rank.
+        let mut tied_top = HashMap::new();
+        tied_top.insert(1, 1000.0);
+        tied_top.insert(2, 1000.0);
+        tied_top.insert(3, 1000.0);
+        tied_top.insert(4, 950.0);
+        let tied_targets = detect_sniper_targets(&tied_top, SNIPER_MAX_GAP_POINTS);
+        assert_eq!(tied_targets.len(), 1);
+        assert_eq!(tied_targets[0].athlete_id, 4);
+        assert_eq!(tied_targets[0].rank, 4);
+        assert!((tied_targets[0].gap_points - 50.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_build_sniper_copy() {
+        let target = SniperTarget {
+            athlete_id: 2,
+            rank: 2,
+            your_points: 750.0,
+            leader_points: 1000.0,
+            gap_points: 250.0,
+        };
+        let copy_hint = build_sniper_copy(
+            "2026-12-21",
+            &target,
+            "Felix",
+            false,
+            Some(("Pull-ups", 18)),
+        );
+        assert!(copy_hint.body.contains("Felix"));
+        assert!(copy_hint.body.contains("250"));
+        assert!(!copy_hint.body.contains("251"));
+        assert!(copy_hint.body.contains("#2"));
+        assert!(copy_hint.body.contains("~18 Pull-ups"));
+        assert_eq!(copy_hint.urgency, "high");
+        assert_eq!(copy_hint.badge, Some(1));
+
+        let copy_done = build_sniper_copy("2026-12-21", &target, "Felix", true, None);
+        assert!(!copy_done.body.contains("(~"));
+        assert_eq!(copy_done.badge, Some(0));
+    }
+
+    #[test]
+    fn test_is_peer_nudge_window_cet_and_cest() {
+        let dt = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc);
+        // CET (UTC+1): 15:00 Berlin = 14:00 UTC
+        assert!(!is_peer_nudge_window(dt("2026-12-21T13:59:59Z")));
+        assert!(is_peer_nudge_window(dt("2026-12-21T14:00:00Z")));
+        // CEST (UTC+2): 15:00 Berlin = 13:00 UTC
+        assert!(!is_peer_nudge_window(dt("2026-07-15T12:59:59Z")));
+        assert!(is_peer_nudge_window(dt("2026-07-15T13:00:00Z")));
+    }
+
+    #[test]
+    fn test_compute_peer_nudge_state_matrix() {
+        assert_eq!(
+            compute_peer_nudge_state(true, true, Some(1), true, 2, false, 5, true, false),
+            PeerNudgeState::Ready
+        );
+        assert_eq!(
+            compute_peer_nudge_state(true, true, Some(1), true, 2, false, 5, true, true),
+            PeerNudgeState::AlreadyNudged
+        );
+        assert_eq!(
+            compute_peer_nudge_state(false, true, Some(1), true, 2, false, 5, true, false),
+            PeerNudgeState::Hidden
+        );
+        assert_eq!(
+            compute_peer_nudge_state(true, false, Some(1), true, 2, false, 5, true, false),
+            PeerNudgeState::Hidden
+        );
+        assert_eq!(
+            compute_peer_nudge_state(true, true, Some(2), true, 2, false, 5, true, false),
+            PeerNudgeState::Hidden
+        );
+        assert_eq!(
+            compute_peer_nudge_state(true, true, Some(1), false, 2, false, 5, true, false),
+            PeerNudgeState::Hidden
+        );
+        assert_eq!(
+            compute_peer_nudge_state(true, true, Some(1), true, 2, true, 5, true, false),
+            PeerNudgeState::Hidden
+        );
+        assert_eq!(
+            compute_peer_nudge_state(true, true, Some(1), true, 2, false, 0, true, false),
+            PeerNudgeState::Hidden
+        );
+        assert_eq!(
+            compute_peer_nudge_state(true, true, Some(1), true, 2, false, 5, false, false),
+            PeerNudgeState::Hidden
+        );
+    }
+
+    #[test]
+    fn test_build_peer_nudge_copy() {
+        let copy = build_peer_nudge_copy("2026-12-21", "Felix", 2, 180.0, 500.0, 7);
+        assert!(copy.title.contains("Felix") || copy.body.contains("Felix"));
+        assert!(copy.body.contains("320"));
+        assert!(copy.body.contains('7'));
+        assert_eq!(copy.tag, "ft-nudge-2026-12-21-2");
+        assert_eq!(copy.urgency, "high");
+        assert_eq!(copy.badge, Some(1));
     }
 }

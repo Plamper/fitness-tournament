@@ -1,9 +1,10 @@
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Europe::Berlin;
 use fitness_scoring::{
-    compute_base_points, compute_live_streak, compute_personal_scalers, parse_modifiers,
-    points_per_exercise_display, score_set, ymd_to_excel_serial, AthleteMaxes, BasePointsMode,
-    ExerciseConfig, ExerciseKind, ModifierConfig, MovementCategory, ScoringConfig, ScoringSettings,
+    compute_base_points, compute_live_streak_with_repair, compute_personal_scalers,
+    parse_modifiers, points_per_exercise_display, score_set, ymd_to_excel_serial, AthleteMaxes,
+    BasePointsMode, ExerciseConfig, ExerciseKind, ModifierConfig, MovementCategory, ScoringConfig,
+    ScoringSettings, STREAK_REPAIR_POINTS,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -22,6 +23,10 @@ pub struct AthleteRow {
     pub current_streak: i64,
     #[serde(default)]
     pub best_streak: i64,
+    #[serde(default)]
+    pub repairable_streak: i64,
+    #[serde(default)]
+    pub repair_expires_date: Option<String>,
     pub created_at: String,
 }
 
@@ -124,11 +129,61 @@ pub struct NavDailyStatus {
     pub today_berlin: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct StreakRepairBannerView {
+    pub broken_streak: i64,
+    pub target_pts_fmt: String,
+    pub cur_pts_fmt: String,
+    pub remaining_fmt: String,
+    pub pct: f64,
+    pub repaired: bool,
+    pub restored_streak: i64,
+}
+
+pub fn build_streak_repair_banner(broken_streak: i64, today_points: f64) -> StreakRepairBannerView {
+    let repaired = today_points >= STREAK_REPAIR_POINTS;
+    let (cur_display, remaining_display) = if repaired {
+        (today_points, 0.0)
+    } else {
+        let cur = if today_points.round() >= STREAK_REPAIR_POINTS {
+            STREAK_REPAIR_POINTS - 1.0
+        } else {
+            today_points
+        };
+        let rem = (STREAK_REPAIR_POINTS - today_points)
+            .max(0.0)
+            .round()
+            .max(1.0);
+        (cur, rem)
+    };
+    let pct = ((today_points / STREAK_REPAIR_POINTS) * 100.0).min(100.0);
+    StreakRepairBannerView {
+        broken_streak,
+        target_pts_fmt: fmt_rounded(STREAK_REPAIR_POINTS),
+        cur_pts_fmt: fmt_rounded(cur_display),
+        remaining_fmt: fmt_rounded(remaining_display),
+        pct,
+        repaired,
+        restored_streak: broken_streak + 2,
+    }
+}
+
 impl NavDailyStatus {
-    pub fn from_values(today_points: f64, current_streak: i64, scoring: &ScoringConfig) -> Self {
+    pub fn from_values_with_repair(
+        today_points: f64,
+        current_streak: i64,
+        repairable_streak: i64,
+        is_repair_day: bool,
+        scoring: &ScoringConfig,
+    ) -> Self {
         let daily_goal = scoring.settings.daily_goal_points;
-        let (goal_met, live_streak) =
-            compute_live_streak(&scoring.settings, current_streak, today_points);
+        let (goal_met, live_streak, _) = compute_live_streak_with_repair(
+            &scoring.settings,
+            current_streak,
+            today_points,
+            repairable_streak,
+            is_repair_day,
+        );
         let goal_pct = if daily_goal > 0.0 {
             ((today_points / daily_goal) * 100.0).min(100.0)
         } else {
@@ -150,6 +205,11 @@ impl NavDailyStatus {
             today_berlin: today_berlin(),
         }
     }
+
+    #[cfg(test)]
+    pub fn from_values(today_points: f64, current_streak: i64, scoring: &ScoringConfig) -> Self {
+        Self::from_values_with_repair(today_points, current_streak, 0, false, scoring)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -158,6 +218,17 @@ pub struct StreakEntry {
     pub display_name: String,
     pub goal_met: bool,
     pub live_streak: i64,
+    pub nudge_state: crate::push::PeerNudgeState,
+}
+
+impl StreakEntry {
+    pub fn can_nudge(&self) -> bool {
+        self.nudge_state == crate::push::PeerNudgeState::Ready
+    }
+
+    pub fn is_nudged(&self) -> bool {
+        self.nudge_state == crate::push::PeerNudgeState::AlreadyNudged
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -183,6 +254,7 @@ pub struct DashboardData {
     pub feed: Vec<FeedItem>,
     pub goal_line_pct: f64,
     pub my_today_points: f64,
+    pub streak_repair_banner: Option<StreakRepairBannerView>,
     pub my_athlete_id_str: String,
     pub my_last_set_at_iso: Option<String>,
 }
@@ -509,9 +581,9 @@ pub async fn load_scoring_config(db: &D1Database) -> Result<ScoringConfig> {
 
 pub async fn list_athletes(db: &D1Database, active_only: bool) -> Result<Vec<AthleteRow>> {
     let sql = if active_only {
-        "SELECT id, display_name, kanidm_sub, kanidm_username, is_active, wins, daily_goals_met, current_streak, best_streak, created_at FROM athletes WHERE is_active = 1 ORDER BY id ASC"
+        "SELECT id, display_name, kanidm_sub, kanidm_username, is_active, wins, daily_goals_met, current_streak, best_streak, repairable_streak, repair_expires_date, created_at FROM athletes WHERE is_active = 1 ORDER BY id ASC"
     } else {
-        "SELECT id, display_name, kanidm_sub, kanidm_username, is_active, wins, daily_goals_met, current_streak, best_streak, created_at FROM athletes ORDER BY id ASC"
+        "SELECT id, display_name, kanidm_sub, kanidm_username, is_active, wins, daily_goals_met, current_streak, best_streak, repairable_streak, repair_expires_date, created_at FROM athletes ORDER BY id ASC"
     };
     db.prepare(sql).all().await?.results::<AthleteRow>()
 }
@@ -779,14 +851,26 @@ pub async fn load_nav_daily_status(
     let logs = get_logs_for_date(db, &today).await?;
     let points_by_id = compute_day_points_by_athlete(&logs, &athlete_maxes, scoring);
     let my_pts = points_by_id.get(&me.id).copied().unwrap_or(0.0);
-    let current_streak = active_athletes
+    let (current_streak, repairable_streak, is_repair_day) = active_athletes
         .iter()
         .find(|a| a.id == me.id)
-        .map(|a| a.current_streak)
-        .unwrap_or(me.current_streak);
-    Ok(Some(NavDailyStatus::from_values(
+        .map(|a| {
+            (
+                a.current_streak,
+                a.repairable_streak,
+                a.repair_expires_date.as_deref() == Some(today.as_str()),
+            )
+        })
+        .unwrap_or((
+            me.current_streak,
+            me.repairable_streak,
+            me.repair_expires_date.as_deref() == Some(today.as_str()),
+        ));
+    Ok(Some(NavDailyStatus::from_values_with_repair(
         my_pts,
         current_streak,
+        repairable_streak,
+        is_repair_day,
         scoring,
     )))
 }
@@ -911,6 +995,86 @@ pub async fn build_dashboard_data(
             .or_insert(0.0) += val;
     }
 
+    let sender_goal_met = my_athlete_id
+        .and_then(|id| goal_met_by_id.get(&id).copied())
+        .unwrap_or(false);
+    let nudge_window = is_today && crate::push::is_peer_nudge_window(Utc::now());
+    let eligible_target_ids: Vec<i64> = if nudge_window {
+        display_athletes
+            .iter()
+            .filter(|a| {
+                let pts = points_by_id.get(&a.id).copied().unwrap_or(0.0);
+                let is_repair_day = a.repair_expires_date.as_deref() == Some(today.as_str());
+                let (goal_met, _, _) = compute_live_streak_with_repair(
+                    &scoring.settings,
+                    a.current_streak,
+                    pts,
+                    a.repairable_streak,
+                    is_repair_day,
+                );
+                Some(a.id) != my_athlete_id && !goal_met && a.current_streak > 0
+            })
+            .map(|a| a.id)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let (nudged_targets, push_athletes) = if nudge_window && !eligible_target_ids.is_empty() {
+        #[derive(Deserialize)]
+        struct TargetRow {
+            target_athlete_id: i64,
+        }
+        #[derive(Deserialize)]
+        struct AthleteIdRow {
+            athlete_id: i64,
+        }
+        let nudged_rows = db
+            .prepare("SELECT target_athlete_id FROM daily_nudges WHERE tournament_date = ?1")
+            .bind(&[JsValue::from_str(date)])?
+            .all()
+            .await?
+            .results::<TargetRow>()?;
+        let nudged: std::collections::HashSet<i64> = nudged_rows
+            .into_iter()
+            .map(|r| r.target_athlete_id)
+            .collect();
+        let un_nudged_target_ids: Vec<i64> = eligible_target_ids
+            .iter()
+            .copied()
+            .filter(|id| !nudged.contains(id))
+            .collect();
+        let has_push: std::collections::HashSet<i64> =
+            if my_athlete_id.is_some() && sender_goal_met && !un_nudged_target_ids.is_empty() {
+                let placeholders: Vec<String> = (1..=un_nudged_target_ids.len())
+                    .map(|i| format!("?{i}"))
+                    .collect();
+                let sql = format!(
+                    "SELECT DISTINCT athlete_id FROM push_subscriptions WHERE athlete_id IN ({})",
+                    placeholders.join(", ")
+                );
+                let params: Vec<JsValue> = un_nudged_target_ids
+                    .iter()
+                    .map(|&id| JsValue::from_f64(id as f64))
+                    .collect();
+                db.prepare(&sql)
+                    .bind(&params)?
+                    .all()
+                    .await?
+                    .results::<AthleteIdRow>()?
+                    .into_iter()
+                    .map(|r| r.athlete_id)
+                    .collect()
+            } else {
+                std::collections::HashSet::new()
+            };
+        (nudged, has_push)
+    } else {
+        (
+            std::collections::HashSet::new(),
+            std::collections::HashSet::new(),
+        )
+    };
+
     // Live streaks map
     let mut live_streak_by_id: HashMap<i64, i64> = HashMap::new();
     let mut streaks: Vec<StreakEntry> = display_athletes
@@ -918,7 +1082,15 @@ pub async fn build_dashboard_data(
         .map(|a| {
             let pts = points_by_id.get(&a.id).copied().unwrap_or(0.0);
             let (goal_met, live_streak) = if is_today {
-                compute_live_streak(&scoring.settings, a.current_streak, pts)
+                let is_repair_day = a.repair_expires_date.as_deref() == Some(today.as_str());
+                let (met, ls, _) = compute_live_streak_with_repair(
+                    &scoring.settings,
+                    a.current_streak,
+                    pts,
+                    a.repairable_streak,
+                    is_repair_day,
+                );
+                (met, ls)
             } else {
                 let met = goal_met_by_id
                     .get(&a.id)
@@ -927,11 +1099,23 @@ pub async fn build_dashboard_data(
                 (met, a.current_streak)
             };
             live_streak_by_id.insert(a.id, live_streak);
+            let nudge_state = crate::push::compute_peer_nudge_state(
+                is_today,
+                nudge_window,
+                my_athlete_id,
+                sender_goal_met,
+                a.id,
+                goal_met,
+                a.current_streak,
+                push_athletes.contains(&a.id),
+                nudged_targets.contains(&a.id),
+            );
             StreakEntry {
                 athlete_id: a.id,
                 display_name: a.display_name.clone(),
                 goal_met,
                 live_streak,
+                nudge_state,
             }
         })
         .collect();
@@ -1112,6 +1296,21 @@ pub async fn build_dashboard_data(
     let my_today_points = my_athlete_id
         .and_then(|id| points_by_id.get(&id).copied())
         .unwrap_or(0.0);
+    let streak_repair_banner = if is_today {
+        my_athlete_id.and_then(|aid| {
+            let a = active_athletes.iter().find(|x| x.id == aid)?;
+            if a.repairable_streak > 0 && a.repair_expires_date.as_deref() == Some(today.as_str()) {
+                Some(build_streak_repair_banner(
+                    a.repairable_streak,
+                    my_today_points,
+                ))
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    };
     let my_last_set_at_iso = if is_today {
         my_athlete_id.and_then(|aid| {
             logs.iter()
@@ -1139,6 +1338,7 @@ pub async fn build_dashboard_data(
         feed,
         goal_line_pct,
         my_today_points,
+        streak_repair_banner,
         my_athlete_id_str: my_athlete_id.map(|id| id.to_string()).unwrap_or_default(),
         my_last_set_at_iso,
     })
@@ -1194,6 +1394,8 @@ mod tests {
                 daily_goals_met: 5,
                 current_streak: 3,
                 best_streak: 3,
+                repairable_streak: 0,
+                repair_expires_date: None,
                 created_at: "2026-01-01T00:00:00Z".to_string(),
             },
             AthleteRow {
@@ -1206,6 +1408,8 @@ mod tests {
                 daily_goals_met: 0,
                 current_streak: 0,
                 best_streak: 0,
+                repairable_streak: 0,
+                repair_expires_date: None,
                 created_at: "2026-01-01T00:00:00Z".to_string(),
             },
         ];
@@ -1628,5 +1832,20 @@ mod tests {
             None
         );
         assert_eq!(sanitize_guide_url(Some("äöü".to_string())), None);
+    }
+
+    #[test]
+    fn test_build_streak_repair_banner_rounding_and_restore() {
+        let near = build_streak_repair_banner(15, 4999.7);
+        assert!(!near.repaired);
+        assert_eq!(near.cur_pts_fmt, "4999");
+        assert_eq!(near.remaining_fmt, "1");
+        assert_eq!(near.restored_streak, 17);
+
+        let done = build_streak_repair_banner(15, 5000.0);
+        assert!(done.repaired);
+        assert_eq!(done.cur_pts_fmt, "5000");
+        assert_eq!(done.remaining_fmt, "0");
+        assert_eq!(done.restored_streak, 17);
     }
 }

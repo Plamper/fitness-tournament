@@ -209,7 +209,9 @@ async fn render_admin(
     let raw_rollovers = db
         .prepare(
             "SELECT tournament_date, winner_athlete_ids, winner_points, processed_at, win_processed_at, streak_processed_at \
-             FROM daily_rollovers ORDER BY tournament_date DESC LIMIT 20",
+             FROM daily_rollovers \
+             WHERE (win_processed_at IS NOT NULL OR streak_processed_at IS NOT NULL) \
+             ORDER BY tournament_date DESC LIMIT 20",
         )
         .all()
         .await?
@@ -823,7 +825,7 @@ pub async fn post_update_athlete_stats(
     let new_best = parsed_best.max(new_streak);
 
     db.prepare(
-        "UPDATE athletes SET daily_goals_met = ?1, current_streak = ?2, best_streak = ?3 WHERE id = ?4",
+        "UPDATE athletes SET daily_goals_met = ?1, current_streak = ?2, best_streak = ?3, repairable_streak = 0, repair_expires_date = NULL WHERE id = ?4",
     )
     .bind(&[
         JsValue::from_f64(new_goals as f64),
@@ -842,6 +844,8 @@ pub async fn post_update_athlete_stats(
             ath.daily_goals_met = new_goals;
             ath.current_streak = new_streak;
             ath.best_streak = new_best;
+            ath.repairable_streak = 0;
+            ath.repair_expires_date = None;
         }
     }
 
@@ -1743,7 +1747,7 @@ pub async fn get_export_json(db: &D1Database, user: &AuthUser) -> Result<Respons
         .await?
         .results::<QuestRow>()?;
     let rollovers = db
-        .prepare("SELECT tournament_date, winner_athlete_ids, winner_points, processed_at, win_processed_at, streak_processed_at FROM daily_rollovers ORDER BY tournament_date DESC")
+        .prepare("SELECT tournament_date, winner_athlete_ids, winner_points, processed_at, win_processed_at, streak_processed_at FROM daily_rollovers WHERE (win_processed_at IS NOT NULL OR streak_processed_at IS NOT NULL) ORDER BY tournament_date DESC")
         .all()
         .await?
         .results::<RolloverRow>()?;

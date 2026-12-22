@@ -904,13 +904,25 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
                 .copied()
                 .unwrap_or(0.0)
         };
-        let cur_streak = data
+        let (cur_streak, rep_streak, is_rep) = data
             .active_athletes
             .iter()
             .find(|a| a.id == me.id)
-            .map(|a| a.current_streak)
-            .unwrap_or(me.current_streak);
-        Some(NavDailyStatus::from_values(today_pts, cur_streak, &scoring))
+            .map(|a| {
+                (
+                    a.current_streak,
+                    a.repairable_streak,
+                    a.repair_expires_date.as_deref() == Some(today.as_str()),
+                )
+            })
+            .unwrap_or((
+                me.current_streak,
+                me.repairable_streak,
+                me.repair_expires_date.as_deref() == Some(today.as_str()),
+            ));
+        Some(NavDailyStatus::from_values_with_repair(
+            today_pts, cur_streak, rep_streak, is_rep, &scoring,
+        ))
     } else {
         None
     };
@@ -1606,13 +1618,25 @@ pub async fn post_log_set(
     } else {
         user.athlete.as_ref().map(|me| {
             let my_pts = post_day_pts.get(&me.id).copied().unwrap_or(0.0);
-            let cur_streak = data
+            let (cur_streak, rep_streak, is_rep) = data
                 .active_athletes
                 .iter()
                 .find(|a| a.id == me.id)
-                .map(|a| a.current_streak)
-                .unwrap_or(me.current_streak);
-            NavDailyStatus::from_values(my_pts, cur_streak, &scoring)
+                .map(|a| {
+                    (
+                        a.current_streak,
+                        a.repairable_streak,
+                        a.repair_expires_date.as_deref() == Some(today.as_str()),
+                    )
+                })
+                .unwrap_or((
+                    me.current_streak,
+                    me.repairable_streak,
+                    me.repair_expires_date.as_deref() == Some(today.as_str()),
+                ));
+            NavDailyStatus::from_values_with_repair(
+                my_pts, cur_streak, rep_streak, is_rep, &scoring,
+            )
         })
     };
 
@@ -1805,13 +1829,25 @@ pub async fn post_undo_sets(
     } else {
         user.athlete.as_ref().map(|me| {
             let my_pts = post_day_pts.get(&me.id).copied().unwrap_or(0.0);
-            let cur_streak = data
+            let (cur_streak, rep_streak, is_rep) = data
                 .active_athletes
                 .iter()
                 .find(|a| a.id == me.id)
-                .map(|a| a.current_streak)
-                .unwrap_or(me.current_streak);
-            NavDailyStatus::from_values(my_pts, cur_streak, &scoring)
+                .map(|a| {
+                    (
+                        a.current_streak,
+                        a.repairable_streak,
+                        a.repair_expires_date.as_deref() == Some(today.as_str()),
+                    )
+                })
+                .unwrap_or((
+                    me.current_streak,
+                    me.repairable_streak,
+                    me.repair_expires_date.as_deref() == Some(today.as_str()),
+                ));
+            NavDailyStatus::from_values_with_repair(
+                my_pts, cur_streak, rep_streak, is_rep, &scoring,
+            )
         })
     };
 
@@ -1893,6 +1929,8 @@ mod tests {
             daily_goals_met: 0,
             current_streak: 0,
             best_streak: 0,
+            repairable_streak: 0,
+            repair_expires_date: None,
             created_at: "2026-01-01T00:00:00Z".to_string(),
         }
     }

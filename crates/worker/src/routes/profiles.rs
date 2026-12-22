@@ -13,7 +13,7 @@ use crate::routes::{render_error, render_html, NavContext};
 use askama::Template;
 use chrono::{Duration, NaiveDate};
 use fitness_scoring::{
-    compute_base_points, compute_live_streak, compute_personal_scalers,
+    compute_base_points, compute_live_streak_with_repair, compute_personal_scalers,
     points_per_exercise_display, AthleteMaxes,
 };
 use serde::Deserialize;
@@ -265,7 +265,8 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
     let rollovers = db
         .prepare(
             "SELECT tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json, streak_processed_at \
-             FROM daily_rollovers WHERE tournament_date >= ?1",
+             FROM daily_rollovers WHERE tournament_date >= ?1 \
+             AND (win_processed_at IS NOT NULL OR streak_processed_at IS NOT NULL)",
         )
         .bind(&[JsValue::from_str(&since_30d)])?
         .all()
@@ -303,14 +304,23 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
         .map(|a| {
             let dmap = summaries_by_aid.get(&a.id);
             let wset = win_dates_by_aid.get(&a.id);
-            let adjusted =
-                compute_active_streak_adjusted_dates(a.current_streak, last_settled_date, dmap);
             let today_pts = dmap
                 .and_then(|m| m.get(&today_str))
                 .map(|s| s.points)
                 .unwrap_or(0.0);
-            let (_, live_streak) =
-                compute_live_streak(&scoring.settings, a.current_streak, today_pts);
+            let is_repair_day = a.repair_expires_date.as_deref() == Some(today_str.as_str());
+            let (_, live_streak, repaired_today) = compute_live_streak_with_repair(
+                &scoring.settings,
+                a.current_streak,
+                today_pts,
+                a.repairable_streak,
+                is_repair_day,
+            );
+            let adjusted = if repaired_today {
+                compute_active_streak_adjusted_dates(live_streak, today_date, dmap)
+            } else {
+                compute_active_streak_adjusted_dates(a.current_streak, last_settled_date, dmap)
+            };
             live_streak_by_aid.insert(a.id, live_streak);
 
             let mut ribbon = Vec::with_capacity(14);
@@ -495,7 +505,9 @@ async fn render_profile_detail(
     let all_rollovers = db
         .prepare(
             "SELECT tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json, streak_processed_at \
-             FROM daily_rollovers ORDER BY tournament_date ASC",
+             FROM daily_rollovers \
+             WHERE (win_processed_at IS NOT NULL OR streak_processed_at IS NOT NULL) \
+             ORDER BY tournament_date ASC",
         )
         .all()
         .await?
@@ -520,13 +532,23 @@ async fn render_profile_detail(
     }
 
     let today_pts = daily_points.get(&today_str).copied().unwrap_or(0.0);
-    let (_, live_streak) =
-        compute_live_streak(&scoring.settings, athlete.current_streak, today_pts);
-    let adjusted_dates = compute_active_streak_adjusted_dates(
+    let is_repair_day = athlete.repair_expires_date.as_deref() == Some(today_str.as_str());
+    let (_, live_streak, repaired_today) = compute_live_streak_with_repair(
+        &scoring.settings,
         athlete.current_streak,
-        last_settled_date,
-        athlete_summaries,
+        today_pts,
+        athlete.repairable_streak,
+        is_repair_day,
     );
+    let adjusted_dates = if repaired_today {
+        compute_active_streak_adjusted_dates(live_streak, today_date, athlete_summaries)
+    } else {
+        compute_active_streak_adjusted_dates(
+            athlete.current_streak,
+            last_settled_date,
+            athlete_summaries,
+        )
+    };
     // Keep `adjusted_dates` for heatmap display, but pass an empty set to `compute_best_streak`
     // with `live_streak.max(athlete.best_streak)` as the floor so a pre-streak logged day right
     // before `active_start` is never glued onto the front of an admin-settled streak, while

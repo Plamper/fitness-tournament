@@ -325,7 +325,7 @@ async fn find_athlete_for_identity(
 ) -> Result<Option<AthleteRow>> {
     let by_sub = db
         .prepare(
-            "SELECT id, display_name, kanidm_sub, kanidm_username, is_active, wins, daily_goals_met, current_streak, best_streak, created_at \
+            "SELECT id, display_name, kanidm_sub, kanidm_username, is_active, wins, daily_goals_met, current_streak, best_streak, repairable_streak, repair_expires_date, created_at \
              FROM athletes WHERE kanidm_sub = ?1 LIMIT 1",
         )
         .bind(&[JsValue::from_str(sub)])?
@@ -339,7 +339,7 @@ async fn find_athlete_for_identity(
     // Fallback: match pre-assigned kanidm_username and bind kanidm_sub on first login
     let by_uname = db
         .prepare(
-            "SELECT id, display_name, kanidm_sub, kanidm_username, is_active, wins, daily_goals_met, current_streak, best_streak, created_at \
+            "SELECT id, display_name, kanidm_sub, kanidm_username, is_active, wins, daily_goals_met, current_streak, best_streak, repairable_streak, repair_expires_date, created_at \
              FROM athletes WHERE LOWER(kanidm_username) = LOWER(?1) LIMIT 1",
         )
         .bind(&[JsValue::from_str(username)])?
@@ -673,7 +673,7 @@ pub async fn handle_dev_login(mut req: Request, env: Env, db: &D1Database) -> Re
 
     let rows = db
         .prepare(
-            "SELECT id, display_name, kanidm_sub, kanidm_username, is_active, wins, daily_goals_met, current_streak, best_streak, created_at \
+            "SELECT id, display_name, kanidm_sub, kanidm_username, is_active, wins, daily_goals_met, current_streak, best_streak, repairable_streak, repair_expires_date, created_at \
              FROM athletes WHERE id = ?1 LIMIT 1",
         )
         .bind(&[JsValue::from_f64(athlete_id as f64)])?
