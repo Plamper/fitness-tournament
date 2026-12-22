@@ -158,6 +158,17 @@ pub struct StreakEntry {
     pub display_name: String,
     pub goal_met: bool,
     pub live_streak: i64,
+    pub nudge_state: crate::push::PeerNudgeState,
+}
+
+impl StreakEntry {
+    pub fn can_nudge(&self) -> bool {
+        self.nudge_state == crate::push::PeerNudgeState::Ready
+    }
+
+    pub fn is_nudged(&self) -> bool {
+        self.nudge_state == crate::push::PeerNudgeState::AlreadyNudged
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -883,6 +894,79 @@ pub async fn build_dashboard_data(
             .or_insert(0.0) += val;
     }
 
+    let sender_goal_met = my_athlete_id
+        .and_then(|id| goal_met_by_id.get(&id).copied())
+        .unwrap_or(false);
+    let nudge_window = is_today && crate::push::is_peer_nudge_window(Utc::now());
+    let eligible_target_ids: Vec<i64> = if nudge_window {
+        display_athletes
+            .iter()
+            .filter(|a| {
+                let pts = points_by_id.get(&a.id).copied().unwrap_or(0.0);
+                let (goal_met, _) = compute_live_streak(&scoring.settings, a.current_streak, pts);
+                Some(a.id) != my_athlete_id && !goal_met && a.current_streak > 0
+            })
+            .map(|a| a.id)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let (nudged_targets, push_athletes) = if nudge_window && !eligible_target_ids.is_empty() {
+        #[derive(Deserialize)]
+        struct TargetRow {
+            target_athlete_id: i64,
+        }
+        #[derive(Deserialize)]
+        struct AthleteIdRow {
+            athlete_id: i64,
+        }
+        let nudged_rows = db
+            .prepare("SELECT target_athlete_id FROM daily_nudges WHERE tournament_date = ?1")
+            .bind(&[JsValue::from_str(date)])?
+            .all()
+            .await?
+            .results::<TargetRow>()?;
+        let nudged: std::collections::HashSet<i64> = nudged_rows
+            .into_iter()
+            .map(|r| r.target_athlete_id)
+            .collect();
+        let un_nudged_target_ids: Vec<i64> = eligible_target_ids
+            .iter()
+            .copied()
+            .filter(|id| !nudged.contains(id))
+            .collect();
+        let has_push: std::collections::HashSet<i64> =
+            if my_athlete_id.is_some() && sender_goal_met && !un_nudged_target_ids.is_empty() {
+                let placeholders: Vec<String> = (1..=un_nudged_target_ids.len())
+                    .map(|i| format!("?{i}"))
+                    .collect();
+                let sql = format!(
+                    "SELECT DISTINCT athlete_id FROM push_subscriptions WHERE athlete_id IN ({})",
+                    placeholders.join(", ")
+                );
+                let params: Vec<JsValue> = un_nudged_target_ids
+                    .iter()
+                    .map(|&id| JsValue::from_f64(id as f64))
+                    .collect();
+                db.prepare(&sql)
+                    .bind(&params)?
+                    .all()
+                    .await?
+                    .results::<AthleteIdRow>()?
+                    .into_iter()
+                    .map(|r| r.athlete_id)
+                    .collect()
+            } else {
+                std::collections::HashSet::new()
+            };
+        (nudged, has_push)
+    } else {
+        (
+            std::collections::HashSet::new(),
+            std::collections::HashSet::new(),
+        )
+    };
+
     // Live streaks map
     let mut live_streak_by_id: HashMap<i64, i64> = HashMap::new();
     let mut streaks: Vec<StreakEntry> = display_athletes
@@ -899,11 +983,23 @@ pub async fn build_dashboard_data(
                 (met, a.current_streak)
             };
             live_streak_by_id.insert(a.id, live_streak);
+            let nudge_state = crate::push::compute_peer_nudge_state(
+                is_today,
+                nudge_window,
+                my_athlete_id,
+                sender_goal_met,
+                a.id,
+                goal_met,
+                a.current_streak,
+                push_athletes.contains(&a.id),
+                nudged_targets.contains(&a.id),
+            );
             StreakEntry {
                 athlete_id: a.id,
                 display_name: a.display_name.clone(),
                 goal_met,
                 live_streak,
+                nudge_state,
             }
         })
         .collect();

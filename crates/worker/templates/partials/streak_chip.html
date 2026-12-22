@@ -1,0 +1,22 @@
+<span id="streak-chip-{{ s.athlete_id }}" class="streak-chip-wrap {% if s.goal_met %}done{% endif %}">
+  <a href="/profiles/{{ s.athlete_id }}" class="streak-chip-link">
+    <span class="dot"></span>
+    <span>{{ s.display_name }}</span>
+    <span class="inline-icon">{{ s.live_streak }}<svg class="icon icon-streak {% if s.live_streak > 0 %}is-active{% endif %}" aria-hidden="true"><use href="#icon-flame"/></svg></span>
+  </a>
+  {% if s.can_nudge() %}
+  <button type="button"
+          class="streak-nudge-btn"
+          hx-post="/nudges/{{ s.athlete_id }}"
+          hx-target="#streak-chip-{{ s.athlete_id }}"
+          hx-swap="outerHTML"
+          hx-disabled-elt="this"
+          hx-sync="this:drop"
+          title="Nudge {{ s.display_name }}">
+    <svg class="icon" aria-hidden="true"><use href="#icon-bell"/></svg>
+    <span>Nudge</span>
+  </button>
+  {% else if s.is_nudged() %}
+  <span class="streak-nudged-tag">Nudged</span>
+  {% endif %}
+</span>

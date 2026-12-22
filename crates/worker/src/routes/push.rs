@@ -1,11 +1,27 @@
 use crate::auth::AuthUser;
-use crate::push::{
-    decode_b64url, delete_subscription_for_athlete, list_subscriptions_for_athlete,
-    upsert_subscription, vapid_public_key_if_configured,
+use crate::db::{
+    compute_day_points_by_athlete, get_athlete_maxes, get_logs_for_date, list_athletes,
+    load_scoring_config, now_utc_iso, today_berlin, StreakEntry,
 };
+use crate::push::{
+    build_peer_nudge_copy, decode_b64url, delete_subscription_for_athlete, enqueue_push_jobs,
+    is_peer_nudge_window, list_subscriptions_for_athlete, list_subscriptions_for_athletes,
+    load_vapid_config, upsert_subscription, vapid_public_key_if_configured, PeerNudgeState,
+    PushJob, PEER_NUDGE_NOTIFICATION_TTL_SECS,
+};
+use crate::routes::render_html;
+use askama::Template;
+use chrono::Utc;
 use serde::Deserialize;
 use url::Url;
+use wasm_bindgen::JsValue;
 use worker::{D1Database, Env, Headers, Request, Response, Result};
+
+#[derive(Template)]
+#[template(path = "partials/streak_chip.html")]
+struct StreakChipPartial {
+    s: StreakEntry,
+}
 
 #[derive(Debug, Deserialize)]
 struct SubscribeKeys {
@@ -178,6 +194,144 @@ pub async fn post_unsubscribe(
         &serde_json::json!({ "ok": true, "device_count": device_count }),
         200,
     )
+}
+
+pub async fn post_peer_nudge(
+    env: &Env,
+    db: &D1Database,
+    user: &AuthUser,
+    target_id_str: &str,
+) -> Result<Response> {
+    let Some(sender) = user.athlete.as_ref() else {
+        return json_response(
+            &serde_json::json!({ "ok": false, "error": "Profile not linked." }),
+            403,
+        );
+    };
+    if !is_peer_nudge_window(Utc::now()) {
+        return json_response(
+            &serde_json::json!({ "ok": false, "error": "Peer nudges open at 15:00 Europe/Berlin." }),
+            400,
+        );
+    }
+    let Ok(target_id) = target_id_str.parse::<i64>() else {
+        return json_response(
+            &serde_json::json!({ "ok": false, "error": "Invalid athlete ID." }),
+            400,
+        );
+    };
+    if target_id == sender.id {
+        return json_response(
+            &serde_json::json!({ "ok": false, "error": "Cannot nudge yourself." }),
+            400,
+        );
+    }
+
+    let scoring = load_scoring_config(db).await?;
+    let active_athletes = list_athletes(db, true).await?;
+    let Some(target) = active_athletes.iter().find(|a| a.id == target_id) else {
+        return json_response(
+            &serde_json::json!({ "ok": false, "error": "Athlete not found." }),
+            404,
+        );
+    };
+
+    let today = today_berlin();
+    let maxes = get_athlete_maxes(db, &active_athletes, &scoring).await?;
+    let logs = get_logs_for_date(db, &today).await?;
+    let pts_by_id = compute_day_points_by_athlete(&logs, &maxes, &scoring);
+    let daily_goal = scoring.settings.daily_goal_points;
+    let sender_pts = pts_by_id.get(&sender.id).copied().unwrap_or(0.0);
+    let target_pts = pts_by_id.get(&target.id).copied().unwrap_or(0.0);
+
+    if sender_pts < daily_goal {
+        return json_response(
+            &serde_json::json!({ "ok": false, "error": "Hit today's daily goal first to nudge teammates." }),
+            403,
+        );
+    }
+    if target_pts >= daily_goal || target.current_streak <= 0 {
+        return json_response(
+            &serde_json::json!({ "ok": false, "error": "This athlete is not eligible for a nudge." }),
+            400,
+        );
+    }
+    if load_vapid_config(env).is_none() {
+        return json_response(
+            &serde_json::json!({ "ok": false, "error": "Push notifications are not configured." }),
+            400,
+        );
+    }
+    let subs = list_subscriptions_for_athletes(db, &[target.id]).await?;
+    if subs.is_empty() {
+        return json_response(
+            &serde_json::json!({ "ok": false, "error": "Athlete has no push subscriptions." }),
+            400,
+        );
+    }
+
+    #[derive(Deserialize)]
+    struct ClaimedRow {
+        #[allow(dead_code)]
+        target_athlete_id: i64,
+    }
+    let now_iso = now_utc_iso();
+    let claimed = db
+        .prepare(
+            "INSERT OR IGNORE INTO daily_nudges (tournament_date, target_athlete_id, sender_athlete_id, sent_at) \
+             VALUES (?1, ?2, ?3, ?4) RETURNING target_athlete_id",
+        )
+        .bind(&[
+            JsValue::from_str(&today),
+            JsValue::from_f64(target.id as f64),
+            JsValue::from_f64(sender.id as f64),
+            JsValue::from_str(&now_iso),
+        ])?
+        .all()
+        .await?
+        .results::<ClaimedRow>()?;
+
+    if !claimed.is_empty() {
+        let copy = build_peer_nudge_copy(
+            &today,
+            &sender.display_name,
+            target.id,
+            target_pts,
+            daily_goal,
+            target.current_streak,
+        );
+        let jobs: Vec<PushJob> = subs
+            .into_iter()
+            .map(|sub| PushJob {
+                subscription_id: sub.id,
+                athlete_id: sub.athlete_id,
+                endpoint: sub.endpoint,
+                p256dh: sub.p256dh,
+                auth: sub.auth,
+                title: copy.title.clone(),
+                body: copy.body.clone(),
+                url: copy.url.clone(),
+                tag: copy.tag.clone(),
+                ttl_secs: PEER_NUDGE_NOTIFICATION_TTL_SECS,
+                urgency: copy.urgency.to_string(),
+                badge: copy.badge,
+            })
+            .collect();
+        if let Err(err) = enqueue_push_jobs(env, jobs).await {
+            worker::console_error!("Failed to enqueue peer nudge push: {:?}", err);
+        }
+    }
+
+    let tpl = StreakChipPartial {
+        s: StreakEntry {
+            athlete_id: target.id,
+            display_name: target.display_name.clone(),
+            goal_met: false,
+            live_streak: target.current_streak,
+            nudge_state: PeerNudgeState::AlreadyNudged,
+        },
+    };
+    render_html(&tpl, 200)
 }
 
 #[cfg(test)]
