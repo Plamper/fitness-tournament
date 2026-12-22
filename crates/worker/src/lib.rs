@@ -387,6 +387,9 @@ async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
         if let Err(err) = cron::run_scheduled_streak_rollover(&db).await {
             worker::console_error!("Scheduled streak rollover failed: {:?}", err);
         }
+        if let Err(err) = cron::run_scheduled_sniper_push(&env, &db).await {
+            worker::console_error!("Scheduled sniper push failed: {:?}", err);
+        }
     } else if let Err(err) = cron::run_scheduled_streak_rollover(&db).await {
         worker::console_error!("Scheduled streak rollover failed: {:?}", err);
     }

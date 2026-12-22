@@ -265,7 +265,8 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
     let rollovers = db
         .prepare(
             "SELECT tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json, streak_processed_at \
-             FROM daily_rollovers WHERE tournament_date >= ?1",
+             FROM daily_rollovers WHERE tournament_date >= ?1 \
+             AND (win_processed_at IS NOT NULL OR streak_processed_at IS NOT NULL)",
         )
         .bind(&[JsValue::from_str(&since_30d)])?
         .all()
@@ -495,7 +496,9 @@ async fn render_profile_detail(
     let all_rollovers = db
         .prepare(
             "SELECT tournament_date, winner_athlete_ids, winner_points, scores_snapshot_json, streak_processed_at \
-             FROM daily_rollovers ORDER BY tournament_date ASC",
+             FROM daily_rollovers \
+             WHERE (win_processed_at IS NOT NULL OR streak_processed_at IS NOT NULL) \
+             ORDER BY tournament_date ASC",
         )
         .all()
         .await?
