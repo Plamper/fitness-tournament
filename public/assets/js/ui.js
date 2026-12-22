@@ -18,6 +18,10 @@
   var logCooldownActive = false;
   var logInFlight = false;
   var deferredInstallPrompt = null;
+  var logDrawerOpener = null;
+  var logDrawerCloseTimer = null;
+  var logDrawerFetching = false;
+  var cardPickerOpener = null;
   var PWA_DISMISS_KEY = "ft_pwa_dismissed";
   var PUSH_DISMISS_KEY = "ft_push_dismissed";
   var pushState = {
@@ -928,7 +932,182 @@
       if (titleInput && pTitle) titleInput.value = pTitle;
       return;
     }
+
+    /* Global Log a Set drawer */
+    var drawerOpenBtn = e.target.closest("[data-drawer-open]");
+    if (drawerOpenBtn) {
+      openLogDrawer(drawerOpenBtn);
+      return;
+    }
+    var drawerCloseBtn = e.target.closest("[data-drawer-close]");
+    if (drawerCloseBtn) {
+      closeLogDrawer();
+      return;
+    }
+
+    /* Weekly Arena card picker modal */
+    var cardOpenBtn = e.target.closest("[data-card-picker-open]");
+    if (cardOpenBtn) {
+      openCardPicker(cardOpenBtn);
+      return;
+    }
+    var cardCloseBtn = e.target.closest("[data-card-picker-close]");
+    if (cardCloseBtn) {
+      closeCardPicker();
+      return;
+    }
   });
+
+  function setExpandedForControl(controlId, expanded) {
+    var btns = document.querySelectorAll('[aria-controls="' + controlId + '"]');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].setAttribute("aria-expanded", String(expanded));
+    }
+  }
+
+  function updateBodyModalLock() {
+    var logDrawer = document.getElementById("log-drawer");
+    var cardModal = document.getElementById("card-picker-modal");
+    var anyOpen =
+      (logDrawer && logDrawer.classList.contains("is-open")) ||
+      (cardModal && cardModal.classList.contains("is-open"));
+    document.body.style.overflow = anyOpen ? "hidden" : "";
+  }
+
+  function ensureGlobalLogFormLoaded() {
+    var wrap = document.getElementById("log-set-form-wrap");
+    if (!wrap || wrap.querySelector("form") || logDrawerFetching) return;
+    if (!window.htmx || typeof window.htmx.ajax !== "function") return;
+    logDrawerFetching = true;
+    wrap.innerHTML = '<div class="preview-box">Loading logger…</div>';
+    window.htmx
+      .ajax("GET", "/partials/log-form?global=1", {
+        target: "#log-set-form-wrap",
+        swap: "innerHTML",
+      })
+      .then(function () {
+        logDrawerFetching = false;
+      })
+      .catch(function () {
+        logDrawerFetching = false;
+      });
+  }
+
+  function openLogDrawer(opener) {
+    var drawer = document.getElementById("log-drawer");
+    var backdrop = document.getElementById("log-drawer-backdrop");
+    if (!drawer) return;
+    if (logDrawerCloseTimer) {
+      clearTimeout(logDrawerCloseTimer);
+      logDrawerCloseTimer = null;
+    }
+    logDrawerOpener = opener || document.activeElement;
+    drawer.classList.add("is-open");
+    drawer.setAttribute("aria-hidden", "false");
+    if (backdrop) {
+      backdrop.classList.add("is-open");
+      backdrop.setAttribute("aria-hidden", "false");
+    }
+    setExpandedForControl("log-drawer", true);
+    updateBodyModalLock();
+    ensureGlobalLogFormLoaded();
+    var closeBtn = drawer.querySelector("[data-drawer-close]");
+    if (closeBtn && typeof closeBtn.focus === "function") {
+      setTimeout(function () {
+        closeBtn.focus();
+      }, 40);
+    }
+  }
+
+  function closeLogDrawer() {
+    var drawer = document.getElementById("log-drawer");
+    var backdrop = document.getElementById("log-drawer-backdrop");
+    if (!drawer || !drawer.classList.contains("is-open")) return;
+    if (logDrawerCloseTimer) {
+      clearTimeout(logDrawerCloseTimer);
+      logDrawerCloseTimer = null;
+    }
+    drawer.classList.remove("is-open");
+    drawer.setAttribute("aria-hidden", "true");
+    if (backdrop) {
+      backdrop.classList.remove("is-open");
+      backdrop.setAttribute("aria-hidden", "true");
+    }
+    setExpandedForControl("log-drawer", false);
+    updateBodyModalLock();
+    if (logDrawerOpener && typeof logDrawerOpener.focus === "function") {
+      logDrawerOpener.focus();
+    }
+    logDrawerOpener = null;
+  }
+
+  function syncCardPickerState() {
+    var modal = document.getElementById("card-picker-modal");
+    if (!modal) return;
+    var checks = modal.querySelectorAll("[data-card-picker-check]");
+    var checkedCount = 0;
+    for (var i = 0; i < checks.length; i++) {
+      if (checks[i].checked) checkedCount++;
+    }
+    var countEl = modal.querySelector("[data-card-picker-count]");
+    if (countEl) {
+      countEl.textContent = checkedCount + " / 2 selected";
+    }
+    var submitBtn = modal.querySelector("[data-card-picker-submit]");
+    if (submitBtn) {
+      submitBtn.disabled = checkedCount !== 2;
+    }
+    for (var j = 0; j < checks.length; j++) {
+      var cb = checks[j];
+      var opt = cb.closest(".card-picker-option");
+      if (opt) opt.classList.toggle("is-selected", cb.checked);
+      if (checkedCount >= 2 && !cb.checked) {
+        cb.disabled = true;
+      } else {
+        cb.disabled = false;
+      }
+    }
+  }
+
+  function openCardPicker(opener) {
+    var modal = document.getElementById("card-picker-modal");
+    var backdrop = document.getElementById("card-picker-modal-backdrop");
+    if (!modal) return;
+    cardPickerOpener = opener || document.activeElement;
+    modal.classList.add("is-open");
+    modal.setAttribute("aria-hidden", "false");
+    if (backdrop) {
+      backdrop.classList.add("is-open");
+      backdrop.setAttribute("aria-hidden", "false");
+    }
+    setExpandedForControl("card-picker-modal", true);
+    updateBodyModalLock();
+    syncCardPickerState();
+    var closeBtn = modal.querySelector("[data-card-picker-close]");
+    if (closeBtn && typeof closeBtn.focus === "function") {
+      setTimeout(function () {
+        closeBtn.focus();
+      }, 40);
+    }
+  }
+
+  function closeCardPicker() {
+    var modal = document.getElementById("card-picker-modal");
+    var backdrop = document.getElementById("card-picker-modal-backdrop");
+    if (!modal || !modal.classList.contains("is-open")) return;
+    modal.classList.remove("is-open");
+    modal.setAttribute("aria-hidden", "true");
+    if (backdrop) {
+      backdrop.classList.remove("is-open");
+      backdrop.setAttribute("aria-hidden", "true");
+    }
+    setExpandedForControl("card-picker-modal", false);
+    updateBodyModalLock();
+    if (cardPickerOpener && typeof cardPickerOpener.focus === "function") {
+      cardPickerOpener.focus();
+    }
+    cardPickerOpener = null;
+  }
 
   function getLogSubmitBtn() {
     return document.getElementById("log-submit-btn");
@@ -1072,6 +1251,10 @@
   document.addEventListener("ft:setLogged", function (e) {
     var label = e && e.detail && e.detail.label ? e.detail.label : "Logged!";
     showLogConfirmed(label);
+    if (logDrawerCloseTimer) clearTimeout(logDrawerCloseTimer);
+    logDrawerCloseTimer = setTimeout(function () {
+      closeLogDrawer();
+    }, 200);
   });
 
   document.addEventListener("ft:setUndone", function () {
@@ -1092,6 +1275,20 @@
       var parsedBw = parseNumInput(rawBw);
       if (rawBw === "" || (!isNaN(parsedBw) && parsedBw > 0 && parsedBw <= 1000)) {
         saveLoadPrefs({ load_mode: currentLoadMode(), bodyweight_kg: rawBw });
+      }
+    }
+    if (e.target && e.target.hasAttribute("data-card-picker-check")) {
+      syncCardPickerState();
+    }
+    if (e.target && e.target.closest && e.target.closest("#profile-armory-card") && e.target.type === "radio") {
+      var grpName = e.target.name;
+      var card = document.getElementById("profile-armory-card");
+      if (card && grpName) {
+        var radios = card.querySelectorAll('input[type="radio"][name="' + grpName + '"]');
+        for (var r = 0; r < radios.length; r++) {
+          var lbl = radios[r].closest(".armory-choice, .armory-title-option");
+          if (lbl) lbl.classList.toggle("is-equipped", radios[r].checked);
+        }
       }
     }
     if (e.target && e.target.hasAttribute("data-autosubmit")) {
@@ -1116,6 +1313,16 @@
 
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") {
+      var cardModal = document.getElementById("card-picker-modal");
+      if (cardModal && cardModal.classList.contains("is-open")) {
+        closeCardPicker();
+        return;
+      }
+      var logDrawer = document.getElementById("log-drawer");
+      if (logDrawer && logDrawer.classList.contains("is-open")) {
+        closeLogDrawer();
+        return;
+      }
       var openMenus = document.querySelectorAll("details.nav-more[open]");
       for (var i = 0; i < openMenus.length; i++) {
         openMenus[i].removeAttribute("open");
@@ -1142,9 +1349,13 @@
 
   document.addEventListener("htmx:afterSwap", function (e) {
     if (e && e.detail && e.detail.target && e.detail.target.id === "log-set-form-wrap") {
+      logDrawerFetching = false;
       logInFlight = false;
       clearLogCooldown();
       clearLogError();
+    }
+    if (e && e.detail && e.detail.target && e.detail.target.id === "arena-cards-bar") {
+      closeCardPicker();
     }
     var ex = document.getElementById("exercise");
     if (ex) syncExerciseUI(ex.value);

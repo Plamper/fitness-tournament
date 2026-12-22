@@ -1,7 +1,7 @@
 <form id="log-set-form"
       hx-post="/sets"
-      hx-target="#dashboard-body"
-      hx-swap="innerHTML"
+      hx-target="{% if form.from_global_drawer %}#global-log-toast{% else %}#dashboard-body{% endif %}"
+      hx-swap="{% if form.from_global_drawer %}none{% else %}innerHTML{% endif %}"
       hx-indicator="#log-submit-btn"
       hx-disabled-elt="#log-submit-btn"
       hx-sync="this:drop"
@@ -205,6 +205,9 @@
     {% include "partials/set_preview.html" %}
   </div>
 
+  {% if form.from_global_drawer %}
+  <input type="hidden" name="from_global_drawer" value="1">
+  {% endif %}
   {% if form.can_select_any_athlete %}
   <div class="logger-admin-row">
     <label for="athlete_id">Logging as</label>

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0d0c0c">
+  <meta name="theme-color" content="#261810">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -15,13 +15,14 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/assets/icons/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya:ital,wght@0,400;0,500;1,400&family=Alegreya+Sans:ital,wght@0,400;0,500;1,400&family=Inconsolata:wght@400;500&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya:ital,wght@0,400;0,500;1,400&family=Alegreya+Sans:ital,wght@0,400;0,500;1,400&family=Inconsolata:wght@400;500&family=Press+Start+2P&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="/assets/css/style.css">
+  <link rel="stylesheet" href="/assets/css/arena-theme.css">
   <script src="/assets/js/htmx.min.js" defer></script>
   <script src="/assets/js/ui.js" defer></script>
   {% block head_extra %}{% endblock %}
 </head>
-<body class="{% block body_class %}{% endblock %}" data-auth-linked="{% if nav.is_authenticated && nav.athlete_id.is_some() %}1{% else %}0{% endif %}">
+<body class="{% block body_class %}theme-pixel{% endblock %}" data-auth-linked="{% if nav.is_authenticated && nav.athlete_id.is_some() %}1{% else %}0{% endif %}">
   <svg class="icon-sprite" aria-hidden="true" focusable="false">
     <symbol id="icon-flame" viewBox="0 0 24 24" fill="currentColor" stroke="none">
       <path fill-rule="evenodd" clip-rule="evenodd" d="M12.8 1.4C10.5 3.8 15.8 6.4 14.9 11.4c1.3-.9 2.4-2.1 2.9-3.6 2.5 2.7 3.4 7.3 1.3 11-1.5 2.6-4.2 3.6-7.1 3.6-4.6 0-8-2.8-8.4-7.2-.4-4 1.2-7.5 2.8-9.9.2 2.4 1.2 4.1 2.2 5.1-.5-4.1 1.5-7.3 4.2-9ZM12.3 12.2c-1.1 1.8 2.3 3.2 2 5.4-.2 1.6-1.3 2.4-2.5 2.4-1.5 0-2.5-1.1-2.3-2.9.2-1.9 1.4-3.3 2.8-4.9Z"/>
@@ -96,6 +97,15 @@
         </ul>
       </nav>
 
+      <button type="button"
+              class="btn btn-sm top-bar-log-btn"
+              data-drawer-open
+              aria-controls="log-drawer"
+              aria-expanded="false">
+        <img class="px-ui-icon" src="/assets/arena/ui_icon_sword.png" alt="">
+        <span>Log Set</span>
+      </button>
+
       <details class="nav-more">
         <summary class="nav-more-btn" aria-label="Account and more menu">
           <span class="nav-more-name">{% match nav.athlete_name %}{% when Some with (name) %}{{ name }}{% when None %}{{ nav.user_label }}{% endmatch %}</span>
@@ -114,6 +124,10 @@
             {% when Some with (aid) %}
             <a href="/profiles/{{ aid }}" class="nav-more-item" role="menuitem">My Profile</a>
             {% when None %}{% endmatch %}
+          <a href="/hall-of-fame" class="nav-more-item {% if nav.active_tab == "hof" %}is-active{% endif %}" role="menuitem">
+            <svg class="icon" aria-hidden="true"><use href="#icon-trophy"/></svg>
+            <span>Hall of Fame</span>
+          </a>
           {% match nav.wrapped_nav_url %}
             {% when Some with (wurl) %}
             <a href="{{ wurl }}" class="nav-more-item {% if nav.active_tab == "wrapped" %}is-active{% endif %}" role="menuitem">
@@ -177,6 +191,7 @@
       </div>
     </aside>
     <main>
+      <div id="global-log-toast" class="global-log-toast" aria-live="polite"></div>
       {% block content %}{% endblock %}
     </main>
   </div>
@@ -204,15 +219,51 @@
   </dialog>
 
   {% if nav.is_authenticated %}
+  <div id="log-drawer-backdrop" class="px-drawer-backdrop" data-drawer-close aria-hidden="true"></div>
+  <aside id="log-drawer"
+         class="px-drawer"
+         role="dialog"
+         aria-modal="true"
+         aria-labelledby="log-drawer-title"
+         aria-hidden="true">
+    <div class="px-drawer-sheet">
+      <div class="px-drawer-head">
+        <h2 id="log-drawer-title" class="px-drawer-title">
+          <img class="px-ui-icon" src="/assets/arena/ui_icon_sword.png" alt="">
+          <span>LOG A SET &mdash; STRIKE THE BOSS</span>
+        </h2>
+        <button type="button"
+                class="px-drawer-close"
+                data-drawer-close
+                aria-label="Close Log a Set drawer">&times;</button>
+      </div>
+      <div class="px-drawer-body">
+        <div id="log-set-form-wrap">
+          {% block global_log_form %}{% endblock %}
+        </div>
+      </div>
+    </div>
+  </aside>
+
   <nav class="mobile-nav" aria-label="Mobile navigation">
     <a href="/" class="{% if nav.active_tab == "dashboard" %}is-active{% endif %}">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-      <span>Log</span>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+      <span>Arena</span>
     </a>
     <a href="/quests" class="{% if nav.active_tab == "quests" %}is-active{% endif %}">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
       <span>Quests</span>
     </a>
+    <button type="button"
+            class="mobile-nav-log"
+            data-drawer-open
+            aria-controls="log-drawer"
+            aria-expanded="false">
+      <span class="mobile-nav-log-btn" aria-hidden="true">
+        <img class="px-ui-icon" src="/assets/arena/ui_icon_sword.png" alt="">
+      </span>
+      <span>Log</span>
+    </button>
     <a href="/profiles" class="{% if nav.active_tab == "profiles" %}is-active{% endif %}">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
       <span>Profiles</span>
@@ -220,10 +271,6 @@
     <a href="/logs" class="{% if nav.active_tab == "logs" %}is-active{% endif %}">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
       <span>Logs</span>
-    </a>
-    <a href="/hall-of-fame" class="{% if nav.active_tab == "hof" %}is-active{% endif %}">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
-      <span>HoF</span>
     </a>
   </nav>
   {% endif %}

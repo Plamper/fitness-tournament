@@ -2636,3 +2636,1191 @@
     animation: none;
   }
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   SITE-WIDE ARENA THEME EXTENSIONS
+   Global Log Drawer CTA, Raised Mobile Log Button, Tactical Cards,
+   Profile Armory, Tables, Stats, Trophies, Quests, Roster & Forms.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── Desktop Top-Bar Log Set Button & Mobile Raised Center Button ─────────── */
+.theme-pixel .top-bar-log-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 3px 10px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-family: var(--px-font-display);
+  font-size: 9px;
+  letter-spacing: 0.03em;
+}
+
+.theme-pixel .top-bar-log-btn .px-ui-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.theme-pixel .mobile-nav {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: end;
+}
+
+.theme-pixel .mobile-nav-log {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  padding: 0 2px 6px;
+  color: var(--px-emerald-hi);
+  font-family: var(--px-font-body);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  touch-action: manipulation;
+  position: relative;
+}
+
+.theme-pixel .mobile-nav-log-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 44px;
+  margin-top: -18px;
+  background-color: var(--px-emerald);
+  border: 6px solid transparent;
+  border-image: url(/assets/arena/ui_btn_emerald.png) 8 fill / 6px stretch;
+  image-rendering: pixelated;
+  box-shadow:
+    0 3px 0 0 rgba(16, 8, 4, 0.85),
+    0 0 0 2px var(--px-wood-dk);
+}
+
+.theme-pixel .mobile-nav-log-btn .px-ui-icon {
+  width: 22px;
+  height: 22px;
+}
+
+.theme-pixel .mobile-nav-log:active .mobile-nav-log-btn {
+  transform: translateY(2px);
+}
+
+@media (max-width: 780px) {
+  .theme-pixel .top-bar-log-btn {
+    display: none;
+  }
+}
+
+/* ── Global Log Toast ─────────────────────────────────────────────────────── */
+.theme-pixel .global-log-toast {
+  position: relative;
+  z-index: 40;
+  margin-bottom: 10px;
+}
+
+.theme-pixel .global-log-toast:empty {
+  display: none;
+  margin: 0;
+}
+
+/* ── Arena Stage Extensions (Team HP, Status Pills, Skip, Nametag Badges) ── */
+.theme-pixel .boss-plate-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.theme-pixel .boss-weakness-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 5px;
+  background: rgba(31, 110, 82, 0.9);
+  border: 2px solid var(--px-emerald);
+  color: var(--px-emerald-hi);
+  font-family: var(--px-font-display);
+  font-size: 8px;
+  line-height: 1.1;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.theme-pixel .boss-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.theme-pixel .arena-status-pills {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.theme-pixel .arena-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 5px;
+  font-family: var(--px-font-display);
+  font-size: 8px;
+  line-height: 1.15;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  border: 2px solid var(--px-wood-dk);
+  background: rgba(38, 22, 14, 0.92);
+  color: var(--px-cream);
+  box-shadow: 0 2px 0 rgba(15, 7, 3, 0.75);
+}
+
+.theme-pixel .arena-status-pill.is-shield {
+  border-color: var(--px-frost);
+  color: var(--px-frost);
+}
+
+.theme-pixel .arena-status-pill.is-vuln {
+  border-color: var(--px-gold-hi);
+  color: var(--px-gold-hi);
+}
+
+.theme-pixel .arena-status-pill.is-cursed {
+  border-color: var(--px-ember-hi);
+  color: #ffb8a6;
+}
+
+.theme-pixel .arena-status-pill.is-defeated {
+  border-color: var(--px-emerald);
+  background: rgba(29, 74, 57, 0.95);
+  color: var(--px-emerald-hi);
+}
+
+.theme-pixel .arena-team-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 7px;
+  background: rgba(24, 14, 9, 0.86);
+  border: 2px solid var(--px-wood-hi);
+  box-shadow: 0 2px 0 rgba(14, 7, 3, 0.78);
+}
+
+.theme-pixel .arena-team-meter {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.theme-pixel .arena-team-label {
+  font-family: var(--px-font-body);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--px-cream);
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+.theme-pixel .arena-team-track {
+  display: block;
+  height: 7px;
+  background: #1b0f09;
+  border: 1px solid var(--px-wood-dk);
+  overflow: hidden;
+}
+
+.theme-pixel .arena-team-fill {
+  display: block;
+  height: 100%;
+  background: linear-gradient(180deg, var(--px-emerald-hi) 0%, var(--px-emerald) 55%, var(--px-emerald-dk) 100%);
+  transition: width 0.25s steps(8);
+}
+
+.theme-pixel .arena-team-block {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--px-font-body);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--px-frost);
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.theme-pixel .arena-team-block .px-ui-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.theme-pixel .arena-ticker-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: auto;
+  margin-bottom: 2px;
+  max-width: 100%;
+}
+
+.theme-pixel .arena-ticker-wrap .arena-ticker {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.theme-pixel .arena-ticker-skip {
+  pointer-events: auto;
+  appearance: none;
+  background: rgba(38, 22, 14, 0.94);
+  border: 2px solid var(--px-gold);
+  color: var(--px-gold-hi);
+  font-family: var(--px-font-display);
+  font-size: 8px;
+  line-height: 1;
+  padding: 5px 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 2px 0 rgba(16, 8, 4, 0.85);
+}
+
+.theme-pixel .arena-ticker-skip:hover {
+  background: var(--px-wood-frame);
+  color: #fff6dc;
+}
+
+.theme-pixel .arena-ticker-skip[hidden] {
+  display: none;
+}
+
+.theme-pixel .arena-nametag .nt-aggro {
+  color: var(--px-ember-hi);
+  font-weight: 700;
+}
+
+.theme-pixel .arena-nametag .nt-title {
+  display: block;
+  font-size: 8.5px;
+  color: var(--px-gold-hi);
+  opacity: 0.92;
+  letter-spacing: 0.02em;
+}
+
+.theme-pixel .arena-nametag .nt-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 2px;
+}
+
+/* ── Weekly Arena Cards Bar (2-slot thumb zone) ───────────────────────────── */
+.theme-pixel .arena-cards-bar {
+  margin: 0 0 14px;
+}
+
+.theme-pixel .arena-cards-prompt,
+.theme-pixel .arena-cards-victory {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  background-color: var(--px-wood-mid);
+  border: 8px solid transparent;
+  border-image: url(/assets/arena/ui_panel_wood.png) 12 fill / 8px stretch;
+  image-rendering: pixelated;
+  box-shadow: var(--px-drop-md);
+  color: var(--px-cream);
+  padding: 6px 10px;
+}
+
+.theme-pixel .arena-cards-prompt-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.theme-pixel .arena-cards-prompt-copy strong {
+  display: block;
+  font-family: var(--px-font-display);
+  font-size: 9px;
+  color: var(--px-cream);
+  text-shadow: 1px 1px 0 var(--px-wood-dk);
+}
+
+.theme-pixel .arena-cards-prompt-copy span {
+  display: block;
+  font-size: 12px;
+  color: var(--px-tan);
+}
+
+.theme-pixel .arena-cards-victory-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.theme-pixel .arena-cards-victory-title {
+  font-family: var(--px-font-display);
+  font-size: 10px;
+  color: var(--px-gold-hi);
+  text-shadow: 1px 1px 0 var(--px-wood-dk);
+}
+
+.theme-pixel .arena-cards-victory-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.theme-pixel .arena-cards-slots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.theme-pixel .slot-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
+  min-height: 58px;
+  padding: 8px 10px;
+  text-align: left;
+  font-family: var(--px-font-body);
+  background: var(--px-wood-dk);
+  border: 3px solid var(--px-wood-hi);
+  color: var(--px-cream);
+  box-shadow: var(--px-drop-sm);
+}
+
+.theme-pixel .slot-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+}
+
+.theme-pixel .slot-card-name {
+  font-family: var(--px-font-display);
+  font-size: 9px;
+  line-height: 1.3;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.theme-pixel .slot-card-status {
+  padding: 2px 5px;
+  font-family: var(--px-font-display);
+  font-size: 8px;
+  line-height: 1.1;
+  border: 2px solid var(--px-wood-dk);
+}
+
+.theme-pixel .slot-card-hint {
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--px-tan);
+}
+
+.theme-pixel .slot-card.is-ready {
+  cursor: pointer;
+  background-color: var(--px-emerald);
+  border: 6px solid transparent;
+  border-image: url(/assets/arena/ui_btn_emerald.png) 8 fill / 6px stretch;
+  color: var(--px-emerald-ink);
+  padding: 4px 8px;
+}
+
+.theme-pixel .slot-card.is-ready:hover {
+  filter: brightness(1.08);
+}
+
+.theme-pixel .slot-card.is-ready:active {
+  transform: translateY(2px);
+}
+
+.theme-pixel .slot-card.is-ready .slot-card-hint {
+  color: var(--px-emerald-ink);
+  font-weight: 600;
+}
+
+.theme-pixel .slot-card-status.is-ready {
+  background: var(--px-emerald-ink);
+  color: var(--px-emerald-hi);
+  border-color: var(--px-emerald-dk);
+}
+
+.theme-pixel .slot-card.is-active {
+  border-color: var(--px-gold-hi);
+  background: #3d2b12;
+  color: var(--px-gold-hi);
+}
+
+.theme-pixel .slot-card-status.is-active {
+  background: var(--px-gold-hi);
+  color: var(--px-ink);
+  border-color: #8f5d14;
+}
+
+.theme-pixel .slot-card.is-used {
+  opacity: 0.62;
+  border-color: #4b382c;
+  background: #241913;
+}
+
+.theme-pixel .slot-card-status.is-used {
+  background: #3a2b22;
+  color: var(--px-tan);
+}
+
+.theme-pixel .slot-card.is-locked {
+  border-color: #6b4c35;
+  background: #2e1d13;
+}
+
+.theme-pixel .slot-card-status.is-locked {
+  background: #4e3320;
+  color: #e6c69c;
+}
+
+/* ── Weekly Card Picker Modal ─────────────────────────────────────────────── */
+.theme-pixel .px-card-picker-sheet {
+  max-width: 720px;
+}
+
+.theme-pixel .card-picker-lead {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--px-ink);
+}
+
+.theme-pixel .card-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.theme-pixel .card-picker-option {
+  display: block;
+  cursor: pointer;
+  position: relative;
+}
+
+.theme-pixel .card-picker-option input[type="checkbox"] {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+}
+
+.theme-pixel .card-picker-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  height: 100%;
+  padding: 10px 32px 10px 10px;
+  background: var(--px-parchment-well);
+  border: 2px solid var(--px-wood-dk);
+  box-shadow: inset 0 -2px 0 rgba(59, 34, 20, 0.22);
+}
+
+.theme-pixel .card-picker-option.is-selected .card-picker-card {
+  background: #d3f2e4;
+  border-color: var(--px-emerald-dk);
+  box-shadow: 0 0 0 2px var(--px-emerald);
+}
+
+.theme-pixel .card-picker-option input:disabled + .card-picker-card {
+  opacity: 0.55;
+}
+
+.theme-pixel .card-picker-card-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.theme-pixel .card-picker-name {
+  font-family: var(--px-font-display);
+  font-size: 9px;
+  line-height: 1.3;
+  color: var(--px-ink);
+}
+
+.theme-pixel .card-picker-desc {
+  font-size: 12px;
+  color: var(--px-ink);
+}
+
+.theme-pixel .card-picker-hint {
+  font-size: 11px;
+  color: var(--px-ink-muted);
+  font-weight: 600;
+}
+
+.theme-pixel .card-picker-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 2px solid #c8ab76;
+}
+
+.theme-pixel .card-picker-count {
+  font-family: var(--px-font-display);
+  font-size: 9px;
+  color: var(--px-ink-muted);
+}
+
+/* ── Embedded Profile Armory & Title Picker ───────────────────────────────── */
+.theme-pixel .profile-armory-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.theme-pixel .profile-armory-sections {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.theme-pixel .profile-armory-group {
+  background: var(--px-parchment-2);
+  border: 2px solid var(--px-wood-dk);
+  padding: 8px;
+}
+
+.theme-pixel .profile-armory-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  gap: 6px;
+}
+
+.theme-pixel .armory-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  background: transparent;
+  border: 2px solid transparent;
+  cursor: pointer;
+  text-align: center;
+}
+
+.theme-pixel .armory-choice input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.theme-pixel .armory-choice-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  padding: 7px;
+  background: var(--px-slot-fill) url(/assets/arena/ui_slot.png) center / 100% 100% no-repeat;
+  image-rendering: pixelated;
+}
+
+.theme-pixel .armory-choice-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.theme-pixel .armory-choice.is-locked .armory-choice-box img {
+  filter: grayscale(1) brightness(0.65);
+  opacity: 0.7;
+}
+
+.theme-pixel .armory-lock-badge {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.theme-pixel .armory-choice-name {
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--px-ink);
+}
+
+.theme-pixel .armory-choice-hint {
+  font-size: 10px;
+  line-height: 1.15;
+  color: var(--px-ink-muted);
+}
+
+.theme-pixel .armory-choice.is-equipped {
+  background: rgba(67, 188, 137, 0.24);
+  border-color: var(--px-emerald-dk);
+}
+
+.theme-pixel .armory-choice.is-equipped .armory-choice-box {
+  outline: 2px solid var(--px-emerald);
+}
+
+.theme-pixel .armory-choice.is-locked {
+  cursor: not-allowed;
+  opacity: 0.78;
+}
+
+.theme-pixel .profile-armory-titles {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 2px solid #c8ab76;
+}
+
+.theme-pixel .armory-title-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 6px;
+}
+
+.theme-pixel .armory-title-option {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  background: var(--px-parchment-well);
+  border: 2px solid var(--px-wood-dk);
+  cursor: pointer;
+}
+
+.theme-pixel .armory-title-option input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.theme-pixel .armory-title-option.is-equipped {
+  background: #d3f2e4;
+  border-color: var(--px-emerald-dk);
+  box-shadow: 0 0 0 2px var(--px-emerald);
+}
+
+.theme-pixel .armory-title-option.is-locked {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.theme-pixel .armory-title-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.theme-pixel .armory-title-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--px-ink);
+}
+
+.theme-pixel .profile-armory-actions {
+  margin-top: 12px;
+}
+
+.theme-pixel .profile-title-badge,
+.theme-pixel .roster-title-badge {
+  margin-left: 4px;
+}
+
+.theme-pixel .roster-title-row {
+  margin-top: -2px;
+}
+
+/* ── Tables (Carved Wood Header + Parchment Scrollable Sheet) ─────────────── */
+.theme-pixel .table-card {
+  --fg: var(--px-ink);
+  --fg-muted: var(--px-ink-muted);
+  --border: var(--px-wood-hi);
+  --border-subtle: #c8ab76;
+
+  background: var(--px-parchment);
+  border: 4px solid var(--px-wood-frame);
+  outline: 2px solid var(--px-wood-dk);
+  box-shadow: var(--px-drop-md);
+  color: var(--px-ink);
+  margin: 0 0 16px;
+  overflow: hidden;
+}
+
+.theme-pixel .table-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--px-wood-mid);
+  border-bottom: 3px solid var(--px-wood-dk);
+  color: var(--px-cream);
+  font-family: var(--px-font-display);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-shadow: 1px 1px 0 var(--px-wood-dk);
+}
+
+.theme-pixel .table-header span:last-child {
+  font-family: var(--px-font-body);
+  font-size: 11px;
+  color: var(--px-tan);
+  text-shadow: none;
+  text-transform: none;
+}
+
+.theme-pixel .table-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.theme-pixel table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--px-ink);
+  font-family: var(--px-font-body);
+  font-size: 13px;
+}
+
+.theme-pixel th {
+  background: var(--px-parchment-2);
+  color: var(--px-ink-muted);
+  border-bottom: 2px solid var(--px-wood-dk);
+  font-family: var(--px-font-display);
+  font-size: 8px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 8px 10px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.theme-pixel td {
+  padding: 8px 10px;
+  border-bottom: 1px solid #c9ab78;
+  color: var(--px-ink);
+  vertical-align: middle;
+}
+
+.theme-pixel tbody tr:nth-child(odd) {
+  background: var(--px-parchment-well);
+}
+
+.theme-pixel tbody tr:nth-child(even) {
+  background: var(--px-parchment);
+}
+
+.theme-pixel tbody tr:hover {
+  background: #e9d9aa;
+}
+
+.theme-pixel td a {
+  color: var(--px-emerald-text);
+  font-weight: 700;
+}
+
+.theme-pixel th.num,
+.theme-pixel td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Stat Cards (.grid-4) ─────────────────────────────────────────────────── */
+.theme-pixel .grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.theme-pixel .stat-card {
+  background-color: var(--px-parchment);
+  border: 8px solid transparent;
+  border-image: url(/assets/arena/ui_panel_parchment.png) 12 fill / 8px stretch;
+  image-rendering: pixelated;
+  box-shadow: var(--px-drop-sm);
+  padding: 6px 8px;
+  color: var(--px-ink);
+}
+
+.theme-pixel .stat-label {
+  font-family: var(--px-font-display);
+  font-size: 8px;
+  line-height: 1.3;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--px-ink-muted);
+  margin-bottom: 4px;
+}
+
+.theme-pixel .stat-val {
+  font-family: var(--px-font-display);
+  font-size: 16px;
+  line-height: 1.25;
+  color: var(--px-emerald-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Hall of Fame Trophy Cards ────────────────────────────────────────────── */
+.theme-pixel .trophy-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.theme-pixel .trophy-card {
+  --fg: var(--px-ink);
+  --fg-muted: var(--px-ink-muted);
+  --accent: var(--px-gold-dk);
+
+  background-color: var(--px-parchment);
+  border: 10px solid transparent;
+  border-image: url(/assets/arena/ui_panel_parchment.png) 12 fill / 10px stretch;
+  image-rendering: pixelated;
+  box-shadow: var(--px-drop-md);
+  color: var(--px-ink);
+  padding: 8px 10px;
+}
+
+.theme-pixel .trophy-card h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: var(--px-font-display);
+  font-size: 9px;
+  line-height: 1.35;
+  color: var(--px-ink);
+  margin: 0 0 8px;
+  padding-bottom: 6px;
+  border-bottom: 2px solid #c8ab76;
+}
+
+.theme-pixel .arena-hof-date {
+  font-size: 11px;
+  color: var(--px-ink-muted);
+  margin: -2px 0 6px;
+  font-weight: 600;
+}
+
+.theme-pixel .trophy-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 0;
+  border-bottom: 1px dashed #c9ab78;
+  font-size: 13px;
+}
+
+.theme-pixel .trophy-item:last-child {
+  border-bottom: 0;
+}
+
+.theme-pixel .trophy-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--px-ink);
+  font-weight: 600;
+}
+
+.theme-pixel .trophy-val {
+  color: var(--px-emerald-text);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.theme-pixel .trophy-date {
+  font-size: 11px;
+  color: var(--px-ink-muted);
+}
+
+/* ── Quests & Challenges ──────────────────────────────────────────────────── */
+.theme-pixel .quest-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.theme-pixel .quest-card {
+  --fg: var(--px-ink);
+  --fg-muted: var(--px-ink-muted);
+
+  background-color: var(--px-parchment);
+  border: 10px solid transparent;
+  border-image: url(/assets/arena/ui_panel_parchment.png) 12 fill / 10px stretch;
+  image-rendering: pixelated;
+  box-shadow: var(--px-drop-md);
+  color: var(--px-ink);
+  padding: 8px 10px;
+}
+
+.theme-pixel .quests-counter {
+  font-family: var(--px-font-display);
+  font-size: 10px;
+  color: var(--px-gold-hi);
+  text-shadow: 1px 1px 0 var(--px-wood-dk);
+}
+
+.theme-pixel .challenge-box {
+  background-color: var(--px-parchment-2);
+  border: 3px solid var(--px-wood-dk);
+  padding: 10px;
+  color: var(--px-ink);
+}
+
+.theme-pixel .challenge-row {
+  border-bottom: 1px solid #c9ab78;
+  padding: 7px 0;
+}
+
+.theme-pixel .challenge-row:last-child {
+  border-bottom: 0;
+}
+
+/* ── Profiles Roster, Ribbons, Sparklines & Heatmaps ──────────────────────── */
+.theme-pixel .roster-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.theme-pixel .roster-card {
+  --fg: var(--px-ink);
+  --fg-muted: var(--px-ink-muted);
+  --accent: var(--px-gold-dk);
+
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background-color: var(--px-parchment);
+  border: 10px solid transparent;
+  border-image: url(/assets/arena/ui_panel_parchment.png) 12 fill / 10px stretch;
+  image-rendering: pixelated;
+  box-shadow: var(--px-drop-md);
+  color: var(--px-ink);
+  padding: 8px 10px;
+  text-decoration: none;
+}
+
+.theme-pixel .roster-card:hover {
+  filter: brightness(1.04);
+  color: var(--px-ink);
+}
+
+.theme-pixel .roster-name {
+  font-family: var(--px-font-display);
+  font-size: 10px;
+  line-height: 1.3;
+  color: var(--px-ink);
+}
+
+.theme-pixel .roster-stats {
+  color: var(--px-ink-muted);
+  font-size: 12px;
+}
+
+.theme-pixel .roster-stats strong {
+  color: var(--px-ink);
+}
+
+.theme-pixel .ribbon,
+.theme-pixel .mini-ribbon {
+  display: flex;
+  gap: 3px;
+}
+
+.theme-pixel .ribbon-day,
+.theme-pixel .mini-sq {
+  border: 1px solid rgba(59, 34, 20, 0.35);
+}
+
+.theme-pixel .spark-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+}
+
+.theme-pixel .spark-card {
+  background: var(--px-parchment-well);
+  border: 2px solid var(--px-wood-dk);
+  padding: 8px 10px;
+  color: var(--px-ink);
+}
+
+.theme-pixel .spark-name {
+  font-family: var(--px-font-display);
+  font-size: 8.5px;
+  color: var(--px-ink);
+}
+
+.theme-pixel .spark-delta {
+  color: var(--px-emerald-text);
+  font-weight: 700;
+  font-size: 11px;
+}
+
+.theme-pixel .heatmap-wrap {
+  background: var(--px-bg-deep);
+  border: 3px solid var(--px-wood-dk);
+  padding: 8px;
+  overflow-x: auto;
+}
+
+.theme-pixel .heatmap-legend {
+  color: var(--px-ink-muted);
+  font-size: 11px;
+  margin-top: 8px;
+}
+
+/* ── Collapsibles, Page Chrome, Pagination, Filters, Login & Forms ────────── */
+.theme-pixel .collapsible {
+  background-color: var(--px-wood-mid);
+  border: 8px solid transparent;
+  border-image: url(/assets/arena/ui_panel_wood.png) 12 fill / 8px stretch;
+  image-rendering: pixelated;
+  box-shadow: var(--px-drop-md);
+  color: var(--px-cream);
+  padding: 4px 8px;
+  margin: 14px 0;
+}
+
+.theme-pixel .collapsible > summary {
+  font-family: var(--px-font-display);
+  font-size: 9px;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--px-cream);
+  text-shadow: 1px 1px 0 var(--px-wood-dk);
+  cursor: pointer;
+  padding: 6px 4px;
+}
+
+.theme-pixel .page-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.theme-pixel .page-crumb,
+.theme-pixel .page-crumb-link {
+  font-size: 13px;
+  color: var(--px-tan);
+}
+
+.theme-pixel .page-crumb strong {
+  color: var(--px-cream);
+}
+
+.theme-pixel .pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 14px 0;
+}
+
+.theme-pixel .filter-bar {
+  background-color: var(--px-parchment);
+  border: 8px solid transparent;
+  border-image: url(/assets/arena/ui_panel_parchment.png) 12 fill / 8px stretch;
+  image-rendering: pixelated;
+  box-shadow: var(--px-drop-sm);
+  color: var(--px-ink);
+  padding: 8px 10px;
+  margin-bottom: 14px;
+}
+
+.theme-pixel .login-card {
+  --fg: var(--px-ink);
+  --fg-muted: var(--px-ink-muted);
+
+  background-color: var(--px-parchment);
+  border: 12px solid transparent;
+  border-image: url(/assets/arena/ui_panel_parchment.png) 12 fill / 12px stretch;
+  image-rendering: pixelated;
+  box-shadow: var(--px-drop-md);
+  color: var(--px-ink);
+  padding: 16px;
+}
+
+.theme-pixel .form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+
+.theme-pixel .field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* ── Site-Wide Responsive Adjustments ─────────────────────────────────────── */
+@media (max-width: 640px) {
+  .theme-pixel .grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .theme-pixel .card-picker-grid,
+  .theme-pixel .profile-armory-sections {
+    grid-template-columns: 1fr;
+  }
+
+  .theme-pixel .arena-cards-slots {
+    gap: 8px;
+  }
+
+  .theme-pixel .slot-card-name {
+    font-size: 8px;
+  }
+}
