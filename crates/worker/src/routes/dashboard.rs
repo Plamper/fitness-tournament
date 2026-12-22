@@ -26,6 +26,14 @@ use url::Url;
 use wasm_bindgen::JsValue;
 use worker::{D1Database, D1PreparedStatement, Env, Request, Response, Result};
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PassTargetView {
+    pub athlete_name: String,
+    pub target_rank: usize,
+    pub reps: u32,
+    pub is_hang: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct LogFormView {
     pub active_athletes: Vec<AthleteRow>,
@@ -87,6 +95,7 @@ pub struct SetPreviewView {
     pub proj_goal_met: bool,
     pub already_goal_met: bool,
     pub reps_to_goal: Option<u32>,
+    pub pass_target: Option<PassTargetView>,
     pub bonus_threshold: Option<u32>,
     pub beats_max_prev: Option<String>,
     pub cta_label: String,
@@ -188,6 +197,42 @@ struct SetPreviewPartial {
 #[template(path = "partials/log_cta_oob.html")]
 struct LogCtaOobPartial {
     cta_label: String,
+}
+
+fn find_next_athlete_to_pass(
+    athlete_id: i64,
+    day_points: &HashMap<i64, f64>,
+    athletes: &[AthleteRow],
+) -> Option<(String, usize, f64)> {
+    let my_pts = day_points.get(&athlete_id).copied().unwrap_or(0.0);
+    let mut ranked: Vec<(&AthleteRow, f64)> = athletes
+        .iter()
+        .filter_map(|a| {
+            let pts = day_points.get(&a.id).copied().unwrap_or(0.0);
+            (pts > 0.0).then_some((a, pts))
+        })
+        .collect();
+    ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.id.cmp(&b.0.id)));
+
+    let mut target: Option<(usize, &AthleteRow, f64)> = None;
+    for (idx, (a, pts)) in ranked.iter().enumerate() {
+        if a.id == athlete_id || *pts <= my_pts + 1e-6 {
+            continue;
+        }
+        match target {
+            None => target = Some((idx + 1, a, *pts)),
+            Some((_, prev_a, prev_pts)) => {
+                if *pts < prev_pts - 1e-6 || ((*pts - prev_pts).abs() <= 1e-6 && a.id < prev_a.id) {
+                    target = Some((idx + 1, a, *pts));
+                }
+            }
+        }
+    }
+
+    target.map(|(rank, a, pts)| {
+        let needed = (pts - my_pts).floor() + 1.0;
+        (a.display_name.clone(), rank, needed)
+    })
 }
 
 fn parse_form_pairs(body: &str) -> (HashMap<String, String>, Vec<String>) {
@@ -502,6 +547,7 @@ async fn build_set_preview(
     missing_bodyweight: bool,
     modifiers: &[String],
     athlete_maxes: &[AthleteMaxes],
+    active_athletes: &[AthleteRow],
     logs_for_target_opt: Option<&[ActivityLogRow]>,
     target_date: &str,
     today: &str,
@@ -568,8 +614,8 @@ async fn build_set_preview(
     } else {
         None
     };
-    let cur_today = match snapshot_pts {
-        Some(pts) => pts,
+    let (cur_today, owned_day_points) = match snapshot_pts {
+        Some(pts) => (pts, None),
         None => {
             let owned_logs;
             let logs_for_day = match logs_for_target_opt {
@@ -580,7 +626,8 @@ async fn build_set_preview(
                 }
             };
             let day_points = compute_day_points_by_athlete(logs_for_day, athlete_maxes, scoring);
-            day_points.get(&athlete_id).copied().unwrap_or(0.0)
+            let cur = day_points.get(&athlete_id).copied().unwrap_or(0.0);
+            (cur, Some(day_points))
         }
     };
     let proj_today = cur_today + total.unwrap_or(0.0);
@@ -598,6 +645,34 @@ async fn build_set_preview(
             daily_goal - cur_today,
             athlete_maxes,
         )
+    } else {
+        None
+    };
+
+    let pass_target = if already_goal_met
+        && !is_retroactive_date
+        && machine_missing_msg.is_none()
+        && !crate::cron::is_berlin_win_cutoff_reached(chrono::Utc::now())
+    {
+        owned_day_points.as_ref().and_then(|pts_map| {
+            let (name, rank, needed_pts) =
+                find_next_athlete_to_pass(athlete_id, pts_map, active_athletes)?;
+            let reps_needed = reps_needed_for_points(
+                scoring,
+                athlete_id,
+                exercise,
+                effective_modifiers,
+                added_load_pct,
+                needed_pts,
+                athlete_maxes,
+            )?;
+            Some(PassTargetView {
+                athlete_name: name,
+                target_rank: rank,
+                reps: reps_needed,
+                is_hang: exercise == "Hang (sec)",
+            })
+        })
     } else {
         None
     };
@@ -652,6 +727,7 @@ async fn build_set_preview(
         proj_goal_met,
         already_goal_met,
         reps_to_goal,
+        pass_target,
         bonus_threshold,
         beats_max_prev,
         cta_label,
@@ -672,11 +748,18 @@ fn format_logged_button_label(sets: i64, total_pts: Option<f64>) -> String {
     }
 }
 
-fn build_set_logged_trigger_json(sets: i64, total_pts: Option<f64>) -> String {
+fn build_set_logged_trigger_json(
+    sets: i64,
+    total_pts: Option<f64>,
+    logged_at_iso: Option<&str>,
+    is_today_own_set: bool,
+) -> String {
     let label = format_logged_button_label(sets, total_pts);
     serde_json::json!({
         "ft:setLogged": {
             "label": label,
+            "loggedAt": logged_at_iso,
+            "isTodayOwnSet": is_today_own_set,
         }
     })
     .to_string()
@@ -749,6 +832,7 @@ pub async fn get_dashboard(req: Request, db: &D1Database, user: &AuthUser) -> Re
         false,
         &default_mods,
         &athlete_maxes,
+        &data.active_athletes,
         None,
         &today,
         &today,
@@ -940,6 +1024,7 @@ pub async fn get_log_form_partial(
         false,
         &selected_modifiers,
         &target_maxes,
+        &active_athletes,
         None,
         &target_date,
         &today,
@@ -1059,6 +1144,7 @@ pub async fn post_preview(mut req: Request, db: &D1Database, user: &AuthUser) ->
         missing_bodyweight,
         &modifiers,
         &target_maxes,
+        &athletes_rows,
         None,
         &target_date,
         &today,
@@ -1527,6 +1613,7 @@ pub async fn post_log_set(
         false,
         &modifiers,
         &target_maxes,
+        &data.active_athletes,
         Some(&post_logs),
         &target_date,
         &today,
@@ -1548,7 +1635,13 @@ pub async fn post_log_set(
         undo,
         repeat,
     };
-    let trigger_json = build_set_logged_trigger_json(sets, total_pts);
+    let is_today_own_set = !is_past_date && user.athlete.as_ref().map(|a| a.id) == Some(athlete_id);
+    let trigger_json = build_set_logged_trigger_json(
+        sets,
+        total_pts,
+        is_today_own_set.then_some(logged_at_iso.as_str()),
+        is_today_own_set,
+    );
     render_html_with_oob_and_trigger(&tpl, &oob, Some(&trigger_json), 200)
 }
 
@@ -1759,6 +1852,7 @@ pub async fn post_undo_sets(
         form_missing_bw,
         &form_mods,
         &target_maxes,
+        &data.active_athletes,
         Some(&post_logs),
         &view_date,
         &today,
@@ -2070,9 +2164,49 @@ mod tests {
         assert_eq!(format_logged_button_label(1, None), "Logged!");
         assert_eq!(format_logged_button_label(2, None), "Logged 2 sets!");
 
-        let trigger = build_set_logged_trigger_json(2, Some(120.0));
+        let trigger =
+            build_set_logged_trigger_json(2, Some(120.0), Some("2026-12-21T16:00:00Z"), true);
         assert!(trigger.is_ascii());
         let parsed: serde_json::Value = serde_json::from_str(&trigger).unwrap();
         assert_eq!(parsed["ft:setLogged"]["label"], "Logged 2 sets! +120 pts");
+        assert_eq!(parsed["ft:setLogged"]["loggedAt"], "2026-12-21T16:00:00Z");
+        assert_eq!(parsed["ft:setLogged"]["isTodayOwnSet"], true);
+    }
+
+    #[test]
+    fn test_find_next_athlete_to_pass() {
+        let athletes = vec![
+            athlete(1, "Seb"),
+            athlete(2, "Oliver"),
+            athlete(3, "Leon"),
+            athlete(4, "Zero"),
+        ];
+        let mut pts = HashMap::new();
+        pts.insert(1, 520.0);
+        pts.insert(2, 610.5);
+        pts.insert(3, 800.0);
+        pts.insert(4, 0.0);
+
+        // Athlete #3 trailing #2 by 90.5 -> need 91 pts to strictly pass
+        let next = find_next_athlete_to_pass(1, &pts, &athletes).unwrap();
+        assert_eq!(next.0, "Oliver");
+        assert_eq!(next.1, 2);
+        assert!((next.2 - 91.0).abs() < 1e-6);
+
+        // Leader has nobody to pass
+        assert_eq!(find_next_athlete_to_pass(3, &pts, &athletes), None);
+
+        // Tied with leader -> nobody strictly ahead
+        pts.insert(1, 800.0);
+        assert_eq!(find_next_athlete_to_pass(1, &pts, &athletes), None);
+
+        // Athlete below someone with a tie at next tier picks lowest id
+        pts.insert(1, 500.0);
+        pts.insert(2, 610.0);
+        pts.insert(3, 610.0);
+        let next_tie = find_next_athlete_to_pass(1, &pts, &athletes).unwrap();
+        assert_eq!(next_tie.0, "Oliver");
+        assert_eq!(next_tie.1, 1);
+        assert!((next_tie.2 - 111.0).abs() < 1e-6);
     }
 }
