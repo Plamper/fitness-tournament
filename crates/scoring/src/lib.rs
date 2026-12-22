@@ -1253,6 +1253,23 @@ pub fn compute_live_streak(
     (goal_met, display_streak)
 }
 
+pub const STREAK_REPAIR_POINTS: f64 = 5000.0;
+
+/// Compute `(goal_met, live_streak, repaired_today)` accounting for a 1-day 5000-pt repair window.
+pub fn compute_live_streak_with_repair(
+    settings: &ScoringSettings,
+    stored_streak: i64,
+    today_points: f64,
+    repairable_streak: i64,
+    is_repair_day: bool,
+) -> (bool, i64, bool) {
+    if is_repair_day && repairable_streak > 0 && today_points >= STREAK_REPAIR_POINTS {
+        return (true, repairable_streak + 2, true);
+    }
+    let (goal_met, live_streak) = compute_live_streak(settings, stored_streak, today_points);
+    (goal_met, live_streak, false)
+}
+
 /// Classify any exercise into movement categories (used by the `Full Body Athlete` quest tracker).
 pub fn exercise_categories(config: &ScoringConfig, exercise: &str) -> Vec<MovementCategory> {
     config
@@ -2054,6 +2071,30 @@ mod tests {
         assert_ne!(
             select_daily_variable_quests(&quests, 46372, 4),
             select_daily_variable_quests(&quests, 46373, 4)
+        );
+    }
+
+    #[test]
+    fn test_compute_live_streak_with_repair() {
+        let settings = ScoringSettings::default();
+        // On repair day below 5000 pts: normal daily goal check (not yet repaired).
+        assert_eq!(
+            compute_live_streak_with_repair(&settings, 0, 4999.0, 12, true),
+            (true, 1, false)
+        );
+        assert_eq!(
+            compute_live_streak_with_repair(&settings, 0, 200.0, 12, true),
+            (false, 0, false)
+        );
+        // On repair day at or above 5000 pts: restores broken streak + 2 (bridges missed day + today).
+        assert_eq!(
+            compute_live_streak_with_repair(&settings, 0, 5000.0, 12, true),
+            (true, 14, true)
+        );
+        // Not a repair day: 5000 pts does not resurrect an expired streak.
+        assert_eq!(
+            compute_live_streak_with_repair(&settings, 0, 5000.0, 12, false),
+            (true, 1, false)
         );
     }
 

@@ -11,7 +11,7 @@ use crate::history::{
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Timelike};
 use chrono_tz::Europe::Berlin;
 use fitness_scoring::{
-    compute_effective_reps, compute_live_streak, exercise_categories, parse_modifiers,
+    compute_effective_reps, compute_live_streak_with_repair, exercise_categories, parse_modifiers,
     AthleteMaxes, MovementCategory, ScoringConfig,
 };
 use serde::{Deserialize, Serialize};
@@ -1426,8 +1426,21 @@ pub fn compute_wrapped_data(
             .and_then(|m| m.get(today_str))
             .map(|s| s.points)
             .unwrap_or(0.0);
-        let (today_goal_met, live_streak) =
-            compute_live_streak(&scoring.settings, athlete.current_streak, today_pts);
+        let is_repair_day = athlete.repair_expires_date.as_deref() == Some(today_str);
+        let (today_goal_met, live_streak, repaired_today) = compute_live_streak_with_repair(
+            &scoring.settings,
+            athlete.current_streak,
+            today_pts,
+            athlete.repairable_streak,
+            is_repair_day,
+        );
+        if repaired_today {
+            for d in compute_active_streak_adjusted_dates(live_streak, today_date, dmap) {
+                if d.as_str() >= period_start && d.as_str() <= period_end {
+                    period_adjusted.insert(d);
+                }
+            }
+        }
         let period_floor_streak = if athlete.current_streak > 0 {
             let active_start = last_settled_date - Duration::days(athlete.current_streak - 1);
             let active_end = if today_goal_met && today_date > last_settled_date {
@@ -1437,6 +1450,15 @@ pub fn compute_wrapped_data(
             };
             let ov_start = active_start.max(start_date);
             let ov_end = active_end.min(end_date);
+            if ov_end >= ov_start {
+                ((ov_end - ov_start).num_days() + 1).min(live_streak)
+            } else {
+                0
+            }
+        } else if repaired_today && live_streak > 0 {
+            let active_start = today_date - Duration::days(live_streak - 1);
+            let ov_start = active_start.max(start_date);
+            let ov_end = today_date.min(end_date);
             if ov_end >= ov_start {
                 ((ov_end - ov_start).num_days() + 1).min(live_streak)
             } else {
@@ -1479,7 +1501,7 @@ pub fn compute_wrapped_data(
         };
         let mut best_streak = compute_best_streak(dmap, &rollover_adjusted, streak_floor);
         if is_full_history && goals_met > 0 {
-            best_streak = best_streak.min(goals_met as i64);
+            best_streak = best_streak.min(goals_met as i64).max(streak_floor);
         }
         let goal_hit_rate_pct =
             ((goals_met as f64 / effective_period_days as f64) * 100.0).min(100.0);
@@ -2501,6 +2523,8 @@ mod tests {
             daily_goals_met: 0,
             current_streak: 0,
             best_streak: 0,
+            repairable_streak: 0,
+            repair_expires_date: None,
             created_at: "2026-01-01T00:00:00Z".to_string(),
         }
     }
@@ -3225,5 +3249,67 @@ mod tests {
         );
         assert_eq!(seb.goals_met, 1);
         assert_eq!(seb.wins, 1);
+    }
+
+    #[test]
+    fn test_wrapped_live_streak_repair_day_parity() {
+        let scoring = ScoringConfig::default();
+        let mut oliver = mk_athlete(2, "Oliver");
+        oliver.current_streak = 0;
+        oliver.best_streak = 15;
+        oliver.daily_goals_met = 15;
+        oliver.repairable_streak = 15;
+        oliver.repair_expires_date = Some("2026-12-20".to_string());
+
+        let logs = vec![mk_log(
+            1,
+            "2026-12-20",
+            "2026-12-20T18:00:00Z",
+            2,
+            "quest",
+            "Q",
+            5000.0,
+            "Standard",
+            0.0,
+            5000.0,
+            0,
+        )];
+        let last_settled = NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
+
+        let (_, bounded) = compute_wrapped_data(
+            &[oliver.clone()],
+            &logs,
+            &[],
+            &[],
+            &[],
+            &HashMap::new(),
+            &[],
+            &[],
+            &scoring,
+            "2026-12-01",
+            "2026-12-20",
+            "2026-12-20",
+            last_settled,
+            false,
+        );
+        assert_eq!(bounded[0].best_streak, 17);
+
+        let (_, full) = compute_wrapped_data(
+            &[oliver],
+            &logs,
+            &[],
+            &[],
+            &[],
+            &HashMap::new(),
+            &[],
+            &[],
+            &scoring,
+            "2026-12-01",
+            "2026-12-20",
+            "2026-12-20",
+            last_settled,
+            true,
+        );
+        assert_eq!(full[0].best_streak, 17);
     }
 }

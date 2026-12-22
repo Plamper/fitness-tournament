@@ -5,6 +5,28 @@
      data-last-set-at="{{ data.my_last_set_at_iso.as_deref().unwrap_or("") }}"
      hidden></div>
 
+{% match data.streak_repair_banner %}
+  {% when Some with (rb) %}
+  <div class="repair-banner {% if rb.repaired %}is-repaired{% endif %}" role="status">
+    {% if rb.repaired %}
+    <div class="repair-banner-top">
+      <strong><svg class="icon icon-streak is-active" aria-hidden="true"><use href="#icon-flame"/></svg> Streak Repaired!</strong>
+      <span class="mono">{{ rb.cur_pts_fmt }} / {{ rb.target_pts_fmt }} pts</span>
+    </div>
+    <p class="repair-banner-text">Your {{ rb.broken_streak }}-day streak restores to <strong>{{ rb.restored_streak }}</strong> at midnight.</p>
+    {% else %}
+    <div class="repair-banner-top">
+      <strong>Streak Repair ({{ rb.broken_streak }}-day streak broke yesterday)</strong>
+      <span class="mono">{{ rb.cur_pts_fmt }} / {{ rb.target_pts_fmt }} pts · {{ rb.remaining_fmt }} left</span>
+    </div>
+    <p class="repair-banner-text">Hit {{ rb.target_pts_fmt }} pts today to restore your streak. Today only.</p>
+    {% endif %}
+    <div class="repair-track" aria-hidden="true">
+      <div class="repair-fill {% if rb.repaired %}done{% endif %}" style="width: {{ rb.pct }}%;"></div>
+    </div>
+  </div>
+  {% when None %}{% endmatch %}
+
 {% match flash_msg %}
   {% when Some with (msg) %}
   <div class="notice notice-{{ flash_kind }} notice-row" role="status">
