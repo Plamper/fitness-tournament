@@ -515,7 +515,7 @@ pub fn build_winner_copy(
         url: "/".to_string(),
         tag: format!("ft-win-{tournament_date}"),
         urgency,
-        badge: (!goal_met).then_some(1),
+        badge: Some(if goal_met { 0 } else { 1 }),
     }
 }
 
@@ -1519,7 +1519,7 @@ mod tests {
         assert_eq!(win_sub_goal.badge, Some(1));
 
         let win_done = build_winner_copy("2026-12-21", 1, 600.0, 500.0, 4, &[], true);
-        assert_eq!(win_done.badge, None);
+        assert_eq!(win_done.badge, Some(0));
 
         let wrapped = build_wrapped_launch_copy("2026 Wrapped", "2026-wrapped", false);
         assert_eq!(wrapped.badge, None);
