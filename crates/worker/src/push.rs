@@ -519,7 +519,7 @@ pub fn build_winner_copy(
         url: "/".to_string(),
         tag: format!("ft-win-{tournament_date}"),
         urgency,
-        badge: (!goal_met).then_some(1),
+        badge: Some(if goal_met { 0 } else { 1 }),
     }
 }
 
@@ -683,9 +683,12 @@ pub fn detect_sniper_targets(points_by_id: &HashMap<i64, f64>, max_gap: f64) -> 
 
     let leader_points = ranked[0].1;
     let mut targets = Vec::new();
-    for (idx, (athlete_id, your_points)) in ranked.iter().enumerate().skip(1).take(2) {
+    for (idx, (athlete_id, your_points)) in ranked.iter().enumerate() {
         let gap_points = leader_points - *your_points;
-        if gap_points > SCORE_EPS && gap_points <= max_gap + SCORE_EPS {
+        if gap_points <= SCORE_EPS {
+            continue;
+        }
+        if gap_points <= max_gap + SCORE_EPS {
             targets.push(SniperTarget {
                 athlete_id: *athlete_id,
                 rank: idx + 1,
@@ -693,6 +696,9 @@ pub fn detect_sniper_targets(points_by_id: &HashMap<i64, f64>, max_gap: f64) -> 
                 leader_points,
                 gap_points,
             });
+            if targets.len() >= 2 {
+                break;
+            }
         }
     }
     targets
@@ -705,7 +711,7 @@ pub fn build_sniper_copy(
     goal_met: bool,
     rep_hint: Option<(&str, u32)>,
 ) -> NotificationCopy {
-    let gap = fmt_rounded((target.gap_points.floor() + 1.0).max(1.0));
+    let gap = fmt_rounded(target.gap_points.max(1.0));
     let hint = match rep_hint {
         Some((ex, reps)) if reps > 0 => format!(" (~{reps} {ex})"),
         _ => String::new(),
@@ -729,7 +735,7 @@ pub fn build_sniper_copy(
         url: "/".to_string(),
         tag: format!("ft-sniper-{tournament_date}-{}", target.athlete_id),
         urgency: "high",
-        badge: (!goal_met).then_some(1),
+        badge: Some(if goal_met { 0 } else { 1 }),
     }
 }
 
@@ -1605,7 +1611,7 @@ mod tests {
         assert_eq!(win_sub_goal.badge, Some(1));
 
         let win_done = build_winner_copy("2026-12-21", 1, 600.0, 500.0, 4, &[], true);
-        assert_eq!(win_done.badge, None);
+        assert_eq!(win_done.badge, Some(0));
 
         let wrapped = build_wrapped_launch_copy("2026 Wrapped", "2026-wrapped", false);
         assert_eq!(wrapped.badge, None);
@@ -1657,6 +1663,18 @@ mod tests {
         // Tied at #1 is not trailing #1
         pts.insert(2, 1000.0);
         assert!(detect_sniper_targets(&pts, SNIPER_MAX_GAP_POINTS).is_empty());
+
+        // 3-way tie at #1 still selects the first trailing contender with 1-based rank.
+        let mut tied_top = HashMap::new();
+        tied_top.insert(1, 1000.0);
+        tied_top.insert(2, 1000.0);
+        tied_top.insert(3, 1000.0);
+        tied_top.insert(4, 950.0);
+        let tied_targets = detect_sniper_targets(&tied_top, SNIPER_MAX_GAP_POINTS);
+        assert_eq!(tied_targets.len(), 1);
+        assert_eq!(tied_targets[0].athlete_id, 4);
+        assert_eq!(tied_targets[0].rank, 4);
+        assert!((tied_targets[0].gap_points - 50.0).abs() < 1e-6);
     }
 
     #[test]
@@ -1676,7 +1694,8 @@ mod tests {
             Some(("Pull-ups", 18)),
         );
         assert!(copy_hint.body.contains("Felix"));
-        assert!(copy_hint.body.contains("251"));
+        assert!(copy_hint.body.contains("250"));
+        assert!(!copy_hint.body.contains("251"));
         assert!(copy_hint.body.contains("#2"));
         assert!(copy_hint.body.contains("~18 Pull-ups"));
         assert_eq!(copy_hint.urgency, "high");
@@ -1684,7 +1703,7 @@ mod tests {
 
         let copy_done = build_sniper_copy("2026-12-21", &target, "Felix", true, None);
         assert!(!copy_done.body.contains("(~"));
-        assert_eq!(copy_done.badge, None);
+        assert_eq!(copy_done.badge, Some(0));
     }
 
     #[test]

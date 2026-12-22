@@ -121,6 +121,7 @@ pub struct NavDailyStatus {
     pub goal_pct: f64,
     pub goal_met: bool,
     pub live_streak: i64,
+    pub today_berlin: String,
 }
 
 impl NavDailyStatus {
@@ -146,6 +147,7 @@ impl NavDailyStatus {
             goal_pct,
             goal_met,
             live_streak,
+            today_berlin: today_berlin(),
         }
     }
 }
