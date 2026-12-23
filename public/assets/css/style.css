@@ -1714,9 +1714,21 @@ details.collapsible > summary {
 
 .scoring-table input[type="text"],
 .scoring-table input[type="number"],
+.scoring-table input[type="url"],
 .scoring-table select {
   padding: 0.32rem 0.45rem;
   font-size: 0.82rem;
+}
+
+.admin-guide-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 190px;
+}
+
+.admin-guide-stack input {
+  width: 100%;
 }
 
 .cat-checks {
@@ -2090,6 +2102,42 @@ label {
   font-weight: 500;
   color: var(--accent);
   margin-right: auto;
+}
+
+.exercise-guide-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.55rem;
+  margin-top: 0.35rem;
+  padding: 0.35rem 0.55rem;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(24, 22, 22, 0.72);
+  font-family: var(--font-ui);
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+
+.exercise-guide-box[hidden],
+.exercise-guide-cue[hidden],
+.exercise-guide-link[hidden] {
+  display: none;
+}
+
+.exercise-guide-cue {
+  color: var(--fg-muted);
+}
+
+.exercise-guide-link {
+  color: var(--accent);
+  white-space: nowrap;
+  text-decoration: none;
+  border-bottom: 1px solid rgba(196, 178, 138, 0.35);
+}
+
+.exercise-guide-link:hover {
+  border-bottom-color: var(--accent);
 }
 
 .load-toggle-pill.is-active {
@@ -3131,4 +3179,86 @@ th.num .sort-th-btn {
 
 #logs-clear-filters-btn[hidden] {
   display: none;
+.push-tpl-section {
+  margin-top: 1rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.push-tpl-help {
+  margin: 0.45rem 0 0.7rem;
+  font-size: 0.84rem;
+  color: var(--fg-muted);
+}
+
+.push-tpl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.push-tpl-item {
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.push-tpl-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  padding: 0.55rem 0.75rem;
+  cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: 0.88rem;
+  color: var(--fg);
+}
+
+.push-tpl-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.push-tpl-body {
+  padding: 0.65rem 0.75rem 0.75rem;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.push-tpl-desc,
+.push-tpl-tokens {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--fg-muted);
+}
+
+.push-tpl-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.push-tpl-textarea {
+  width: 100%;
+  min-height: 5.5rem;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  background: var(--bg-card);
+  color: var(--fg);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.push-tpl-actions,
+.push-tpl-reset {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
 }
