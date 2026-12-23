@@ -1428,7 +1428,7 @@ fn build_emom_preview_view(
             let missing_msg = if rounds == 0 || rounds > EMOM_MAX_ROUNDS {
                 format!("Enter between 1 and {EMOM_MAX_ROUNDS} rounds.")
             } else if !is_valid_emom_percentage(pct) {
-                "Pick a percentage between 20% and 80% in 5% steps.".to_string()
+                "Pick a percentage between 20% and 100% in 5% steps.".to_string()
             } else {
                 format!(
                     "Set your {} max on your Profile to calculate {exercise} EMOM targets.",
@@ -1712,7 +1712,7 @@ pub async fn post_log_emom(
         let msg = if !is_active_cali {
             "Select an active calisthenics exercise for EMOM.".to_string()
         } else if !is_valid_emom_percentage(pct) {
-            "Select a percentage between 20% and 80% in 5% steps.".to_string()
+            "Select a percentage between 20% and 100% in 5% steps.".to_string()
         } else if rounds == 0 || rounds > EMOM_MAX_ROUNDS {
             format!("Rounds must be between 1 and {EMOM_MAX_ROUNDS}.")
         } else {

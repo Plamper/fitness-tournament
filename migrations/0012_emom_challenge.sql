@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS emom_logs (
   tournament_date TEXT NOT NULL,
   logged_at TEXT NOT NULL,
   exercise TEXT NOT NULL,
-  pct INTEGER NOT NULL CHECK (pct >= 20 AND pct <= 80 AND pct % 5 = 0),
+  pct INTEGER NOT NULL CHECK (pct >= 20 AND pct <= 100 AND pct % 5 = 0),
   target_reps INTEGER NOT NULL CHECK (target_reps >= 1),
   rounds INTEGER NOT NULL CHECK (rounds >= 1),
   scaled_max REAL NOT NULL,

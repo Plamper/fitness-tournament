@@ -1185,7 +1185,9 @@ pub fn score_set(
     }
 }
 
-pub const EMOM_PERCENTAGES: &[u32] = &[20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80];
+pub const EMOM_PERCENTAGES: &[u32] = &[
+    20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100,
+];
 pub const EMOM_MAX_ROUNDS: u32 = 180;
 
 pub fn is_valid_emom_percentage(pct: u32) -> bool {
@@ -2418,7 +2420,11 @@ mod tests {
         assert!(compute_emom_preview(&cfg, 1, "Machine Push", 50, 10, &athletes).is_none());
         assert!(compute_emom_preview(&cfg, 1, "Push-ups", 52, 10, &athletes).is_none());
         assert!(compute_emom_preview(&cfg, 1, "Push-ups", 15, 10, &athletes).is_none());
-        assert!(compute_emom_preview(&cfg, 1, "Push-ups", 85, 10, &athletes).is_none());
+        // Upper bound: 100% is valid and matches full max; 105% is rejected.
+        let max_pct = compute_emom_preview(&cfg, 1, "Push-ups", 100, 10, &athletes)
+            .expect("100% EMOM preview");
+        assert_eq!(max_pct.target_reps, (base_max.round().max(1.0)) as u32);
+        assert!(compute_emom_preview(&cfg, 1, "Push-ups", 105, 10, &athletes).is_none());
         assert!(compute_emom_preview(&cfg, 1, "Push-ups", 50, 0, &athletes).is_none());
         assert!(
             compute_emom_preview(&cfg, 1, "Push-ups", 50, EMOM_MAX_ROUNDS + 1, &athletes).is_none()
