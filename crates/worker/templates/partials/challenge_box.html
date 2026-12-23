@@ -32,6 +32,9 @@
     <div class="notice notice-{{ c.flash_kind }}">{{ msg }}</div>
     {% when None %}{% endmatch %}
 
+  {% if c.participants.is_empty() %}
+  <p style="color: var(--fg-muted); font-size: 0.88rem; margin: 0;">No participants yet. Log Day 1 to get on the board.</p>
+  {% else %}
   <div class="burpee-list">
     {% for p in c.participants %}
     <div class="burpee-row">
@@ -48,4 +51,5 @@
     </div>
     {% endfor %}
   </div>
+  {% endif %}
 </div>
