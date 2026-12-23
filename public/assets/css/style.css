@@ -3080,3 +3080,55 @@ label {
     justify-content: center;
   }
 }
+
+.sort-th-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.15rem 0.3rem;
+  margin: -0.15rem -0.3rem;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sort-th-btn:hover,
+.sort-th-btn:focus-visible {
+  color: var(--accent);
+  background: rgba(196, 178, 138, 0.1);
+}
+
+th[data-sort-dir="desc"] .sort-th-btn,
+th[data-sort-dir="asc"] .sort-th-btn {
+  color: var(--accent);
+}
+
+th.num .sort-th-btn {
+  justify-content: flex-end;
+}
+
+.sort-indicator {
+  display: inline-block;
+  min-width: 0.7em;
+  font-size: 0.72em;
+  line-height: 1;
+  color: var(--accent);
+}
+
+.logs-filter-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+#logs-clear-filters-btn[hidden] {
+  display: none;
+}

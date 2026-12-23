@@ -40,27 +40,27 @@
       <span>{{ profiles.len() }} athletes</span>
     </figcaption>
     <div class="table-scroll">
-      <table>
+      <table data-sortable-table>
         <thead>
           <tr>
-            <th>Athlete</th>
-            <th class="num">Wins</th>
-            <th class="num">Goals Met</th>
-            <th class="num">Streak</th>
+            <th aria-sort="none"><button type="button" class="sort-th-btn" data-sort-col="0" data-sort-type="text">Athlete<span class="sort-indicator" aria-hidden="true"></span></button></th>
+            <th class="num" aria-sort="none"><button type="button" class="sort-th-btn" data-sort-col="1" data-sort-type="num">Wins<span class="sort-indicator" aria-hidden="true"></span></button></th>
+            <th class="num" aria-sort="none"><button type="button" class="sort-th-btn" data-sort-col="2" data-sort-type="num">Goals Met<span class="sort-indicator" aria-hidden="true"></span></button></th>
+            <th class="num" aria-sort="none"><button type="button" class="sort-th-btn" data-sort-col="3" data-sort-type="num">Streak<span class="sort-indicator" aria-hidden="true"></span></button></th>
             {% for ex in core_exercises %}
-            <th class="num">{{ ex }}</th>
+            <th class="num" aria-sort="none"><button type="button" class="sort-th-btn" data-sort-col="{{ loop.index0 + 4 }}" data-sort-type="num">{{ ex }}<span class="sort-indicator" aria-hidden="true"></span></button></th>
             {% endfor %}
           </tr>
         </thead>
         <tbody>
           {% for p in profiles %}
-          <tr>
-            <td><a href="/profiles/{{ p.id }}"><strong>{{ p.display_name }}</strong></a></td>
-            <td class="num">{{ p.wins }}</td>
-            <td class="num">{{ p.daily_goals_met }}</td>
-            <td class="num"><span class="inline-icon">{{ p.current_streak }}<svg class="icon icon-streak {% if p.current_streak > 0 %}is-active{% endif %}" aria-hidden="true"><use href="#icon-flame"/></svg></span></td>
+          <tr data-orig-index="{{ loop.index0 }}">
+            <td data-sort-value="{{ p.display_name }}"><a href="/profiles/{{ p.id }}"><strong>{{ p.display_name }}</strong></a></td>
+            <td class="num" data-sort-value="{{ p.wins }}">{{ p.wins }}</td>
+            <td class="num" data-sort-value="{{ p.daily_goals_met }}">{{ p.daily_goals_met }}</td>
+            <td class="num" data-sort-value="{{ p.current_streak }}"><span class="inline-icon">{{ p.current_streak }}<svg class="icon icon-streak {% if p.current_streak > 0 %}is-active{% endif %}" aria-hidden="true"><use href="#icon-flame"/></svg></span></td>
             {% for cell in p.max_cells %}
-            <td class="num">{{ cell }}</td>
+            <td class="num"{% match cell.sort_value %}{% when Some with (v) %} data-sort-value="{{ v }}"{% when None %}{% endmatch %}>{{ cell.display }}</td>
             {% endfor %}
           </tr>
           {% endfor %}
