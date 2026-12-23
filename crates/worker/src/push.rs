@@ -440,32 +440,314 @@ fn fill_template(
         .replace("{co_winners}", co_winners)
 }
 
+const WRAPPED_LAUNCH_TEMPLATES: &[(&str, &str)] = &[(
+    "{title} is ready!",
+    "Tap to unwrap your tournament highlights, top exercises, streaks & squad awards.",
+)];
+
+pub const MAX_NOTIFICATION_VARIANTS: usize = 30;
+pub const MAX_NOTIFICATION_TITLE_CHARS: usize = 200;
+pub const MAX_NOTIFICATION_BODY_CHARS: usize = 500;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NotificationKind {
+    ActiveStreak,
+    FreshGoal,
+    WinnerSolo,
+    WinnerTie,
+    WinnerSubGoal,
+    Overtake,
+    Sniper,
+    PeerNudge,
+    WrappedLaunch,
+}
+
+impl NotificationKind {
+    pub const ALL: &'static [NotificationKind] = &[
+        NotificationKind::ActiveStreak,
+        NotificationKind::FreshGoal,
+        NotificationKind::WinnerSolo,
+        NotificationKind::WinnerTie,
+        NotificationKind::WinnerSubGoal,
+        NotificationKind::Overtake,
+        NotificationKind::Sniper,
+        NotificationKind::PeerNudge,
+        NotificationKind::WrappedLaunch,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            NotificationKind::ActiveStreak => "active_streak",
+            NotificationKind::FreshGoal => "fresh_goal",
+            NotificationKind::WinnerSolo => "winner_solo",
+            NotificationKind::WinnerTie => "winner_tie",
+            NotificationKind::WinnerSubGoal => "winner_sub_goal",
+            NotificationKind::Overtake => "overtake",
+            NotificationKind::Sniper => "sniper",
+            NotificationKind::PeerNudge => "peer_nudge",
+            NotificationKind::WrappedLaunch => "wrapped_launch",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key.trim() {
+            "active_streak" => Some(NotificationKind::ActiveStreak),
+            "fresh_goal" => Some(NotificationKind::FreshGoal),
+            "winner_solo" => Some(NotificationKind::WinnerSolo),
+            "winner_tie" => Some(NotificationKind::WinnerTie),
+            "winner_sub_goal" => Some(NotificationKind::WinnerSubGoal),
+            "overtake" => Some(NotificationKind::Overtake),
+            "sniper" => Some(NotificationKind::Sniper),
+            "peer_nudge" => Some(NotificationKind::PeerNudge),
+            "wrapped_launch" => Some(NotificationKind::WrappedLaunch),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            NotificationKind::ActiveStreak => "21:30 Streak Reminder (active streak)",
+            NotificationKind::FreshGoal => "21:30 Goal Reminder (0-day streak)",
+            NotificationKind::WinnerSolo => "21:30 Solo Winner",
+            NotificationKind::WinnerTie => "21:30 Tied Winner",
+            NotificationKind::WinnerSubGoal => "21:30 Winner Below Daily Goal",
+            NotificationKind::Overtake => "Lead Change / Overtake",
+            NotificationKind::Sniper => "21:05 Pre-Cutoff Sniper",
+            NotificationKind::PeerNudge => "15:00 Peer Nudge",
+            NotificationKind::WrappedLaunch => "Wrapped Launch",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            NotificationKind::ActiveStreak => {
+                "Sent at 21:30 to athletes with an active streak who are still below the daily goal."
+            }
+            NotificationKind::FreshGoal => {
+                "Sent at 21:30 to athletes without an active streak who are still below the daily goal."
+            }
+            NotificationKind::WinnerSolo => {
+                "Sent at 21:30 to the sole daily winner when their daily goal is already met."
+            }
+            NotificationKind::WinnerTie => {
+                "Sent at 21:30 to tied co-winners when their daily goal is already met."
+            }
+            NotificationKind::WinnerSubGoal => {
+                "Combined 21:30 notification when the daily winner is still below the daily goal."
+            }
+            NotificationKind::Overtake => {
+                "Sent immediately when another athlete takes sole #1 from the previous leader."
+            }
+            NotificationKind::Sniper => {
+                "Sent at 21:05 to the first two trailing athletes within 500 pts of #1."
+            }
+            NotificationKind::PeerNudge => {
+                "Sent when a teammate who already met their goal nudges an athlete after 15:00."
+            }
+            NotificationKind::WrappedLaunch => {
+                "Sent when a Wrapped edition is published live (and for Wrapped test pushes)."
+            }
+        }
+    }
+
+    pub fn placeholders(self) -> &'static [&'static str] {
+        match self {
+            NotificationKind::ActiveStreak | NotificationKind::FreshGoal => {
+                &["{pts}", "{goal}", "{rem}", "{streak}", "{next_streak}"]
+            }
+            NotificationKind::WinnerSolo => &["{pts}", "{goal}", "{streak}"],
+            NotificationKind::WinnerTie => &["{pts}", "{goal}", "{streak}", "{co_winners}"],
+            NotificationKind::WinnerSubGoal => {
+                &["{pts}", "{goal}", "{rem}", "{streak}", "{co_winners}"]
+            }
+            NotificationKind::Overtake => &["{name}", "{their_pts}", "{your_pts}", "{gap}"],
+            NotificationKind::Sniper => &["{rank}", "{gap}", "{leader}", "{hint}"],
+            NotificationKind::PeerNudge => &["{sender}", "{streak}", "{rem}"],
+            NotificationKind::WrappedLaunch => &["{title}"],
+        }
+    }
+
+    pub fn default_variants(self) -> Vec<NotificationVariant> {
+        let pairs = match self {
+            NotificationKind::ActiveStreak => ACTIVE_STREAK_TEMPLATES,
+            NotificationKind::FreshGoal => FRESH_GOAL_TEMPLATES,
+            NotificationKind::WinnerSolo => WINNER_SOLO_TEMPLATES,
+            NotificationKind::WinnerTie => WINNER_TIE_TEMPLATES,
+            NotificationKind::WinnerSubGoal => WINNER_SUB_GOAL_TEMPLATES,
+            NotificationKind::Overtake => OVERTAKE_LEAD_TEMPLATES,
+            NotificationKind::Sniper => SNIPER_TEMPLATES,
+            NotificationKind::PeerNudge => PEER_NUDGE_TEMPLATES,
+            NotificationKind::WrappedLaunch => WRAPPED_LAUNCH_TEMPLATES,
+        };
+        pairs
+            .iter()
+            .map(|(title, body)| NotificationVariant {
+                title: (*title).to_string(),
+                body: (*body).to_string(),
+            })
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationVariant {
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct NotificationTemplateRow {
+    pub kind: String,
+    pub variants_json: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct NotificationTemplates {
+    overrides: HashMap<NotificationKind, Vec<NotificationVariant>>,
+}
+
+impl NotificationTemplates {
+    pub fn from_rows(rows: Vec<NotificationTemplateRow>) -> Self {
+        let mut overrides = HashMap::new();
+        for row in rows {
+            let Some(kind) = NotificationKind::from_key(&row.kind) else {
+                continue;
+            };
+            let Ok(parsed) = serde_json::from_str::<Vec<NotificationVariant>>(&row.variants_json)
+            else {
+                continue;
+            };
+            let valid: Vec<NotificationVariant> = parsed
+                .into_iter()
+                .filter_map(|v| {
+                    let title = v.title.trim().to_string();
+                    let body = v.body.trim().to_string();
+                    (!title.is_empty() && !body.is_empty())
+                        .then_some(NotificationVariant { title, body })
+                })
+                .collect();
+            if !valid.is_empty() {
+                overrides.insert(kind, valid);
+            }
+        }
+        Self { overrides }
+    }
+
+    pub fn variants(&self, kind: NotificationKind) -> Vec<NotificationVariant> {
+        self.overrides
+            .get(&kind)
+            .filter(|v| !v.is_empty())
+            .cloned()
+            .unwrap_or_else(|| kind.default_variants())
+    }
+
+    pub fn is_customized(&self, kind: NotificationKind) -> bool {
+        self.overrides
+            .get(&kind)
+            .map(|v| !v.is_empty())
+            .unwrap_or(false)
+    }
+
+    pub fn customized_count(&self) -> usize {
+        NotificationKind::ALL
+            .iter()
+            .filter(|&&k| self.is_customized(k))
+            .count()
+    }
+
+    pub fn select_variant(
+        &self,
+        kind: NotificationKind,
+        tournament_date: &str,
+        athlete_id: i64,
+        salt: u64,
+    ) -> NotificationVariant {
+        let list = self.variants(kind);
+        let idx = variant_index(tournament_date, athlete_id, salt, list.len());
+        list.into_iter()
+            .nth(idx)
+            .unwrap_or_else(|| kind.default_variants().remove(0))
+    }
+}
+
+pub fn format_variants_textarea(variants: &[NotificationVariant]) -> String {
+    variants
+        .iter()
+        .map(|v| format!("{} | {}", v.title, v.body))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn parse_variants_textarea(raw: &str) -> std::result::Result<Vec<NotificationVariant>, String> {
+    let mut out = Vec::new();
+    for (idx, line) in raw.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let line_no = idx + 1;
+        let Some((raw_title, raw_body)) = trimmed.split_once('|') else {
+            return Err(format!(
+                "Line {line_no}: expected \"Title | Body\" separated by '|'."
+            ));
+        };
+        let title = raw_title.trim().to_string();
+        let body = raw_body.trim().to_string();
+        if title.is_empty() {
+            return Err(format!("Line {line_no}: title cannot be empty."));
+        }
+        if body.is_empty() {
+            return Err(format!("Line {line_no}: body cannot be empty."));
+        }
+        if title.chars().count() > MAX_NOTIFICATION_TITLE_CHARS {
+            return Err(format!(
+                "Line {line_no}: title exceeds {MAX_NOTIFICATION_TITLE_CHARS} characters."
+            ));
+        }
+        if body.chars().count() > MAX_NOTIFICATION_BODY_CHARS {
+            return Err(format!(
+                "Line {line_no}: body exceeds {MAX_NOTIFICATION_BODY_CHARS} characters."
+            ));
+        }
+        out.push(NotificationVariant { title, body });
+    }
+    if out.is_empty() {
+        return Err("Enter at least one notification line (\"Title | Body\").".to_string());
+    }
+    if out.len() > MAX_NOTIFICATION_VARIANTS {
+        return Err(format!(
+            "Too many variants ({}); maximum is {MAX_NOTIFICATION_VARIANTS}.",
+            out.len()
+        ));
+    }
+    Ok(out)
+}
+
 pub fn build_streak_reminder_copy(
     tournament_date: &str,
     athlete_id: i64,
     points: f64,
     daily_goal: f64,
     current_streak: i64,
+    templates: &NotificationTemplates,
 ) -> NotificationCopy {
     let pts = fmt_rounded(points);
     let goal = fmt_rounded(daily_goal);
     let rem = fmt_rounded((daily_goal - points).max(1.0));
-    let (title_tpl, body_tpl) = if current_streak > 0 {
-        let idx = variant_index(
+    let variant = if current_streak > 0 {
+        templates.select_variant(
+            NotificationKind::ActiveStreak,
             tournament_date,
             athlete_id,
             1,
-            ACTIVE_STREAK_TEMPLATES.len(),
-        );
-        ACTIVE_STREAK_TEMPLATES[idx]
+        )
     } else {
-        let idx = variant_index(tournament_date, athlete_id, 2, FRESH_GOAL_TEMPLATES.len());
-        FRESH_GOAL_TEMPLATES[idx]
+        templates.select_variant(NotificationKind::FreshGoal, tournament_date, athlete_id, 2)
     };
 
     NotificationCopy {
-        title: fill_template(title_tpl, &pts, &goal, &rem, current_streak, ""),
-        body: fill_template(body_tpl, &pts, &goal, &rem, current_streak, ""),
+        title: fill_template(&variant.title, &pts, &goal, &rem, current_streak, ""),
+        body: fill_template(&variant.body, &pts, &goal, &rem, current_streak, ""),
         url: "/".to_string(),
         tag: format!("ft-streak-{tournament_date}"),
         urgency: "high",
@@ -473,6 +755,7 @@ pub fn build_streak_reminder_copy(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn build_winner_copy(
     tournament_date: &str,
     athlete_id: i64,
@@ -481,40 +764,61 @@ pub fn build_winner_copy(
     current_streak: i64,
     co_winner_names: &[String],
     goal_met: bool,
+    templates: &NotificationTemplates,
 ) -> NotificationCopy {
     let pts = fmt_rounded(points);
     let goal = fmt_rounded(daily_goal);
     let rem = fmt_rounded((daily_goal - points).max(1.0));
     let co_winners = co_winner_names.join(", ");
 
-    let (title_tpl, body_tpl, urgency) = if !goal_met {
-        let idx = variant_index(
-            tournament_date,
-            athlete_id,
-            3,
-            WINNER_SUB_GOAL_TEMPLATES.len(),
-        );
-        let (t, b) = WINNER_SUB_GOAL_TEMPLATES[idx];
-        (t, b, "high")
+    let (variant, urgency) = if !goal_met {
+        (
+            templates.select_variant(
+                NotificationKind::WinnerSubGoal,
+                tournament_date,
+                athlete_id,
+                3,
+            ),
+            "high",
+        )
     } else if co_winner_names.is_empty() {
-        let idx = variant_index(tournament_date, athlete_id, 4, WINNER_SOLO_TEMPLATES.len());
-        let (t, b) = WINNER_SOLO_TEMPLATES[idx];
-        (t, b, "normal")
+        (
+            templates.select_variant(NotificationKind::WinnerSolo, tournament_date, athlete_id, 4),
+            "normal",
+        )
     } else {
-        let idx = variant_index(tournament_date, athlete_id, 5, WINNER_TIE_TEMPLATES.len());
-        let (t, b) = WINNER_TIE_TEMPLATES[idx];
-        (t, b, "normal")
+        (
+            templates.select_variant(NotificationKind::WinnerTie, tournament_date, athlete_id, 5),
+            "normal",
+        )
     };
 
-    let mut body = fill_template(body_tpl, &pts, &goal, &rem, current_streak, &co_winners);
-    if !goal_met && !co_winner_names.is_empty() {
+    let mut body = fill_template(
+        &variant.body,
+        &pts,
+        &goal,
+        &rem,
+        current_streak,
+        &co_winners,
+    );
+    if !goal_met
+        && !co_winner_names.is_empty()
+        && !templates.is_customized(NotificationKind::WinnerSubGoal)
+    {
         body = format!(
             "Tied with {co_winners} at {pts} pts — log {rem} more before midnight to hit {goal}!"
         );
     }
 
     NotificationCopy {
-        title: fill_template(title_tpl, &pts, &goal, &rem, current_streak, &co_winners),
+        title: fill_template(
+            &variant.title,
+            &pts,
+            &goal,
+            &rem,
+            current_streak,
+            &co_winners,
+        ),
         body,
         url: "/".to_string(),
         tag: format!("ft-win-{tournament_date}"),
@@ -602,19 +906,19 @@ pub fn build_overtake_copy(
     overtaken_id: i64,
     overtaker_points: f64,
     overtaken_points: f64,
+    templates: &NotificationTemplates,
 ) -> NotificationCopy {
     let their_pts = fmt_rounded(overtaker_points);
     let your_pts = fmt_rounded(overtaken_points);
     // Whole points strictly needed to pass the new leader back.
     let gap = fmt_rounded(((overtaker_points - overtaken_points).max(0.0) + 1.0).floor());
 
-    let idx = variant_index(
+    let variant = templates.select_variant(
+        NotificationKind::Overtake,
         tournament_date,
         overtaken_id,
         11,
-        OVERTAKE_LEAD_TEMPLATES.len(),
     );
-    let (title_tpl, body_tpl) = OVERTAKE_LEAD_TEMPLATES[idx];
 
     let fill = |tpl: &str| {
         tpl.replace("{name}", overtaker_name)
@@ -624,8 +928,8 @@ pub fn build_overtake_copy(
     };
 
     NotificationCopy {
-        title: fill(title_tpl),
-        body: fill(body_tpl),
+        title: fill(&variant.title),
+        body: fill(&variant.body),
         url: "/".to_string(),
         tag: format!("ft-overtake-{tournament_date}-{overtaken_id}"),
         urgency: "normal",
@@ -633,12 +937,23 @@ pub fn build_overtake_copy(
     }
 }
 
-pub fn build_wrapped_launch_copy(title: &str, slug: &str, is_test: bool) -> NotificationCopy {
+pub fn build_wrapped_launch_copy(
+    title: &str,
+    slug: &str,
+    is_test: bool,
+    templates: &NotificationTemplates,
+) -> NotificationCopy {
     let prefix = if is_test { "[Test] " } else { "" };
+    let variant = templates
+        .variants(NotificationKind::WrappedLaunch)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| NotificationKind::WrappedLaunch.default_variants().remove(0));
+    let rendered_title = variant.title.replace("{title}", title);
+    let rendered_body = variant.body.replace("{title}", title);
     NotificationCopy {
-        title: format!("{prefix}{title} is ready!"),
-        body: "Tap to unwrap your tournament highlights, top exercises, streaks & squad awards."
-            .to_string(),
+        title: format!("{prefix}{rendered_title}"),
+        body: rendered_body,
         url: format!("/wrapped/{slug}"),
         tag: format!("ft-wrapped-{slug}"),
         urgency: "normal",
@@ -710,19 +1025,19 @@ pub fn build_sniper_copy(
     leader_name: &str,
     goal_met: bool,
     rep_hint: Option<(&str, u32)>,
+    templates: &NotificationTemplates,
 ) -> NotificationCopy {
     let gap = fmt_rounded(target.gap_points.max(1.0));
     let hint = match rep_hint {
         Some((ex, reps)) if reps > 0 => format!(" (~{reps} {ex})"),
         _ => String::new(),
     };
-    let idx = variant_index(
+    let variant = templates.select_variant(
+        NotificationKind::Sniper,
         tournament_date,
         target.athlete_id,
         17,
-        SNIPER_TEMPLATES.len(),
     );
-    let (title_tpl, body_tpl) = SNIPER_TEMPLATES[idx];
     let fill = |tpl: &str| {
         tpl.replace("{rank}", &target.rank.to_string())
             .replace("{gap}", &gap)
@@ -730,8 +1045,8 @@ pub fn build_sniper_copy(
             .replace("{hint}", &hint)
     };
     NotificationCopy {
-        title: fill(title_tpl),
-        body: fill(body_tpl),
+        title: fill(&variant.title),
+        body: fill(&variant.body),
         url: "/".to_string(),
         tag: format!("ft-sniper-{tournament_date}-{}", target.athlete_id),
         urgency: "high",
@@ -802,18 +1117,19 @@ pub fn build_peer_nudge_copy(
     target_points: f64,
     daily_goal: f64,
     target_streak: i64,
+    templates: &NotificationTemplates,
 ) -> NotificationCopy {
     let rem = fmt_rounded((daily_goal - target_points).max(1.0));
-    let idx = variant_index(tournament_date, target_id, 29, PEER_NUDGE_TEMPLATES.len());
-    let (title_tpl, body_tpl) = PEER_NUDGE_TEMPLATES[idx];
+    let variant =
+        templates.select_variant(NotificationKind::PeerNudge, tournament_date, target_id, 29);
     let fill = |tpl: &str| {
         tpl.replace("{sender}", sender_name)
             .replace("{streak}", &target_streak.to_string())
             .replace("{rem}", &rem)
     };
     NotificationCopy {
-        title: fill(title_tpl),
-        body: fill(body_tpl),
+        title: fill(&variant.title),
+        body: fill(&variant.body),
         url: "/".to_string(),
         tag: format!("ft-nudge-{tournament_date}-{target_id}"),
         urgency: "high",
@@ -822,8 +1138,65 @@ pub fn build_peer_nudge_copy(
 }
 
 // ---------------------------------------------------------------------------
-// D1 Subscription Helpers
+// D1 Template & Subscription Helpers
 // ---------------------------------------------------------------------------
+
+pub async fn load_notification_templates(db: &D1Database) -> Result<NotificationTemplates> {
+    let rows = db
+        .prepare("SELECT kind, variants_json FROM push_notification_templates")
+        .all()
+        .await?
+        .results::<NotificationTemplateRow>()?;
+    Ok(NotificationTemplates::from_rows(rows))
+}
+
+pub async fn load_notification_template_for_kind(
+    db: &D1Database,
+    kind: NotificationKind,
+) -> Result<NotificationTemplates> {
+    let rows = db
+        .prepare(
+            "SELECT kind, variants_json FROM push_notification_templates WHERE kind = ?1 LIMIT 1",
+        )
+        .bind(&[JsValue::from_str(kind.key())])?
+        .all()
+        .await?
+        .results::<NotificationTemplateRow>()?;
+    Ok(NotificationTemplates::from_rows(rows))
+}
+
+pub async fn save_notification_template(
+    db: &D1Database,
+    kind: NotificationKind,
+    variants: &[NotificationVariant],
+    updated_at: &str,
+) -> Result<()> {
+    let json =
+        serde_json::to_string(variants).map_err(|e| worker::Error::RustError(e.to_string()))?;
+    db.prepare(
+        "INSERT INTO push_notification_templates (kind, variants_json, updated_at) \
+         VALUES (?1, ?2, ?3) \
+         ON CONFLICT(kind) DO UPDATE SET \
+           variants_json = excluded.variants_json, \
+           updated_at = excluded.updated_at",
+    )
+    .bind(&[
+        JsValue::from_str(kind.key()),
+        JsValue::from_str(&json),
+        JsValue::from_str(updated_at),
+    ])?
+    .run()
+    .await?;
+    Ok(())
+}
+
+pub async fn reset_notification_template(db: &D1Database, kind: NotificationKind) -> Result<()> {
+    db.prepare("DELETE FROM push_notification_templates WHERE kind = ?1")
+        .bind(&[JsValue::from_str(kind.key())])?
+        .run()
+        .await?;
+    Ok(())
+}
 
 pub async fn list_subscriptions_for_athletes(
     db: &D1Database,
@@ -895,6 +1268,9 @@ pub async fn maybe_enqueue_overtake_pushes(
         return Ok(0);
     }
 
+    let templates = load_notification_template_for_kind(db, NotificationKind::Overtake)
+        .await
+        .unwrap_or_default();
     let copy_by_aid: HashMap<i64, NotificationCopy> = events
         .into_iter()
         .map(|ev| {
@@ -904,6 +1280,7 @@ pub async fn maybe_enqueue_overtake_pushes(
                 ev.overtaken_athlete_id,
                 ev.overtaker_points,
                 ev.overtaken_points,
+                &templates,
             );
             (ev.overtaken_athlete_id, copy)
         })
@@ -1479,10 +1856,11 @@ mod tests {
 
     #[test]
     fn test_rotating_notification_copy_varies_across_dates() {
+        let templates = NotificationTemplates::default();
         let mut seen_titles = std::collections::HashSet::new();
         for day in 1..=20 {
             let date = format!("2026-12-{day:02}");
-            let copy = build_streak_reminder_copy(&date, 1, 220.0, 500.0, 5);
+            let copy = build_streak_reminder_copy(&date, 1, 220.0, 500.0, 5, &templates);
             assert!(copy.body.contains("280") || copy.title.contains("280"));
             assert!(copy.body.contains('5') || copy.title.contains('5'));
             seen_titles.insert(copy.title);
@@ -1493,7 +1871,7 @@ mod tests {
             seen_titles.len()
         );
 
-        let sub_win = build_winner_copy("2026-12-17", 2, 320.0, 500.0, 3, &[], false);
+        let sub_win = build_winner_copy("2026-12-17", 2, 320.0, 500.0, 3, &[], false, &templates);
         assert!(
             sub_win.title.contains("320") || sub_win.body.contains("320"),
             "Expected points in combined win notification: {sub_win:?}"
@@ -1512,15 +1890,18 @@ mod tests {
             3,
             &["Oliver".to_string()],
             true,
+            &templates,
         );
         assert!(tie_win.body.contains("Oliver"));
         assert!(tie_win.body.contains("640"));
 
-        let live_wrapped = build_wrapped_launch_copy("2026 Wrapped", "2026-wrapped", false);
+        let live_wrapped =
+            build_wrapped_launch_copy("2026 Wrapped", "2026-wrapped", false, &templates);
         assert_eq!(live_wrapped.title, "2026 Wrapped is ready!");
         assert_eq!(live_wrapped.url, "/wrapped/2026-wrapped");
 
-        let test_wrapped = build_wrapped_launch_copy("2026 Wrapped", "test-2026-wrapped", true);
+        let test_wrapped =
+            build_wrapped_launch_copy("2026 Wrapped", "test-2026-wrapped", true, &templates);
         assert!(test_wrapped.title.starts_with("[Test] "));
         assert_eq!(test_wrapped.url, "/wrapped/test-2026-wrapped");
     }
@@ -1591,7 +1972,8 @@ mod tests {
 
     #[test]
     fn test_build_overtake_copy() {
-        let lead = build_overtake_copy("2026-12-19", "Felix", 3, 650.2, 600.0);
+        let templates = NotificationTemplates::default();
+        let lead = build_overtake_copy("2026-12-19", "Felix", 3, 650.2, 600.0, &templates);
         assert!(lead.title.contains("Felix"));
         assert!(lead.body.contains("650"));
         assert!(lead.body.contains("600"));
@@ -1604,16 +1986,18 @@ mod tests {
 
     #[test]
     fn test_notification_badge_policy_and_push_job_compat() {
-        let streak = build_streak_reminder_copy("2026-12-21", 1, 200.0, 500.0, 4);
+        let templates = NotificationTemplates::default();
+        let streak = build_streak_reminder_copy("2026-12-21", 1, 200.0, 500.0, 4, &templates);
         assert_eq!(streak.badge, Some(1));
 
-        let win_sub_goal = build_winner_copy("2026-12-21", 1, 350.0, 500.0, 4, &[], false);
+        let win_sub_goal =
+            build_winner_copy("2026-12-21", 1, 350.0, 500.0, 4, &[], false, &templates);
         assert_eq!(win_sub_goal.badge, Some(1));
 
-        let win_done = build_winner_copy("2026-12-21", 1, 600.0, 500.0, 4, &[], true);
+        let win_done = build_winner_copy("2026-12-21", 1, 600.0, 500.0, 4, &[], true, &templates);
         assert_eq!(win_done.badge, Some(0));
 
-        let wrapped = build_wrapped_launch_copy("2026 Wrapped", "2026-wrapped", false);
+        let wrapped = build_wrapped_launch_copy("2026 Wrapped", "2026-wrapped", false, &templates);
         assert_eq!(wrapped.badge, None);
 
         // Older in-flight queue jobs without `badge` must still deserialize cleanly.
@@ -1679,6 +2063,7 @@ mod tests {
 
     #[test]
     fn test_build_sniper_copy() {
+        let templates = NotificationTemplates::default();
         let target = SniperTarget {
             athlete_id: 2,
             rank: 2,
@@ -1692,6 +2077,7 @@ mod tests {
             "Felix",
             false,
             Some(("Pull-ups", 18)),
+            &templates,
         );
         assert!(copy_hint.body.contains("Felix"));
         assert!(copy_hint.body.contains("250"));
@@ -1701,7 +2087,7 @@ mod tests {
         assert_eq!(copy_hint.urgency, "high");
         assert_eq!(copy_hint.badge, Some(1));
 
-        let copy_done = build_sniper_copy("2026-12-21", &target, "Felix", true, None);
+        let copy_done = build_sniper_copy("2026-12-21", &target, "Felix", true, None, &templates);
         assert!(!copy_done.body.contains("(~"));
         assert_eq!(copy_done.badge, Some(0));
     }
@@ -1759,12 +2145,174 @@ mod tests {
 
     #[test]
     fn test_build_peer_nudge_copy() {
-        let copy = build_peer_nudge_copy("2026-12-21", "Felix", 2, 180.0, 500.0, 7);
+        let templates = NotificationTemplates::default();
+        let copy = build_peer_nudge_copy("2026-12-21", "Felix", 2, 180.0, 500.0, 7, &templates);
         assert!(copy.title.contains("Felix") || copy.body.contains("Felix"));
         assert!(copy.body.contains("320"));
         assert!(copy.body.contains('7'));
         assert_eq!(copy.tag, "ft-nudge-2026-12-21-2");
         assert_eq!(copy.urgency, "high");
         assert_eq!(copy.badge, Some(1));
+    }
+
+    #[test]
+    fn test_notification_template_textarea_parse_and_format() {
+        let raw = "\n  First title | First body with | pipe  \n\nSecond | Body 2\n";
+        let parsed = parse_variants_textarea(raw).expect("valid textarea");
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].title, "First title");
+        assert_eq!(parsed[0].body, "First body with | pipe");
+        let roundtrip = format_variants_textarea(&parsed);
+        assert_eq!(parse_variants_textarea(&roundtrip).unwrap(), parsed);
+
+        assert!(parse_variants_textarea("   \n\n").is_err());
+        assert!(parse_variants_textarea("Missing delimiter").is_err());
+        assert!(parse_variants_textarea(" | Empty title").is_err());
+        assert!(parse_variants_textarea("Empty body |   ").is_err());
+
+        let long_title = format!("{} | Body", "a".repeat(MAX_NOTIFICATION_TITLE_CHARS + 1));
+        assert!(parse_variants_textarea(&long_title).is_err());
+        let long_body = format!("Title | {}", "b".repeat(MAX_NOTIFICATION_BODY_CHARS + 1));
+        assert!(parse_variants_textarea(&long_body).is_err());
+
+        let too_many = (0..=MAX_NOTIFICATION_VARIANTS)
+            .map(|i| format!("T{i} | B{i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(parse_variants_textarea(&too_many).is_err());
+    }
+
+    #[test]
+    fn test_custom_notification_templates_override_all_kinds() {
+        let mk_row = |kind: NotificationKind, title: &str, body: &str| NotificationTemplateRow {
+            kind: kind.key().to_string(),
+            variants_json: serde_json::to_string(&vec![NotificationVariant {
+                title: title.to_string(),
+                body: body.to_string(),
+            }])
+            .unwrap(),
+        };
+        let mut rows = vec![
+            NotificationTemplateRow {
+                kind: "unknown_kind".to_string(),
+                variants_json: "[]".to_string(),
+            },
+            NotificationTemplateRow {
+                kind: "sniper".to_string(),
+                variants_json: "not json".to_string(),
+            },
+            NotificationTemplateRow {
+                kind: "peer_nudge".to_string(),
+                variants_json: r#"[{"title":"  ","body":"blank"}]"#.to_string(),
+            },
+            mk_row(
+                NotificationKind::ActiveStreak,
+                "AS {streak}->{next_streak}",
+                "{pts}/{goal} ({rem})",
+            ),
+            mk_row(NotificationKind::FreshGoal, "FG {goal}", "{rem} left"),
+            mk_row(NotificationKind::WinnerSolo, "WS {pts}", "goal {goal}"),
+            mk_row(NotificationKind::WinnerTie, "WT {co_winners}", "{pts}"),
+            mk_row(
+                NotificationKind::WinnerSubGoal,
+                "WSG {co_winners}",
+                "{pts} / {rem} / {goal}",
+            ),
+            mk_row(
+                NotificationKind::Overtake,
+                "OT {name}",
+                "{their_pts}-{your_pts}={gap}",
+            ),
+            mk_row(
+                NotificationKind::WrappedLaunch,
+                "WRAP {title}",
+                "Open {title}",
+            ),
+        ];
+        let templates = NotificationTemplates::from_rows(rows.clone());
+        assert_eq!(templates.customized_count(), 7);
+        assert!(!templates.is_customized(NotificationKind::Sniper));
+        assert!(!templates.is_customized(NotificationKind::PeerNudge));
+
+        assert_eq!(
+            build_streak_reminder_copy("2026-12-22", 1, 200.0, 500.0, 5, &templates).title,
+            "AS 5->6"
+        );
+        assert_eq!(
+            build_streak_reminder_copy("2026-12-22", 1, 200.0, 500.0, 0, &templates).title,
+            "FG 500"
+        );
+        assert_eq!(
+            build_winner_copy("2026-12-22", 1, 600.0, 500.0, 5, &[], true, &templates).title,
+            "WS 600"
+        );
+        assert_eq!(
+            build_winner_copy(
+                "2026-12-22",
+                1,
+                600.0,
+                500.0,
+                5,
+                &["Oliver".to_string()],
+                true,
+                &templates
+            )
+            .title,
+            "WT Oliver"
+        );
+        let sub_tie = build_winner_copy(
+            "2026-12-22",
+            1,
+            300.0,
+            500.0,
+            5,
+            &["Oliver".to_string()],
+            false,
+            &templates,
+        );
+        assert_eq!(sub_tie.title, "WSG Oliver");
+        assert_eq!(sub_tie.body, "300 / 200 / 500");
+
+        let overtake = build_overtake_copy("2026-12-22", "Felix", 1, 650.0, 600.0, &templates);
+        assert_eq!(overtake.title, "OT Felix");
+        assert_eq!(overtake.body, "650-600=51");
+
+        let wrapped = build_wrapped_launch_copy("2026 Wrapped", "2026-wrapped", true, &templates);
+        assert_eq!(wrapped.title, "[Test] WRAP 2026 Wrapped");
+        assert_eq!(wrapped.body, "Open 2026 Wrapped");
+
+        rows.push(mk_row(
+            NotificationKind::Sniper,
+            "SN #{rank}",
+            "{leader} +{gap}{hint}",
+        ));
+        rows.push(mk_row(
+            NotificationKind::PeerNudge,
+            "PN {sender}",
+            "{streak}d {rem}",
+        ));
+        let all_templates = NotificationTemplates::from_rows(rows);
+        assert_eq!(all_templates.customized_count(), 9);
+        let target = SniperTarget {
+            athlete_id: 2,
+            rank: 2,
+            your_points: 750.0,
+            leader_points: 1000.0,
+            gap_points: 250.0,
+        };
+        let sniper = build_sniper_copy(
+            "2026-12-22",
+            &target,
+            "Felix",
+            false,
+            Some(("Pull-ups", 10)),
+            &all_templates,
+        );
+        assert_eq!(sniper.title, "SN #2");
+        assert_eq!(sniper.body, "Felix +250 (~10 Pull-ups)");
+        let nudge =
+            build_peer_nudge_copy("2026-12-22", "Felix", 2, 180.0, 500.0, 7, &all_templates);
+        assert_eq!(nudge.title, "PN Felix");
+        assert_eq!(nudge.body, "7d 320");
     }
 }

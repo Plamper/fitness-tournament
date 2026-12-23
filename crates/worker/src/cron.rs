@@ -8,8 +8,9 @@ use crate::history::{
 };
 use crate::push::{
     build_sniper_copy, build_streak_reminder_copy, build_winner_copy, detect_sniper_targets,
-    enqueue_push_jobs, list_subscriptions_for_athletes, load_vapid_config, NotificationCopy,
-    PushJob, SNIPER_MAX_GAP_POINTS, SNIPER_NOTIFICATION_TTL_SECS,
+    enqueue_push_jobs, list_subscriptions_for_athletes, load_notification_template_for_kind,
+    load_notification_templates, load_vapid_config, NotificationCopy, NotificationKind,
+    NotificationTemplates, PushJob, SNIPER_MAX_GAP_POINTS, SNIPER_NOTIFICATION_TTL_SECS,
 };
 use chrono::{DateTime, NaiveDate, Timelike, Utc};
 use chrono_tz::Europe::Berlin;
@@ -245,6 +246,7 @@ fn build_daily_win_notifications(
     plan: &RolloverPlan,
     tournament_date: &str,
     daily_goal: f64,
+    templates: &NotificationTemplates,
 ) -> Vec<PlannedNotification> {
     let mut out = Vec::new();
     for o in &plan.outcomes {
@@ -263,6 +265,7 @@ fn build_daily_win_notifications(
                 o.current_streak,
                 &co_winners,
                 o.goal_met,
+                templates,
             );
             out.push(PlannedNotification {
                 athlete_id: o.athlete_id,
@@ -275,6 +278,7 @@ fn build_daily_win_notifications(
                 o.points,
                 daily_goal,
                 o.current_streak,
+                templates,
             );
             out.push(PlannedNotification {
                 athlete_id: o.athlete_id,
@@ -448,7 +452,9 @@ pub async fn run_daily_win_for_date(
                     tournament_date
                 );
             } else {
-                let planned = build_daily_win_notifications(&plan, tournament_date, daily_goal);
+                let templates = load_notification_templates(db).await.unwrap_or_default();
+                let planned =
+                    build_daily_win_notifications(&plan, tournament_date, daily_goal, &templates);
                 let target_ids: Vec<i64> = planned.iter().map(|p| p.athlete_id).collect();
                 let copy_by_aid: HashMap<i64, NotificationCopy> = planned
                     .into_iter()
@@ -800,6 +806,9 @@ pub async fn run_scheduled_sniper_push(env: &Env, db: &D1Database) -> Result<usi
         return Ok(0);
     }
 
+    let templates = load_notification_template_for_kind(db, NotificationKind::Sniper)
+        .await
+        .unwrap_or_default();
     let standard_mods = vec!["Standard".to_string()];
     let daily_goal = scoring.settings.daily_goal_points;
     let copy_by_aid: HashMap<i64, NotificationCopy> = targets
@@ -826,7 +835,7 @@ pub async fn run_scheduled_sniper_push(env: &Env, db: &D1Database) -> Result<usi
                 (reps <= 500).then_some((ex, reps))
             });
             let hint_ref = hint_owned.as_ref().map(|(ex, r)| (ex.as_str(), *r));
-            let copy = build_sniper_copy(&today, t, leader_name, goal_met, hint_ref);
+            let copy = build_sniper_copy(&today, t, leader_name, goal_met, hint_ref, &templates);
             (t.athlete_id, copy)
         })
         .collect();
@@ -1553,7 +1562,8 @@ mod tests {
         ];
         let pts = HashMap::from([(1, 680.0), (2, 520.0), (3, 250.0), (4, 0.0)]);
         let plan = compute_rollover_plan(&athletes, &pts, 500.0);
-        let notifs = build_daily_win_notifications(&plan, "2026-12-17", 500.0);
+        let templates = NotificationTemplates::default();
+        let notifs = build_daily_win_notifications(&plan, "2026-12-17", 500.0, &templates);
 
         let ids: Vec<i64> = notifs.iter().map(|n| n.athlete_id).collect();
         assert_eq!(ids, vec![1, 3, 4]);
@@ -1564,7 +1574,7 @@ mod tests {
         // Sub-goal winner gets ONE combined notification, not two
         let sub_pts = HashMap::from([(1, 320.0), (2, 100.0)]);
         let sub_plan = compute_rollover_plan(&athletes[0..2], &sub_pts, 500.0);
-        let sub_notifs = build_daily_win_notifications(&sub_plan, "2026-12-17", 500.0);
+        let sub_notifs = build_daily_win_notifications(&sub_plan, "2026-12-17", 500.0, &templates);
         assert_eq!(sub_notifs.len(), 2);
         assert_eq!(sub_notifs[0].athlete_id, 1);
         assert!(sub_notifs[0].copy.body.contains("320"));
@@ -1599,7 +1609,12 @@ mod tests {
         assert!(plan.outcomes.iter().all(|o| !o.is_winner && !o.goal_met));
 
         // Zero-point day still sends streak reminders to all athletes below 500 pts
-        let notifs = build_daily_win_notifications(&plan, "2026-12-17", 500.0);
+        let notifs = build_daily_win_notifications(
+            &plan,
+            "2026-12-17",
+            500.0,
+            &NotificationTemplates::default(),
+        );
         assert_eq!(notifs.len(), 2);
     }
 
