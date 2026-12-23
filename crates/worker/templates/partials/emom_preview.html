@@ -1,0 +1,22 @@
+<div id="emom-preview" class="emom-preview">
+  {% if preview.has_preview %}
+  <div class="emom-preview-main">
+    <span class="emom-preview-target">Target: <strong>{{ preview.target_reps }} {{ preview.unit_label }}/min</strong> <span class="emom-muted">({{ preview.pct }}% of {{ preview.scaled_max_fmt }})</span></span>
+    <span class="emom-preview-vol mono">{{ preview.rounds }} rds × {{ preview.target_reps }}{% if preview.is_hang %}s{% endif %} = {{ preview.total_reps }}{% if preview.is_hang %}s{% endif %}</span>
+    <span class="emom-preview-pts mono">+<strong>{{ preview.total_points_fmt }}</strong> pts <span class="emom-muted">({{ preview.pts_per_round_fmt }}/rd{% if preview.high_rep_bonus %} · bonus{% endif %})</span></span>
+  </div>
+  <div class="emom-preview-pb">
+    {% if preview.is_new_pr %}
+    <span class="badge badge-accent">New PR</span>
+    {% endif %}
+    {% match preview.current_best_fmt %}
+      {% when Some with (pb) %}
+      <span class="emom-muted mono">Best: {{ pb }}</span>
+      {% when None %}
+      <span class="emom-muted">First attempt at {{ preview.pct }}%</span>
+    {% endmatch %}
+  </div>
+  {% else %}
+  <div class="emom-preview-empty">{{ preview.missing_msg }}</div>
+  {% endif %}
+</div>

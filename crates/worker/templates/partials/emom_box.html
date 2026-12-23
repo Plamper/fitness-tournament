@@ -1,0 +1,159 @@
+<div class="card emom-card" id="emom-challenge-box">
+  <div class="challenge-head">
+    <div>
+      <div class="card-title" style="margin-bottom: 0.25rem;">Challenge: EMOM</div>
+      <p style="color: var(--fg-muted); font-size: 0.9rem;">Pick an exercise and % of your scaled max to get your reps/min target, then log rounds achieved. Credits today&rsquo;s points.</p>
+    </div>
+    {% if emom.can_undo %}
+    <div class="quest-actions challenge-actions">
+      <button type="button" class="btn btn-sm btn-danger"
+              hx-post="/challenges/emom/undo"
+              hx-vals='{"athlete_id": "{{ emom.default_athlete_id }}", "tournament_date": "{{ emom.target_date }}"}'
+              hx-target="#emom-challenge-box"
+              hx-swap="outerHTML">
+        Undo last
+      </button>
+    </div>
+    {% endif %}
+  </div>
+
+  {% match emom.flash_msg %}
+    {% when Some with (msg) %}
+    <div class="notice notice-{{ emom.flash_kind }}">{{ msg }}</div>
+    {% when None %}{% endmatch %}
+
+  <form id="emom-form"
+        class="emom-form"
+        hx-post="/challenges/emom/log"
+        hx-target="#emom-challenge-box"
+        hx-swap="outerHTML"
+        hx-disabled-elt="#emom-submit-btn"
+        hx-sync="this:drop">
+    <input type="hidden" name="athlete_id" value="{{ emom.default_athlete_id }}">
+    <input type="hidden" name="tournament_date" value="{{ emom.target_date }}">
+    <div class="emom-form-grid">
+      <div class="field emom-field-ex">
+        <label for="emom_exercise">Exercise</label>
+        <select id="emom_exercise" name="exercise"
+                hx-post="/partials/emom-preview"
+                hx-trigger="change"
+                hx-target="#emom-preview"
+                hx-swap="outerHTML"
+                hx-include="#emom-form">
+          <optgroup label="Core Exercises">
+            {% for ex in emom.core_exercises %}
+            <option value="{{ ex }}" {% if ex.as_str() == emom.selected_exercise.as_str() %}selected{% endif %}>{{ ex }}</option>
+            {% endfor %}
+          </optgroup>
+          <optgroup label="Variations">
+            {% for ex in emom.variation_exercises %}
+            <option value="{{ ex }}" {% if ex.as_str() == emom.selected_exercise.as_str() %}selected{% endif %}>{{ ex }}</option>
+            {% endfor %}
+          </optgroup>
+        </select>
+      </div>
+      <div class="field emom-field-pct">
+        <label for="emom_pct">% of Max</label>
+        <select id="emom_pct" name="pct"
+                hx-post="/partials/emom-preview"
+                hx-trigger="change"
+                hx-target="#emom-preview"
+                hx-swap="outerHTML"
+                hx-include="#emom-form">
+          {% for p in emom.percentages %}
+          <option value="{{ p }}" {% if *p == emom.selected_pct %}selected{% endif %}>{{ p }}%</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field emom-field-rounds">
+        <label for="emom_rounds">Rounds</label>
+        <input id="emom_rounds" name="rounds" type="number" inputmode="numeric" min="1" max="180" step="1" value="{{ emom.selected_rounds }}" required
+               hx-post="/partials/emom-preview"
+               hx-trigger="input changed delay:150ms, change"
+               hx-target="#emom-preview"
+               hx-swap="outerHTML"
+               hx-include="#emom-form">
+      </div>
+      <div class="field emom-field-submit">
+        <button id="emom-submit-btn" type="submit" class="btn challenge-log-btn">Log EMOM</button>
+      </div>
+    </div>
+
+    {% let preview = emom.preview %}
+    {% include "partials/emom_preview.html" %}
+  </form>
+
+  <div class="emom-records">
+    <div class="emom-records-head">
+      <div class="emom-records-title">
+        <strong>EMOM Records</strong>
+        <span id="emom-records-count" class="badge">{{ emom.records.len() }}</span>
+      </div>
+      {% if !emom.records.is_empty() %}
+      <div class="emom-filter-bar">
+        <select id="emom-filter-athlete" data-emom-filter aria-label="Filter EMOM records by athlete">
+          <option value="">All athletes</option>
+          {% match emom.my_athlete_id %}
+            {% when Some with (aid) %}
+            <option value="{{ aid }}">Only me</option>
+            {% when None %}{% endmatch %}
+          {% for a in emom.record_athletes %}
+          <option value="{{ a.id }}">{{ a.display_name }}</option>
+          {% endfor %}
+        </select>
+        <select id="emom-filter-exercise" data-emom-filter aria-label="Filter EMOM records by exercise">
+          <option value="">All exercises</option>
+          {% for ex in emom.record_exercises %}
+          <option value="{{ ex }}">{{ ex }}</option>
+          {% endfor %}
+        </select>
+        <button id="emom-filter-clear" type="button" class="btn btn-sm btn-ghost" data-emom-filter-clear hidden>Clear</button>
+      </div>
+      {% endif %}
+    </div>
+
+    {% if emom.records.is_empty() %}
+    <p class="emom-empty">No EMOM sessions logged yet. Log your first one above to set the benchmark.</p>
+    {% else %}
+    <div class="table-scroll">
+      <table class="emom-table">
+        <thead>
+          <tr>
+            <th class="num">#</th>
+            <th>Athlete</th>
+            <th>EMOM</th>
+            <th class="num">Rounds</th>
+            <th class="num">Effort</th>
+            <th>Date</th>
+          </tr>
+        </thead>
+        <tbody id="emom-records-body">
+          {% for r in emom.records %}
+          <tr data-emom-athlete="{{ r.athlete_id }}" data-emom-exercise="{{ r.exercise }}" class="{% if r.is_me %}is-me{% endif %}">
+            <td class="num mono emom-rank {% if r.rank == 1 %}is-top{% endif %}">{{ r.rank }}</td>
+            <td class="emom-who">{{ r.athlete_name }}</td>
+            <td>
+              <span class="emom-type">{{ r.exercise }}</span>
+              <span class="emom-pct-badge mono">{{ r.pct }}%</span>
+            </td>
+            <td class="num mono">{{ r.rounds }}×{{ r.target_reps }}{% if r.is_hang %}s{% endif %}</td>
+            <td class="num">
+              <div class="emom-effort-cell">
+                <span class="mono"><strong>{{ r.total_points_fmt }}</strong> pts</span>
+                <div class="emom-effort-track" aria-hidden="true">
+                  <div class="emom-effort-fill" style="width: {{ r.effort_bar_pct }}%;"></div>
+                </div>
+              </div>
+            </td>
+            <td class="mono emom-date">{{ r.date_short }}</td>
+          </tr>
+          {% endfor %}
+          <tr id="emom-empty-filtered" hidden>
+            <td colspan="6" class="emom-empty">No EMOM records match the selected filters.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </div>
+</div>

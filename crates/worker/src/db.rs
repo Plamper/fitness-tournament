@@ -952,7 +952,13 @@ pub async fn build_dashboard_data(
     for log in &logs {
         let label = match log.entry_type.as_str() {
             "quest" => format!("Q: {}", log.item_name),
-            "challenge" => "Burpees".to_string(),
+            "challenge" => {
+                if log.item_name.starts_with("EMOM:") {
+                    log.item_name.clone()
+                } else {
+                    "Burpees".to_string()
+                }
+            }
             _ => log.item_name.clone(),
         };
         let val = if log.entry_type == "exercise" {

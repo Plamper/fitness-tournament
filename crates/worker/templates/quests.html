@@ -50,9 +50,10 @@
   </div>
 </div>
 
+<h2 class="section-title">Challenges</h2>
 {% match challenge %}
   {% when Some with (c) %}
-  <h2 class="section-title">Challenges</h2>
   {% include "partials/challenge_box.html" %}
   {% when None %}{% endmatch %}
+{% include "partials/emom_box.html" %}
 {% endblock %}

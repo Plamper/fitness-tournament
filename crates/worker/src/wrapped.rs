@@ -1602,7 +1602,7 @@ pub fn compute_wrapped_data(
                     quest_points += *pts;
                     *quest_counts.entry(log.item_name.clone()).or_insert(0) += 1;
                 }
-                "challenge" => {
+                "challenge" if log.item_name == "100 Days of Burpees" => {
                     burpee_days += 1;
                     burpee_points += *pts;
                 }

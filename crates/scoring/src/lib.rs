@@ -1185,6 +1185,86 @@ pub fn score_set(
     }
 }
 
+pub const EMOM_PERCENTAGES: &[u32] = &[20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80];
+pub const EMOM_MAX_ROUNDS: u32 = 180;
+
+pub fn is_valid_emom_percentage(pct: u32) -> bool {
+    EMOM_PERCENTAGES.contains(&pct)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EmomPreview {
+    pub exercise: String,
+    pub base_exercise: String,
+    pub pct: u32,
+    pub scaled_max: f64,
+    pub target_reps: u32,
+    pub rounds: u32,
+    pub total_reps: u32,
+    pub points_per_round: f64,
+    pub total_points: f64,
+    pub high_rep_bonus_applied: bool,
+}
+
+/// Compute target reps per minute and total effort points for a calisthenics EMOM session.
+/// Uses `scaled_max = athlete_base_max / variation_scaler` and delegates round scoring to `score_set`.
+pub fn compute_emom_preview(
+    config: &ScoringConfig,
+    athlete_id: i64,
+    exercise: &str,
+    pct: u32,
+    rounds: u32,
+    athletes: &[AthleteMaxes],
+) -> Option<EmomPreview> {
+    if !is_valid_emom_percentage(pct)
+        || rounds == 0
+        || rounds > EMOM_MAX_ROUNDS
+        || config.is_machine_exercise(exercise)
+    {
+        return None;
+    }
+    config.find_exercise(exercise)?;
+    let (base_exercise, variation_scaler) = resolve_exercise_spec(config, exercise);
+    if variation_scaler <= 0.0 {
+        return None;
+    }
+    let athlete_base_max = athletes
+        .iter()
+        .find(|a| a.athlete_id == athlete_id)
+        .and_then(|a| a.maxes.get(base_exercise).copied().flatten())
+        .filter(|&m| m > 0.0)?;
+    let scaled_max = athlete_base_max / variation_scaler;
+    if !scaled_max.is_finite() || scaled_max <= 0.0 {
+        return None;
+    }
+    let target_reps = ((scaled_max * (pct as f64) / 100.0).round().max(1.0)) as u32;
+    let breakdown = score_set(
+        config,
+        athlete_id,
+        exercise,
+        target_reps as f64,
+        &[],
+        0.0,
+        athletes,
+    );
+    let points_per_round = breakdown.points.filter(|&p| p > 0.0 && p.is_finite())?;
+    let total_reps = target_reps.saturating_mul(rounds);
+    let total_points = points_per_round * (rounds as f64);
+
+    Some(EmomPreview {
+        exercise: exercise.to_string(),
+        base_exercise: base_exercise.to_string(),
+        pct,
+        scaled_max,
+        target_reps,
+        rounds,
+        total_reps,
+        points_per_round,
+        total_points,
+        high_rep_bonus_applied: breakdown.high_rep_bonus_applied,
+    })
+}
+
 /// Points-per-Exercise display value (`MROUND(personal_scaler * base_points, base_points_round_step)`).
 pub fn points_per_exercise_display(
     config: &ScoringConfig,
@@ -2289,5 +2369,60 @@ mod tests {
             let actual = reps_needed_for_points(&cfg, 1, ex, &mods, load, target, &athletes);
             assert_eq!(actual, expected, "mismatch for {ex} target={target}");
         }
+    }
+
+    #[test]
+    fn test_emom_preview_core_variation_and_guards() {
+        let cfg = ScoringConfig::default();
+        let athletes = fixture_athletes();
+
+        // Core exercise: athlete 1 has Push-ups max > 0.
+        let core = compute_emom_preview(&cfg, 1, "Push-ups", 50, 10, &athletes)
+            .expect("core EMOM preview");
+        let base_max = athletes
+            .iter()
+            .find(|a| a.athlete_id == 1)
+            .and_then(|a| a.maxes.get("Push-ups").copied().flatten())
+            .unwrap();
+        let expected_reps = ((base_max * 0.5).round().max(1.0)) as u32;
+        assert_eq!(core.target_reps, expected_reps);
+        assert_eq!(core.total_reps, expected_reps * 10);
+        let single_rd = score_set(
+            &cfg,
+            1,
+            "Push-ups",
+            expected_reps as f64,
+            &[],
+            0.0,
+            &athletes,
+        );
+        assert_eq!(
+            core.high_rep_bonus_applied,
+            single_rd.high_rep_bonus_applied
+        );
+        assert!((core.points_per_round - single_rd.points.unwrap()).abs() < 1e-6);
+        assert!((core.total_points - single_rd.points.unwrap() * 10.0).abs() < 1e-6);
+
+        // Variation scales from its core base max.
+        let (_, var_scaler) = resolve_exercise_spec(&cfg, "Archer Push-ups");
+        let var = compute_emom_preview(&cfg, 1, "Archer Push-ups", 50, 8, &athletes)
+            .expect("variation EMOM preview");
+        assert_eq!(var.base_exercise, "Push-ups");
+        assert!((var.scaled_max - (base_max / var_scaler)).abs() < 1e-6);
+        assert_eq!(
+            var.target_reps,
+            ((base_max / var_scaler * 0.5).round().max(1.0)) as u32
+        );
+
+        // Guards: machine, invalid percentage, invalid rounds, unset max.
+        assert!(compute_emom_preview(&cfg, 1, "Machine Push", 50, 10, &athletes).is_none());
+        assert!(compute_emom_preview(&cfg, 1, "Push-ups", 52, 10, &athletes).is_none());
+        assert!(compute_emom_preview(&cfg, 1, "Push-ups", 15, 10, &athletes).is_none());
+        assert!(compute_emom_preview(&cfg, 1, "Push-ups", 85, 10, &athletes).is_none());
+        assert!(compute_emom_preview(&cfg, 1, "Push-ups", 50, 0, &athletes).is_none());
+        assert!(
+            compute_emom_preview(&cfg, 1, "Push-ups", 50, EMOM_MAX_ROUNDS + 1, &athletes).is_none()
+        );
+        assert!(compute_emom_preview(&cfg, 9, "Push-ups", 50, 10, &athletes).is_none());
     }
 }

@@ -147,6 +147,9 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
         (Method::Post, "/partials/load-prefs") => {
             routes::dashboard::post_save_load_prefs(req, &db, &user).await
         }
+        (Method::Post, "/partials/emom-preview") => {
+            routes::quests::post_emom_preview(req, &db, &user).await
+        }
         (Method::Post, "/sets") => routes::dashboard::post_log_set(req, &env, &db, &user).await,
         (Method::Post, "/sets/undo") => routes::dashboard::post_undo_sets(req, &db, &user).await,
 
@@ -158,6 +161,12 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
         (Method::Post, p) if p.starts_with("/quests/") && p.ends_with("/undo") => {
             let id_str = p.trim_start_matches("/quests/").trim_end_matches("/undo");
             routes::quests::post_undo_quest(req, &db, &user, id_str).await
+        }
+        (Method::Post, "/challenges/emom/log") => {
+            routes::quests::post_log_emom(req, &env, &db, &user).await
+        }
+        (Method::Post, "/challenges/emom/undo") => {
+            routes::quests::post_undo_emom(req, &db, &user).await
         }
         (Method::Post, p) if p.starts_with("/challenges/") && p.ends_with("/log-day") => {
             let slug = p
