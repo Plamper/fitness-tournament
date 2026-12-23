@@ -3,7 +3,7 @@
 
 {% block content %}
 <div class="card">
-  <form hx-get="/partials/logs" hx-target="#logs-table-wrap" hx-swap="innerHTML" class="form-grid">
+  <form id="logs-filter-form" hx-get="/partials/logs" hx-target="#logs-table-wrap" hx-swap="innerHTML" class="form-grid">
     <div class="field">
       <label for="f_athlete">Athlete</label>
       <select id="f_athlete" name="athlete_id">
@@ -34,8 +34,9 @@
       <label for="f_to">To</label>
       <input id="f_to" name="to" type="date" value="{{ filters.to }}">
     </div>
-    <div class="field">
+    <div class="field logs-filter-actions">
       <button type="submit" class="btn">Filter</button>
+      <button id="logs-clear-filters-btn" type="button" class="btn btn-ghost" data-logs-clear-filters{% if !filters.has_any() %} hidden{% endif %}>Clear filters</button>
     </div>
   </form>
 </div>

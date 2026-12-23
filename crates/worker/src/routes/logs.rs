@@ -82,6 +82,16 @@ pub struct LogFilters {
     pub page: i64,
 }
 
+impl LogFilters {
+    pub fn has_any(&self) -> bool {
+        self.athlete_id > 0
+            || !self.entry_type.is_empty()
+            || !self.query.trim().is_empty()
+            || !self.from.is_empty()
+            || !self.to.is_empty()
+    }
+}
+
 #[derive(Template)]
 #[template(path = "logs.html")]
 struct LogsTemplate {
@@ -685,4 +695,49 @@ pub async fn delete_log(
         refresh_nav,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty_filters() -> LogFilters {
+        LogFilters {
+            athlete_id: 0,
+            entry_type: String::new(),
+            query: String::new(),
+            from: String::new(),
+            to: String::new(),
+            page: 1,
+        }
+    }
+
+    #[test]
+    fn test_log_filters_has_any() {
+        assert!(!empty_filters().has_any());
+
+        let mut ws = empty_filters();
+        ws.query = "   ".to_string();
+        assert!(!ws.has_any());
+
+        let mut by_athlete = empty_filters();
+        by_athlete.athlete_id = 3;
+        assert!(by_athlete.has_any());
+
+        let mut by_type = empty_filters();
+        by_type.entry_type = "exercise".to_string();
+        assert!(by_type.has_any());
+
+        let mut by_query = empty_filters();
+        by_query.query = "Pull".to_string();
+        assert!(by_query.has_any());
+
+        let mut by_from = empty_filters();
+        by_from.from = "2026-12-01".to_string();
+        assert!(by_from.has_any());
+
+        let mut by_to = empty_filters();
+        by_to.to = "2026-12-23".to_string();
+        assert!(by_to.has_any());
+    }
 }
