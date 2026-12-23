@@ -38,57 +38,70 @@
               hx-post="/partials/preview" hx-trigger="change" hx-target="#set-preview" hx-include="closest form">
         {% if form.is_machine %}
           {% for ex in form.machine_exercises %}
-          <option value="{{ ex }}" {% if ex.as_str() == form.selected_exercise.as_str() %}selected{% endif %}>{{ ex }}</option>
+          <option value="{{ ex.name }}"{% if ex.is_isometric %} data-isometric="1"{% endif %}{% if !ex.form_cue.is_empty() %} data-form-cue="{{ ex.form_cue }}"{% endif %}{% if !ex.guide_url.is_empty() %} data-guide-url="{{ ex.guide_url }}"{% endif %} {% if ex.name.as_str() == form.selected_exercise.as_str() %}selected{% endif %}>{{ ex.name }}</option>
           {% endfor %}
         {% else %}
         <optgroup label="Core Exercises">
           {% for ex in form.core_exercises %}
-          <option value="{{ ex }}" {% if ex.as_str() == form.selected_exercise.as_str() %}selected{% endif %}>{{ ex }}</option>
+          <option value="{{ ex.name }}"{% if ex.is_isometric %} data-isometric="1"{% endif %}{% if !ex.form_cue.is_empty() %} data-form-cue="{{ ex.form_cue }}"{% endif %}{% if !ex.guide_url.is_empty() %} data-guide-url="{{ ex.guide_url }}"{% endif %} {% if ex.name.as_str() == form.selected_exercise.as_str() %}selected{% endif %}>{{ ex.name }}</option>
           {% endfor %}
         </optgroup>
         <optgroup label="Variations">
           {% for ex in form.variation_exercises %}
-          <option value="{{ ex }}" {% if ex.as_str() == form.selected_exercise.as_str() %}selected{% endif %}>{{ ex }}</option>
+          <option value="{{ ex.name }}"{% if ex.is_isometric %} data-isometric="1"{% endif %}{% if !ex.form_cue.is_empty() %} data-form-cue="{{ ex.form_cue }}"{% endif %}{% if !ex.guide_url.is_empty() %} data-guide-url="{{ ex.guide_url }}"{% endif %} {% if ex.name.as_str() == form.selected_exercise.as_str() %}selected{% endif %}>{{ ex.name }}</option>
+          {% endfor %}
+        </optgroup>
+        {% if !form.isometric_exercises.is_empty() %}
+        <optgroup label="Isometrics">
+          {% for ex in form.isometric_exercises %}
+          <option value="{{ ex.name }}"{% if ex.is_isometric %} data-isometric="1"{% endif %}{% if !ex.form_cue.is_empty() %} data-form-cue="{{ ex.form_cue }}"{% endif %}{% if !ex.guide_url.is_empty() %} data-guide-url="{{ ex.guide_url }}"{% endif %} {% if ex.name.as_str() == form.selected_exercise.as_str() %}selected{% endif %}>{{ ex.name }}</option>
           {% endfor %}
         </optgroup>
         {% endif %}
+        {% endif %}
       </select>
+      <div id="exercise-guide-box" class="exercise-guide-box"{% if !form.has_exercise_guide() %} hidden{% endif %}>
+        {% match form.selected_form_cue %}
+          {% when Some with (cue) %}<span class="exercise-guide-cue" data-exercise-form-cue>{{ cue }}</span>{% when None %}<span class="exercise-guide-cue" data-exercise-form-cue hidden></span>{% endmatch %}
+        {% match form.selected_guide_url %}
+          {% when Some with (url) %}<a class="exercise-guide-link" data-exercise-guide-link href="{{ url }}" target="_blank" rel="noopener noreferrer">Form guide ↗</a>{% when None %}<a class="exercise-guide-link" data-exercise-guide-link target="_blank" rel="noopener noreferrer" hidden>Form guide ↗</a>{% endmatch %}
+      </div>
     </div>
 
     <div class="field logger-reps">
-      <label for="reps" data-reps-label>{% if form.is_hang %}Seconds{% else %}Reps{% endif %}</label>
+      <label for="reps" data-reps-label>{% if form.is_isometric %}Seconds{% else %}Reps{% endif %}</label>
       <div class="stepper-row" data-rep-stepper>
         <button type="button" class="stepper-btn stepper-btn--big"
                 data-step-slot="big-minus"
                 data-step-target="#reps"
-                data-step="{% if form.is_hang %}-10{% else %}-5{% endif %}"
-                aria-label="Decrease reps">{% if form.is_hang %}−10{% else %}−5{% endif %}</button>
+                data-step="{% if form.is_isometric %}-10{% else %}-5{% endif %}"
+                aria-label="Decrease reps">{% if form.is_isometric %}−10{% else %}−5{% endif %}</button>
         <button type="button" class="stepper-btn"
                 data-step-slot="small-minus"
                 data-step-target="#reps"
-                data-step="{% if form.is_hang %}-5{% else %}-1{% endif %}"
-                aria-label="Decrease reps">{% if form.is_hang %}−5{% else %}−1{% endif %}</button>
+                data-step="{% if form.is_isometric %}-5{% else %}-1{% endif %}"
+                aria-label="Decrease reps">{% if form.is_isometric %}−5{% else %}−1{% endif %}</button>
         <input id="reps" name="reps" type="number" inputmode="numeric" step="1" min="1" value="{{ form.reps }}" required
                class="stepper-input"
                hx-post="/partials/preview" hx-trigger="input changed delay:150ms" hx-target="#set-preview" hx-include="closest form">
         <button type="button" class="stepper-btn"
                 data-step-slot="small-plus"
                 data-step-target="#reps"
-                data-step="{% if form.is_hang %}5{% else %}1{% endif %}"
-                aria-label="Increase reps">{% if form.is_hang %}+5{% else %}+1{% endif %}</button>
+                data-step="{% if form.is_isometric %}5{% else %}1{% endif %}"
+                aria-label="Increase reps">{% if form.is_isometric %}+5{% else %}+1{% endif %}</button>
         <button type="button" class="stepper-btn stepper-btn--big"
                 data-step-slot="big-plus"
                 data-step-target="#reps"
-                data-step="{% if form.is_hang %}10{% else %}5{% endif %}"
-                aria-label="Increase reps">{% if form.is_hang %}+10{% else %}+5{% endif %}</button>
+                data-step="{% if form.is_isometric %}10{% else %}5{% endif %}"
+                aria-label="Increase reps">{% if form.is_isometric %}+10{% else %}+5{% endif %}</button>
       </div>
-      <div id="hang-timer-bar" class="hang-timer-bar" {% if !form.is_hang %}hidden{% endif %}>
+      <div id="hang-timer-bar" class="hang-timer-bar" {% if !form.is_isometric %}hidden{% endif %}>
         <button type="button" class="btn btn-sm hang-timer-btn" data-hang-toggle>
           <svg class="icon" aria-hidden="true"><use href="#icon-play"/></svg>
           <span>Start Timer</span>
         </button>
         <span class="hang-timer-display mono" data-hang-display>0s</span>
-        <button type="button" class="btn btn-sm btn-ghost" data-hang-reset aria-label="Reset hang timer">
+        <button type="button" class="btn btn-sm btn-ghost" data-hang-reset aria-label="Reset timer">
           <svg class="icon" aria-hidden="true"><use href="#icon-reset"/></svg>
         </button>
       </div>

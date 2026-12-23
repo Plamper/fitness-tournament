@@ -584,8 +584,30 @@
     }
   }
 
+  function findExerciseOption(exName) {
+    var select = document.getElementById("exercise");
+    if (!select || !select.options) return null;
+    for (var i = 0; i < select.options.length; i++) {
+      if (select.options[i].value === exName) {
+        return select.options[i];
+      }
+    }
+    return null;
+  }
+
   function syncExerciseUI(exName) {
-    var isHang = exName === "Hang (sec)";
+    var selectedOpt = findExerciseOption(exName);
+    var isIsometric = selectedOpt
+      ? selectedOpt.getAttribute("data-isometric") === "1"
+      : exName === "Hang (sec)";
+    var formCue = selectedOpt
+      ? (selectedOpt.getAttribute("data-form-cue") || "").trim()
+      : "";
+    var rawGuideUrl = selectedOpt
+      ? (selectedOpt.getAttribute("data-guide-url") || "").trim()
+      : "";
+    var guideUrl = /^https?:\/\//i.test(rawGuideUrl) ? rawGuideUrl : "";
+
     var pills = document.querySelectorAll("[data-select-exercise]");
     for (var i = 0; i < pills.length; i++) {
       var active = pills[i].getAttribute("data-select-exercise") === exName;
@@ -595,7 +617,7 @@
 
     var repsLabel = document.querySelector("[data-reps-label]");
     if (repsLabel) {
-      repsLabel.textContent = isHang ? "Seconds" : "Reps";
+      repsLabel.textContent = isIsometric ? "Seconds" : "Reps";
     }
 
     var repStepper = document.querySelector("[data-rep-stepper]");
@@ -605,7 +627,7 @@
       var smPlus = repStepper.querySelector('[data-step-slot="small-plus"]');
       var bigPlus = repStepper.querySelector('[data-step-slot="big-plus"]');
       if (bigMinus && smMinus && smPlus && bigPlus) {
-        if (isHang) {
+        if (isIsometric) {
           bigMinus.setAttribute("data-step", "-10");
           bigMinus.textContent = "−10";
           smMinus.setAttribute("data-step", "-5");
@@ -629,9 +651,29 @@
 
     var timerBar = document.getElementById("hang-timer-bar");
     if (timerBar) {
-      timerBar.hidden = !isHang;
-      if (!isHang && hangRunning) {
+      timerBar.hidden = !isIsometric;
+      if (!isIsometric && hangRunning) {
         stopHangTimer(false);
+      }
+    }
+
+    var guideBox = document.getElementById("exercise-guide-box");
+    if (guideBox) {
+      guideBox.hidden = !formCue && !guideUrl;
+      var cueEl = guideBox.querySelector("[data-exercise-form-cue]");
+      if (cueEl) {
+        cueEl.textContent = formCue;
+        cueEl.hidden = !formCue;
+      }
+      var linkEl = guideBox.querySelector("[data-exercise-guide-link]");
+      if (linkEl) {
+        if (guideUrl) {
+          linkEl.setAttribute("href", guideUrl);
+          linkEl.hidden = false;
+        } else {
+          linkEl.removeAttribute("href");
+          linkEl.hidden = true;
+        }
       }
     }
   }

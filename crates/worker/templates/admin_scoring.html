@@ -102,6 +102,8 @@
           <th>Mode</th>
           <th>Fixed Base</th>
           <th>Categories</th>
+          <th>Iso</th>
+          <th>Form Cue &amp; Guide</th>
           <th>Order</th>
           <th class="num">Live Base</th>
           <th>Status</th>
@@ -131,6 +133,15 @@
               <label class="cat-check"><input form="core-ex-{{ ex.id }}" type="checkbox" name="categories" value="pull" {% if ex.has_pull %}checked{% endif %}>Pull</label>
               <label class="cat-check"><input form="core-ex-{{ ex.id }}" type="checkbox" name="categories" value="legs" {% if ex.has_legs %}checked{% endif %}>Legs</label>
               <label class="cat-check"><input form="core-ex-{{ ex.id }}" type="checkbox" name="categories" value="core" {% if ex.has_core %}checked{% endif %}>Core</label>
+            </div>
+          </td>
+          <td>
+            <label class="cat-check"><input form="core-ex-{{ ex.id }}" type="checkbox" name="is_isometric" value="1" {% if ex.is_isometric %}checked{% endif %} aria-label="Isometric for {{ ex.name }}">Iso</label>
+          </td>
+          <td>
+            <div class="admin-guide-stack">
+              <input form="core-ex-{{ ex.id }}" type="text" name="form_cue" value="{{ ex.form_cue }}" placeholder="Form cue (opt)" aria-label="Form cue for {{ ex.name }}">
+              <input form="core-ex-{{ ex.id }}" type="url" name="guide_url" value="{{ ex.guide_url }}" placeholder="https://… (guide)" aria-label="Guide URL for {{ ex.name }}">
             </div>
           </td>
           <td>
@@ -190,6 +201,20 @@
           <label class="cat-check"><input type="checkbox" name="categories" value="core">Core</label>
         </div>
       </div>
+      <div class="field">
+        <label>Timed Hold</label>
+        <div class="cat-checks" style="padding-top: 0.35rem;">
+          <label class="cat-check"><input id="nc_iso" type="checkbox" name="is_isometric" value="1">Isometric (sec)</label>
+        </div>
+      </div>
+      <div class="field">
+        <label for="nc_cue">Form Cue (opt)</label>
+        <input id="nc_cue" name="form_cue" type="text" placeholder="Optional short form cue">
+      </div>
+      <div class="field">
+        <label for="nc_url">Guide URL (opt)</label>
+        <input id="nc_url" name="guide_url" type="url" placeholder="https://...">
+      </div>
       <div class="field" style="align-self: end;">
         <button type="submit" class="btn">Add Core Exercise</button>
       </div>
@@ -212,6 +237,8 @@
           <th>2nd Base (opt)</th>
           <th>2nd Wt</th>
           <th>Categories</th>
+          <th>Iso</th>
+          <th>Form Cue &amp; Guide</th>
           <th>Order</th>
           <th class="num">Live Base</th>
           <th>Status</th>
@@ -253,6 +280,15 @@
               <label class="cat-check"><input form="var-ex-{{ ex.id }}" type="checkbox" name="categories" value="pull" {% if ex.has_pull %}checked{% endif %}>Pull</label>
               <label class="cat-check"><input form="var-ex-{{ ex.id }}" type="checkbox" name="categories" value="legs" {% if ex.has_legs %}checked{% endif %}>Legs</label>
               <label class="cat-check"><input form="var-ex-{{ ex.id }}" type="checkbox" name="categories" value="core" {% if ex.has_core %}checked{% endif %}>Core</label>
+            </div>
+          </td>
+          <td>
+            <label class="cat-check"><input form="var-ex-{{ ex.id }}" type="checkbox" name="is_isometric" value="1" {% if ex.is_isometric %}checked{% endif %} aria-label="Isometric for {{ ex.name }}">Iso</label>
+          </td>
+          <td>
+            <div class="admin-guide-stack">
+              <input form="var-ex-{{ ex.id }}" type="text" name="form_cue" value="{{ ex.form_cue }}" placeholder="Form cue (opt)" aria-label="Form cue for {{ ex.name }}">
+              <input form="var-ex-{{ ex.id }}" type="url" name="guide_url" value="{{ ex.guide_url }}" placeholder="https://… (guide)" aria-label="Guide URL for {{ ex.name }}">
             </div>
           </td>
           <td>
@@ -326,6 +362,20 @@
           <label class="cat-check"><input type="checkbox" name="categories" value="core">Core</label>
         </div>
       </div>
+      <div class="field">
+        <label>Timed Hold</label>
+        <div class="cat-checks" style="padding-top: 0.35rem;">
+          <label class="cat-check"><input id="nv_iso" type="checkbox" name="is_isometric" value="1">Isometric (sec)</label>
+        </div>
+      </div>
+      <div class="field">
+        <label for="nv_cue">Form Cue (opt)</label>
+        <input id="nv_cue" name="form_cue" type="text" placeholder="Optional short form cue">
+      </div>
+      <div class="field">
+        <label for="nv_url">Guide URL (opt)</label>
+        <input id="nv_url" name="guide_url" type="url" placeholder="https://...">
+      </div>
       <div class="field" style="align-self: end;">
         <button type="submit" class="btn">Add Variation</button>
       </div>
@@ -345,6 +395,7 @@
           <th>Name</th>
           <th>Anchor Core</th>
           <th>Categories</th>
+          <th>Form Cue &amp; Guide</th>
           <th>Order</th>
           <th>Status</th>
           <th></th>
@@ -371,6 +422,12 @@
               <label class="cat-check"><input form="mach-ex-{{ ex.id }}" type="checkbox" name="categories" value="pull" {% if ex.has_pull %}checked{% endif %}>Pull</label>
               <label class="cat-check"><input form="mach-ex-{{ ex.id }}" type="checkbox" name="categories" value="legs" {% if ex.has_legs %}checked{% endif %}>Legs</label>
               <label class="cat-check"><input form="mach-ex-{{ ex.id }}" type="checkbox" name="categories" value="core" {% if ex.has_core %}checked{% endif %}>Core</label>
+            </div>
+          </td>
+          <td>
+            <div class="admin-guide-stack">
+              <input form="mach-ex-{{ ex.id }}" type="text" name="form_cue" value="{{ ex.form_cue }}" placeholder="Form cue (opt)" aria-label="Form cue for {{ ex.name }}">
+              <input form="mach-ex-{{ ex.id }}" type="url" name="guide_url" value="{{ ex.guide_url }}" placeholder="https://… (guide)" aria-label="Guide URL for {{ ex.name }}">
             </div>
           </td>
           <td>
@@ -425,6 +482,14 @@
           <label class="cat-check"><input type="checkbox" name="categories" value="legs">Legs</label>
           <label class="cat-check"><input type="checkbox" name="categories" value="core">Core</label>
         </div>
+      </div>
+      <div class="field">
+        <label for="nmch_cue">Form Cue (opt)</label>
+        <input id="nmch_cue" name="form_cue" type="text" placeholder="Optional short form cue">
+      </div>
+      <div class="field">
+        <label for="nmch_url">Guide URL (opt)</label>
+        <input id="nmch_url" name="guide_url" type="url" placeholder="https://...">
       </div>
       <div class="field" style="align-self: end;">
         <button type="submit" class="btn">Add Machine Category</button>

@@ -45,6 +45,9 @@ pub struct CoreExerciseAdminView {
     pub has_pull: bool,
     pub has_legs: bool,
     pub has_core: bool,
+    pub is_isometric: bool,
+    pub form_cue: String,
+    pub guide_url: String,
     pub sort_order: i64,
     pub live_base_pts_fmt: String,
     pub is_active: bool,
@@ -63,6 +66,9 @@ pub struct VariationExerciseAdminView {
     pub has_pull: bool,
     pub has_legs: bool,
     pub has_core: bool,
+    pub is_isometric: bool,
+    pub form_cue: String,
+    pub guide_url: String,
     pub sort_order: i64,
     pub live_base_pts_fmt: String,
     pub is_active: bool,
@@ -78,6 +84,8 @@ pub struct MachineExerciseAdminView {
     pub has_pull: bool,
     pub has_legs: bool,
     pub has_core: bool,
+    pub form_cue: String,
+    pub guide_url: String,
     pub sort_order: i64,
     pub is_active: bool,
     pub can_delete: bool,
@@ -162,6 +170,34 @@ fn parse_opt_pos_f64(
         _ => Err(format!(
             "Field \"{key}\" must be blank or a positive number."
         )),
+    }
+}
+
+fn parse_form_cue(form: &HashMap<String, String>) -> Option<String> {
+    form.get("form_cue")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+fn parse_guide_url(form: &HashMap<String, String>) -> std::result::Result<Option<String>, String> {
+    let raw = form.get("guide_url").map(|s| s.trim()).unwrap_or("");
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let has_http_scheme = matches!(raw.get(..7), Some(p) if p.eq_ignore_ascii_case("http://"))
+        || matches!(raw.get(..8), Some(p) if p.eq_ignore_ascii_case("https://"));
+    if !has_http_scheme || url::Url::parse(raw).is_err() {
+        return Err("Guide URL must start with http:// or https://.".to_string());
+    }
+    Ok(Some(raw.to_string()))
+}
+
+fn parse_is_isometric(form: &HashMap<String, String>) -> i64 {
+    if form.contains_key("is_isometric") {
+        1
+    } else {
+        0
     }
 }
 
@@ -284,6 +320,9 @@ async fn render_scoring_admin(
             has_pull: ex.categories.contains(&MovementCategory::Pull),
             has_legs: ex.categories.contains(&MovementCategory::Legs),
             has_core: ex.categories.contains(&MovementCategory::Core),
+            is_isometric: ex.is_isometric,
+            form_cue: ex.form_cue.clone().unwrap_or_default(),
+            guide_url: ex.guide_url.clone().unwrap_or_default(),
             sort_order: ex.sort_order,
             live_base_pts_fmt: fmt_num(live_bp.get(&ex.name).copied().unwrap_or(0.0)),
             is_active: ex.is_active,
@@ -312,6 +351,9 @@ async fn render_scoring_admin(
             has_pull: ex.categories.contains(&MovementCategory::Pull),
             has_legs: ex.categories.contains(&MovementCategory::Legs),
             has_core: ex.categories.contains(&MovementCategory::Core),
+            is_isometric: ex.is_isometric,
+            form_cue: ex.form_cue.clone().unwrap_or_default(),
+            guide_url: ex.guide_url.clone().unwrap_or_default(),
             sort_order: ex.sort_order,
             live_base_pts_fmt: fmt_num(live_bp.get(&ex.name).copied().unwrap_or(0.0)),
             is_active: ex.is_active,
@@ -342,6 +384,8 @@ async fn render_scoring_admin(
             has_pull: ex.categories.contains(&MovementCategory::Pull),
             has_legs: ex.categories.contains(&MovementCategory::Legs),
             has_core: ex.categories.contains(&MovementCategory::Core),
+            form_cue: ex.form_cue.clone().unwrap_or_default(),
+            guide_url: ex.guide_url.clone().unwrap_or_default(),
             sort_order: ex.sort_order,
             is_active: ex.is_active,
             can_delete: !referenced.contains(&ex.name),
@@ -583,6 +627,16 @@ pub async fn post_add_exercise(
         .and_then(|s| s.trim().parse::<i64>().ok())
         .unwrap_or(100);
     let categories_csv = parse_categories_csv(&cats);
+    let is_isometric = if kind == "machine" {
+        0
+    } else {
+        parse_is_isometric(&form)
+    };
+    let form_cue = parse_form_cue(&form);
+    let guide_url = match parse_guide_url(&form) {
+        Ok(v) => v,
+        Err(msg) => return render_scoring_admin(db, user, Some(msg), "error").await,
+    };
 
     if kind == "core" {
         let mode = match form.get("base_points_mode").map(String::as_str) {
@@ -605,8 +659,8 @@ pub async fn post_add_exercise(
         let now_iso = now_utc_iso();
         db.batch(vec![
             db.prepare(
-                "INSERT INTO exercises (name, kind, base_points_mode, fixed_base_points, base_exercise, variation_scaler, secondary_base_exercise, secondary_weight, categories, sort_order, is_active) \
-                 VALUES (?1, 'core', ?2, ?3, NULL, 1.0, NULL, NULL, ?4, ?5, 1)",
+                "INSERT INTO exercises (name, kind, base_points_mode, fixed_base_points, base_exercise, variation_scaler, secondary_base_exercise, secondary_weight, categories, sort_order, is_active, is_isometric, form_cue, guide_url) \
+                 VALUES (?1, 'core', ?2, ?3, NULL, 1.0, NULL, NULL, ?4, ?5, 1, ?6, ?7, ?8)",
             )
             .bind(&[
                 JsValue::from_str(name),
@@ -614,6 +668,9 @@ pub async fn post_add_exercise(
                 opt_f64_js(fixed_pts),
                 JsValue::from_str(&categories_csv),
                 JsValue::from_f64(sort_order as f64),
+                JsValue::from_f64(is_isometric as f64),
+                opt_str_js(form_cue.as_deref()),
+                opt_str_js(guide_url.as_deref()),
             ])?,
             db.prepare(
                 "INSERT OR IGNORE INTO athlete_maxes (athlete_id, exercise, max_reps, updated_at) \
@@ -634,14 +691,16 @@ pub async fn post_add_exercise(
             .await;
         }
         db.prepare(
-            "INSERT INTO exercises (name, kind, base_points_mode, fixed_base_points, base_exercise, variation_scaler, secondary_base_exercise, secondary_weight, categories, sort_order, is_active) \
-             VALUES (?1, 'machine', 'fixed', 1.0, ?2, 1.0, NULL, NULL, ?3, ?4, 1)",
+            "INSERT INTO exercises (name, kind, base_points_mode, fixed_base_points, base_exercise, variation_scaler, secondary_base_exercise, secondary_weight, categories, sort_order, is_active, is_isometric, form_cue, guide_url) \
+             VALUES (?1, 'machine', 'fixed', 1.0, ?2, 1.0, NULL, NULL, ?3, ?4, 1, 0, ?5, ?6)",
         )
         .bind(&[
             JsValue::from_str(name),
             JsValue::from_str(base_ex),
             JsValue::from_str(&categories_csv),
             JsValue::from_f64(sort_order as f64),
+            opt_str_js(form_cue.as_deref()),
+            opt_str_js(guide_url.as_deref()),
         ])?
         .run()
         .await?;
@@ -696,8 +755,8 @@ pub async fn post_add_exercise(
         };
 
         db.prepare(
-            "INSERT INTO exercises (name, kind, base_points_mode, fixed_base_points, base_exercise, variation_scaler, secondary_base_exercise, secondary_weight, categories, sort_order, is_active) \
-             VALUES (?1, 'variation', 'dynamic', NULL, ?2, ?3, ?4, ?5, ?6, ?7, 1)",
+            "INSERT INTO exercises (name, kind, base_points_mode, fixed_base_points, base_exercise, variation_scaler, secondary_base_exercise, secondary_weight, categories, sort_order, is_active, is_isometric, form_cue, guide_url) \
+             VALUES (?1, 'variation', 'dynamic', NULL, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?9, ?10)",
         )
         .bind(&[
             JsValue::from_str(name),
@@ -707,6 +766,9 @@ pub async fn post_add_exercise(
             opt_f64_js(sec_w),
             JsValue::from_str(&categories_csv),
             JsValue::from_f64(sort_order as f64),
+            JsValue::from_f64(is_isometric as f64),
+            opt_str_js(form_cue.as_deref()),
+            opt_str_js(guide_url.as_deref()),
         ])?
         .run()
         .await?;
@@ -773,6 +835,16 @@ pub async fn post_update_exercise(
         .unwrap_or(existing.sort_order);
     let categories_csv = parse_categories_csv(&cats);
     let renamed = existing.name != new_name;
+    let is_isometric = if existing.kind == ExerciseKind::Machine {
+        0
+    } else {
+        parse_is_isometric(&form)
+    };
+    let form_cue = parse_form_cue(&form);
+    let guide_url = match parse_guide_url(&form) {
+        Ok(v) => v,
+        Err(msg) => return render_scoring_admin(db, user, Some(msg), "error").await,
+    };
 
     let mut stmts: Vec<D1PreparedStatement> = Vec::new();
     if existing.kind == ExerciseKind::Core {
@@ -795,7 +867,7 @@ pub async fn post_update_exercise(
         }
         stmts.push(
             db.prepare(
-                "UPDATE exercises SET name = ?1, base_points_mode = ?2, fixed_base_points = ?3, categories = ?4, sort_order = ?5 WHERE id = ?6",
+                "UPDATE exercises SET name = ?1, base_points_mode = ?2, fixed_base_points = ?3, categories = ?4, sort_order = ?5, is_isometric = ?6, form_cue = ?7, guide_url = ?8 WHERE id = ?9",
             )
             .bind(&[
                 JsValue::from_str(new_name),
@@ -803,6 +875,9 @@ pub async fn post_update_exercise(
                 opt_f64_js(fixed_pts),
                 JsValue::from_str(&categories_csv),
                 JsValue::from_f64(sort_order as f64),
+                JsValue::from_f64(is_isometric as f64),
+                opt_str_js(form_cue.as_deref()),
+                opt_str_js(guide_url.as_deref()),
                 JsValue::from_f64(exercise_id as f64),
             ])?,
         );
@@ -819,13 +894,15 @@ pub async fn post_update_exercise(
         }
         stmts.push(
             db.prepare(
-                "UPDATE exercises SET name = ?1, base_points_mode = 'fixed', fixed_base_points = 1.0, base_exercise = ?2, variation_scaler = 1.0, secondary_base_exercise = NULL, secondary_weight = NULL, categories = ?3, sort_order = ?4 WHERE id = ?5",
+                "UPDATE exercises SET name = ?1, base_points_mode = 'fixed', fixed_base_points = 1.0, base_exercise = ?2, variation_scaler = 1.0, secondary_base_exercise = NULL, secondary_weight = NULL, categories = ?3, sort_order = ?4, is_isometric = 0, form_cue = ?5, guide_url = ?6 WHERE id = ?7",
             )
             .bind(&[
                 JsValue::from_str(new_name),
                 JsValue::from_str(base_ex),
                 JsValue::from_str(&categories_csv),
                 JsValue::from_f64(sort_order as f64),
+                opt_str_js(form_cue.as_deref()),
+                opt_str_js(guide_url.as_deref()),
                 JsValue::from_f64(exercise_id as f64),
             ])?,
         );
@@ -881,7 +958,7 @@ pub async fn post_update_exercise(
 
         stmts.push(
             db.prepare(
-                "UPDATE exercises SET name = ?1, base_exercise = ?2, variation_scaler = ?3, secondary_base_exercise = ?4, secondary_weight = ?5, categories = ?6, sort_order = ?7 WHERE id = ?8",
+                "UPDATE exercises SET name = ?1, base_exercise = ?2, variation_scaler = ?3, secondary_base_exercise = ?4, secondary_weight = ?5, categories = ?6, sort_order = ?7, is_isometric = ?8, form_cue = ?9, guide_url = ?10 WHERE id = ?11",
             )
             .bind(&[
                 JsValue::from_str(new_name),
@@ -891,6 +968,9 @@ pub async fn post_update_exercise(
                 opt_f64_js(sec_w),
                 JsValue::from_str(&categories_csv),
                 JsValue::from_f64(sort_order as f64),
+                JsValue::from_f64(is_isometric as f64),
+                opt_str_js(form_cue.as_deref()),
+                opt_str_js(guide_url.as_deref()),
                 JsValue::from_f64(exercise_id as f64),
             ])?,
         );
@@ -1287,5 +1367,54 @@ mod tests {
 
         assert_eq!(fmt_input_f64(500.0), "500");
         assert_eq!(fmt_input_f64(0.25), "0.25");
+    }
+
+    #[test]
+    fn test_parse_form_cue_guide_url_and_isometric() {
+        let empty = HashMap::new();
+        assert_eq!(parse_form_cue(&empty), None);
+        assert_eq!(parse_guide_url(&empty), Ok(None));
+        assert_eq!(parse_is_isometric(&empty), 0);
+
+        let populated = HashMap::from([
+            (
+                "form_cue".to_string(),
+                "  Keep elbows locked.  ".to_string(),
+            ),
+            (
+                "guide_url".to_string(),
+                "  HTTPS://example.com/form-guide?v=1  ".to_string(),
+            ),
+            ("is_isometric".to_string(), "1".to_string()),
+        ]);
+        assert_eq!(
+            parse_form_cue(&populated),
+            Some("Keep elbows locked.".to_string())
+        );
+        assert_eq!(
+            parse_guide_url(&populated),
+            Ok(Some("HTTPS://example.com/form-guide?v=1".to_string()))
+        );
+        assert_eq!(parse_is_isometric(&populated), 1);
+
+        let blank_fields = HashMap::from([
+            ("form_cue".to_string(), "   ".to_string()),
+            ("guide_url".to_string(), "   ".to_string()),
+        ]);
+        assert_eq!(parse_form_cue(&blank_fields), None);
+        assert_eq!(parse_guide_url(&blank_fields), Ok(None));
+
+        for bad_url in [
+            "javascript:alert(1)",
+            "ftp://example.com/file",
+            "example.com/no-scheme",
+            "https://",
+        ] {
+            let bad = HashMap::from([("guide_url".to_string(), bad_url.to_string())]);
+            assert!(
+                parse_guide_url(&bad).is_err(),
+                "expected error for guide_url={bad_url}"
+            );
+        }
     }
 }
