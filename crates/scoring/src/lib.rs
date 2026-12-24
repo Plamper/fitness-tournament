@@ -165,6 +165,12 @@ pub struct ExerciseConfig {
     pub categories: Vec<MovementCategory>,
     pub sort_order: i64,
     pub is_active: bool,
+    #[serde(default)]
+    pub is_isometric: bool,
+    #[serde(default)]
+    pub form_cue: Option<String>,
+    #[serde(default)]
+    pub guide_url: Option<String>,
 }
 
 impl ExerciseConfig {
@@ -215,7 +221,8 @@ impl Default for ScoringConfig {
                     mode: BasePointsMode,
                     fixed: Option<f64>,
                     cats: &[MovementCategory],
-                    sort_order: i64| ExerciseConfig {
+                    sort_order: i64,
+                    is_isometric: bool| ExerciseConfig {
             id,
             name: name.to_string(),
             kind: ExerciseKind::Core,
@@ -228,6 +235,9 @@ impl Default for ScoringConfig {
             categories: cats.to_vec(),
             sort_order,
             is_active: true,
+            is_isometric,
+            form_cue: None,
+            guide_url: None,
         };
 
         let var = |id: i64,
@@ -250,6 +260,33 @@ impl Default for ScoringConfig {
             categories: cats.to_vec(),
             sort_order,
             is_active: true,
+            is_isometric: false,
+            form_cue: None,
+            guide_url: None,
+        };
+
+        let iso = |id: i64,
+                   name: &str,
+                   base_ex: &str,
+                   scaler: f64,
+                   cats: &[MovementCategory],
+                   sort_order: i64,
+                   form_cue: &str| ExerciseConfig {
+            id,
+            name: name.to_string(),
+            kind: ExerciseKind::Variation,
+            base_points_mode: BasePointsMode::Dynamic,
+            fixed_base_points: None,
+            base_exercise: Some(base_ex.to_string()),
+            variation_scaler: scaler,
+            secondary_base_exercise: None,
+            secondary_weight: None,
+            categories: cats.to_vec(),
+            sort_order,
+            is_active: true,
+            is_isometric: true,
+            form_cue: Some(form_cue.to_string()),
+            guide_url: None,
         };
 
         let exercises = vec![
@@ -260,6 +297,7 @@ impl Default for ScoringConfig {
                 None,
                 &[MovementCategory::Push],
                 1,
+                false,
             ),
             core(
                 2,
@@ -268,6 +306,7 @@ impl Default for ScoringConfig {
                 Some(9.5),
                 &[MovementCategory::Push],
                 2,
+                false,
             ),
             core(
                 3,
@@ -276,6 +315,7 @@ impl Default for ScoringConfig {
                 Some(9.0),
                 &[MovementCategory::Push],
                 3,
+                false,
             ),
             core(
                 4,
@@ -284,6 +324,7 @@ impl Default for ScoringConfig {
                 None,
                 &[MovementCategory::Pull],
                 4,
+                false,
             ),
             core(
                 5,
@@ -292,6 +333,7 @@ impl Default for ScoringConfig {
                 Some(8.0),
                 &[MovementCategory::Pull],
                 5,
+                false,
             ),
             core(
                 6,
@@ -300,6 +342,7 @@ impl Default for ScoringConfig {
                 None,
                 &[MovementCategory::Legs],
                 6,
+                false,
             ),
             core(
                 7,
@@ -308,6 +351,7 @@ impl Default for ScoringConfig {
                 None,
                 &[MovementCategory::Core],
                 7,
+                false,
             ),
             core(
                 8,
@@ -316,6 +360,7 @@ impl Default for ScoringConfig {
                 None,
                 &[MovementCategory::Pull],
                 8,
+                true,
             ),
             var(
                 9,
@@ -430,6 +475,9 @@ impl Default for ScoringConfig {
                 categories: vec![MovementCategory::Push],
                 sort_order: 31,
                 is_active: true,
+                is_isometric: false,
+                form_cue: None,
+                guide_url: None,
             },
             ExerciseConfig {
                 id: 20,
@@ -444,6 +492,9 @@ impl Default for ScoringConfig {
                 categories: vec![MovementCategory::Pull],
                 sort_order: 32,
                 is_active: true,
+                is_isometric: false,
+                form_cue: None,
+                guide_url: None,
             },
             ExerciseConfig {
                 id: 21,
@@ -458,6 +509,9 @@ impl Default for ScoringConfig {
                 categories: vec![MovementCategory::Legs],
                 sort_order: 33,
                 is_active: true,
+                is_isometric: false,
+                form_cue: None,
+                guide_url: None,
             },
             ExerciseConfig {
                 id: 22,
@@ -472,7 +526,91 @@ impl Default for ScoringConfig {
                 categories: vec![MovementCategory::Core],
                 sort_order: 34,
                 is_active: true,
+                is_isometric: false,
+                form_cue: None,
+                guide_url: None,
             },
+            iso(
+                23,
+                "Hollow Body Hold (sec)",
+                "Knee Raises",
+                0.5,
+                &[MovementCategory::Core],
+                21,
+                "Lower back glued to the floor, ribs tucked down, arms overhead and legs straight.",
+            ),
+            iso(
+                24,
+                "L-sit (sec)",
+                "Knee Raises",
+                1.2,
+                &[MovementCategory::Core],
+                22,
+                "Locked elbows, shoulders pushed down, legs straight and parallel to the floor.",
+            ),
+            iso(
+                25,
+                "Horse Stance (sec)",
+                "Squats",
+                1.3,
+                &[MovementCategory::Legs],
+                23,
+                "Wide stance (2-3x shoulders), toes mostly forward, thighs parallel, knees pushed out, upright torso.",
+            ),
+            iso(
+                26,
+                "Single-Leg Bridge Hold (sec)",
+                "Squats",
+                1.0,
+                &[MovementCategory::Legs],
+                24,
+                "One side counts as 1 set. Keep hips level and fully extended with glute squeezed.",
+            ),
+            iso(
+                27,
+                "Handstand Hold (sec)",
+                "Pike Push-ups",
+                0.25,
+                &[MovementCategory::Push],
+                25,
+                "Chest-to-wall or freestanding, locked elbows, tall shoulders, ribs tucked.",
+            ),
+            iso(
+                28,
+                "Copenhagen Plank (sec)",
+                "Knee Raises",
+                0.75,
+                &[MovementCategory::Core, MovementCategory::Legs],
+                26,
+                "One side counts as 1 set. Top leg on bench, body straight from shoulder to ankle, hips lifted.",
+            ),
+            iso(
+                29,
+                "Front Lever - Tuck (sec)",
+                "Pull-ups",
+                0.5,
+                &[MovementCategory::Pull],
+                27,
+                "Straight arms, depressed shoulders, back flat and parallel to the floor with knees tucked.",
+            ),
+            iso(
+                30,
+                "Front Lever - Straddle (sec)",
+                "Pull-ups",
+                1.2,
+                &[MovementCategory::Pull],
+                28,
+                "Straight arms, depressed shoulders, hips open in a straight line with legs straddled wide.",
+            ),
+            iso(
+                31,
+                "Front Lever - Full (sec)",
+                "Pull-ups",
+                2.0,
+                &[MovementCategory::Pull],
+                29,
+                "Straight arms, depressed shoulders, full body horizontal in one rigid line.",
+            ),
         ];
 
         let modifiers = vec![
@@ -557,6 +695,40 @@ impl ScoringConfig {
         out
     }
 
+    pub fn active_non_isometric_core_exercises(&self) -> Vec<&ExerciseConfig> {
+        let mut out: Vec<&ExerciseConfig> = self
+            .exercises
+            .iter()
+            .filter(|e| e.is_active && e.kind == ExerciseKind::Core && !e.is_isometric)
+            .collect();
+        out.sort_by_key(|e| (e.sort_order, e.id));
+        out
+    }
+
+    pub fn active_non_isometric_variation_exercises(&self) -> Vec<&ExerciseConfig> {
+        let mut out: Vec<&ExerciseConfig> = self
+            .exercises
+            .iter()
+            .filter(|e| e.is_active && e.kind == ExerciseKind::Variation && !e.is_isometric)
+            .collect();
+        out.sort_by_key(|e| (e.sort_order, e.id));
+        out
+    }
+
+    pub fn active_isometric_exercises(&self) -> Vec<&ExerciseConfig> {
+        let mut out: Vec<&ExerciseConfig> = self
+            .exercises
+            .iter()
+            .filter(|e| {
+                e.is_active
+                    && e.is_isometric
+                    && (e.kind == ExerciseKind::Core || e.kind == ExerciseKind::Variation)
+            })
+            .collect();
+        out.sort_by_key(|e| (e.sort_order, e.id));
+        out
+    }
+
     pub fn active_machine_exercises(&self) -> Vec<&ExerciseConfig> {
         let mut out: Vec<&ExerciseConfig> = self
             .exercises
@@ -598,6 +770,12 @@ impl ScoringConfig {
     pub fn is_machine_exercise(&self, name: &str) -> bool {
         self.find_exercise(name)
             .map(|e| e.kind == ExerciseKind::Machine)
+            .unwrap_or(false)
+    }
+
+    pub fn is_isometric_exercise(&self, name: &str) -> bool {
+        self.find_exercise(name)
+            .map(|e| e.is_isometric)
             .unwrap_or(false)
     }
 
@@ -1527,6 +1705,83 @@ mod tests {
     }
 
     #[test]
+    fn test_isometric_grouping_categories_and_base_points() {
+        let cfg = ScoringConfig::default();
+        let athletes = fixture_athletes();
+        let bp = compute_base_points(&cfg, &athletes);
+        let scalers = compute_personal_scalers(&cfg, &athletes);
+
+        let core_names: Vec<&str> = cfg
+            .active_non_isometric_core_exercises()
+            .into_iter()
+            .map(|e| e.name.as_str())
+            .collect();
+        assert!(!core_names.contains(&"Hang (sec)"));
+        assert!(cfg
+            .active_core_exercises()
+            .iter()
+            .any(|e| e.name == "Hang (sec)"));
+
+        let var_names: Vec<&str> = cfg
+            .active_non_isometric_variation_exercises()
+            .into_iter()
+            .map(|e| e.name.as_str())
+            .collect();
+        let iso_names: Vec<&str> = cfg
+            .active_isometric_exercises()
+            .into_iter()
+            .map(|e| e.name.as_str())
+            .collect();
+        let expected_isos = vec![
+            "Hang (sec)",
+            "Hollow Body Hold (sec)",
+            "L-sit (sec)",
+            "Horse Stance (sec)",
+            "Single-Leg Bridge Hold (sec)",
+            "Handstand Hold (sec)",
+            "Copenhagen Plank (sec)",
+            "Front Lever - Tuck (sec)",
+            "Front Lever - Straddle (sec)",
+            "Front Lever - Full (sec)",
+        ];
+        assert_eq!(iso_names, expected_isos);
+        for name in &expected_isos[1..] {
+            assert!(!var_names.contains(name), "{name} should be in isometrics");
+            assert!(cfg.is_isometric_exercise(name));
+            assert!(cfg.find_exercise(name).unwrap().form_cue.is_some());
+        }
+        assert!(cfg.is_isometric_exercise("Hang (sec)"));
+        assert!(!cfg.is_isometric_exercise("Push-ups"));
+
+        // Verify base points match anchor * scaler
+        assert!((bp["Hollow Body Hold (sec)"] - 2.0).abs() < 1e-6);
+        assert!((bp["L-sit (sec)"] - 4.8).abs() < 1e-6);
+        assert!((bp["Horse Stance (sec)"] - 1.3).abs() < 1e-6);
+        assert!((bp["Single-Leg Bridge Hold (sec)"] - 1.0).abs() < 1e-6);
+        assert!((bp["Handstand Hold (sec)"] - 2.25).abs() < 1e-6);
+        assert!((bp["Copenhagen Plank (sec)"] - 3.0).abs() < 1e-6);
+        assert!((bp["Front Lever - Tuck (sec)"] - 4.0).abs() < 1e-6);
+        assert!((bp["Front Lever - Straddle (sec)"] - 9.6).abs() < 1e-6);
+        assert!((bp["Front Lever - Full (sec)"] - 16.0).abs() < 1e-6);
+
+        // Handstand Hold inherits Pike Push-ups personal scaler
+        assert_eq!(
+            scalers[&(1, "Handstand Hold (sec)".to_string())],
+            scalers[&(1, "Pike Push-ups".to_string())]
+        );
+
+        // Only Copenhagen Plank has multiple categories
+        for name in &expected_isos[1..] {
+            let cats = exercise_categories(&cfg, name);
+            if *name == "Copenhagen Plank (sec)" {
+                assert_eq!(cats, vec![MovementCategory::Core, MovementCategory::Legs]);
+            } else {
+                assert_eq!(cats.len(), 1, "{name} should have a single category");
+            }
+        }
+    }
+
+    #[test]
     fn test_points_per_exercise_matrix_and_oliver_calf_raises_normalized() {
         let cfg = ScoringConfig::default();
         let athletes = fixture_athletes();
@@ -1790,6 +2045,9 @@ mod tests {
             categories: vec![MovementCategory::Pull, MovementCategory::Push],
             sort_order: 30,
             is_active: true,
+            is_isometric: false,
+            form_cue: None,
+            guide_url: None,
         });
 
         let athletes = fixture_athletes();
@@ -1969,6 +2227,9 @@ mod tests {
             categories: vec![],
             sort_order: 50,
             is_active: true,
+            is_isometric: false,
+            form_cue: None,
+            guide_url: None,
         });
         assert!(!cfg.find_exercise("BlankSec").unwrap().is_composite());
         assert_eq!(resolve_exercise_spec(&cfg, "BlankSec"), ("Unknown", 1.5));

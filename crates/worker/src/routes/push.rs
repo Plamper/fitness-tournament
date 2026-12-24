@@ -6,8 +6,9 @@ use crate::db::{
 use crate::push::{
     build_peer_nudge_copy, decode_b64url, delete_subscription_for_athlete, enqueue_push_jobs,
     is_peer_nudge_window, list_subscriptions_for_athlete, list_subscriptions_for_athletes,
-    load_vapid_config, upsert_subscription, vapid_public_key_if_configured, PeerNudgeState,
-    PushJob, PEER_NUDGE_NOTIFICATION_TTL_SECS,
+    load_notification_template_for_kind, load_vapid_config, upsert_subscription,
+    vapid_public_key_if_configured, NotificationKind, PeerNudgeState, PushJob,
+    PEER_NUDGE_NOTIFICATION_TTL_SECS,
 };
 use crate::routes::render_html;
 use askama::Template;
@@ -292,6 +293,9 @@ pub async fn post_peer_nudge(
         .results::<ClaimedRow>()?;
 
     if !claimed.is_empty() {
+        let templates = load_notification_template_for_kind(db, NotificationKind::PeerNudge)
+            .await
+            .unwrap_or_default();
         let copy = build_peer_nudge_copy(
             &today,
             &sender.display_name,
@@ -299,6 +303,7 @@ pub async fn post_peer_nudge(
             target_pts,
             daily_goal,
             target.current_streak,
+            &templates,
         );
         let jobs: Vec<PushJob> = subs
             .into_iter()

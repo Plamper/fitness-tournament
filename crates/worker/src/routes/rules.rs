@@ -4,7 +4,7 @@ use crate::db::{
 };
 use crate::routes::{render_html, NavContext};
 use askama::Template;
-use fitness_scoring::{compute_base_points, BasePointsMode};
+use fitness_scoring::{compute_base_points, BasePointsMode, ExerciseConfig, ExerciseKind};
 use worker::{D1Database, Response, Result};
 
 struct RuleExerciseRow {
@@ -55,6 +55,26 @@ struct RulesTemplate {
     matrix_rows: Vec<MatrixRow>,
 }
 
+fn format_core_mode_label(mode: BasePointsMode) -> String {
+    match mode {
+        BasePointsMode::Fixed => "Fixed core".to_string(),
+        BasePointsMode::Dynamic => "Dynamic (group avg)".to_string(),
+    }
+}
+
+fn format_variation_source(v: &ExerciseConfig) -> String {
+    let base_name = v.base_exercise.as_deref().unwrap_or("—");
+    if v.is_composite() {
+        let sec_name = v.secondary_base_exercise.as_deref().unwrap_or("—");
+        let sec_w = v.secondary_weight.unwrap_or(0.0);
+        let w1_fmt = fmt_num(v.variation_scaler);
+        let w2_fmt = fmt_num(sec_w);
+        format!("{w1_fmt} × {base_name} + {w2_fmt} × {sec_name}")
+    } else {
+        format!("Base: {base_name}")
+    }
+}
+
 pub async fn get_rules(db: &D1Database, user: &AuthUser) -> Result<Response> {
     let scoring = load_scoring_config(db).await?;
     let athletes = list_athletes(db, true).await?;
@@ -66,30 +86,30 @@ pub async fn get_rules(db: &D1Database, user: &AuthUser) -> Result<Response> {
     let mut fixed_core_parts = Vec::new();
     let mut dynamic_core_count = 0usize;
     for c in scoring.active_core_exercises() {
-        let mode_label = match c.base_points_mode {
+        match c.base_points_mode {
             BasePointsMode::Fixed => {
                 let val = fmt_num(c.fixed_base_points.unwrap_or(1.0));
                 fixed_core_parts.push(format!("{} ({val})", c.name));
-                "Fixed core".to_string()
             }
             BasePointsMode::Dynamic => {
                 dynamic_core_count += 1;
-                "Dynamic (group avg)".to_string()
             }
-        };
-        exercises.push(RuleExerciseRow {
-            name: c.name.clone(),
-            kind: "Core",
-            base_source: mode_label,
-            variation_scaler: "1x".to_string(),
-            current_base_points: fmt_num(bp.get(&c.name).copied().unwrap_or(0.0)),
-        });
+        }
+        if !c.is_isometric {
+            exercises.push(RuleExerciseRow {
+                name: c.name.clone(),
+                kind: "Core",
+                base_source: format_core_mode_label(c.base_points_mode),
+                variation_scaler: "1x".to_string(),
+                current_base_points: fmt_num(bp.get(&c.name).copied().unwrap_or(0.0)),
+            });
+        }
     }
 
     let mut composite_parts = Vec::new();
     for v in scoring.active_variation_exercises() {
-        let base_name = v.base_exercise.as_deref().unwrap_or("—");
-        let source = if v.is_composite() {
+        if v.is_composite() {
+            let base_name = v.base_exercise.as_deref().unwrap_or("—");
             let sec_name = v.secondary_base_exercise.as_deref().unwrap_or("—");
             let sec_w = v.secondary_weight.unwrap_or(0.0);
             let w1_fmt = fmt_num(v.variation_scaler);
@@ -99,16 +119,38 @@ pub async fn get_rules(db: &D1Database, user: &AuthUser) -> Result<Response> {
                 "{}: base = {w1_fmt} × {base_name} + {w2_fmt} × {sec_name}, scaler = ({w1_fmt} × {base_name}_scaler + {w2_fmt} × {sec_name}_scaler) / {w_sum_fmt}",
                 v.name
             ));
-            format!("{w1_fmt} × {base_name} + {w2_fmt} × {sec_name}")
+        }
+        if !v.is_isometric {
+            exercises.push(RuleExerciseRow {
+                name: v.name.clone(),
+                kind: "Variation",
+                base_source: format_variation_source(v),
+                variation_scaler: format!("{}x", fmt_num(v.variation_scaler)),
+                current_base_points: fmt_num(bp.get(&v.name).copied().unwrap_or(0.0)),
+            });
+        }
+    }
+
+    for iso in scoring.active_isometric_exercises() {
+        let (kind, base_source, variation_scaler) = if iso.kind == ExerciseKind::Core {
+            (
+                "Isometric (Core)",
+                format_core_mode_label(iso.base_points_mode),
+                "1x".to_string(),
+            )
         } else {
-            format!("Base: {base_name}")
+            (
+                "Isometric",
+                format_variation_source(iso),
+                format!("{}x", fmt_num(iso.variation_scaler)),
+            )
         };
         exercises.push(RuleExerciseRow {
-            name: v.name.clone(),
-            kind: "Variation",
-            base_source: source,
-            variation_scaler: format!("{}x", fmt_num(v.variation_scaler)),
-            current_base_points: fmt_num(bp.get(&v.name).copied().unwrap_or(0.0)),
+            name: iso.name.clone(),
+            kind,
+            base_source,
+            variation_scaler,
+            current_base_points: fmt_num(bp.get(&iso.name).copied().unwrap_or(0.0)),
         });
     }
 

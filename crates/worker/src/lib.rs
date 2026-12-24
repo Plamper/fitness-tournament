@@ -336,6 +336,12 @@ async fn handle_request(req: Request, env: Env) -> Result<Response> {
         (Method::Post, "/admin/push/test") => {
             routes::admin::post_admin_test_push(req, &env, &db, &user).await
         }
+        (Method::Post, "/admin/push/templates") => {
+            routes::admin::post_admin_save_push_template(req, &env, &db, &user).await
+        }
+        (Method::Post, "/admin/push/templates/reset") => {
+            routes::admin::post_admin_reset_push_template(req, &env, &db, &user).await
+        }
         (Method::Post, "/admin/wrapped") => {
             routes::admin::post_admin_create_wrapped(req, &env, &db, &user).await
         }

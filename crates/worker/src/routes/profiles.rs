@@ -41,13 +41,19 @@ pub struct RosterCardView {
 }
 
 #[derive(Debug, Clone)]
+pub struct ProfileMaxCellView {
+    pub display: String,
+    pub sort_value: Option<String>,
+}
+
+#[derive(Debug, Clone)]
 pub struct ProfileRowView {
     pub id: i64,
     pub display_name: String,
     pub wins: i64,
     pub daily_goals_met: i64,
     pub current_streak: i64,
-    pub max_cells: Vec<String>,
+    pub max_cells: Vec<ProfileMaxCellView>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -383,8 +389,14 @@ pub async fn get_profiles(_req: Request, db: &D1Database, user: &AuthUser) -> Re
                 .iter()
                 .map(
                     |ex| match am.and_then(|m| m.get(ex.as_str()).copied().flatten()) {
-                        Some(v) => fmt_rounded(v),
-                        None => "—".to_string(),
+                        Some(v) => ProfileMaxCellView {
+                            display: fmt_rounded(v),
+                            sort_value: Some(format!("{v}")),
+                        },
+                        None => ProfileMaxCellView {
+                            display: "—".to_string(),
+                            sort_value: None,
+                        },
                     },
                 )
                 .collect();
