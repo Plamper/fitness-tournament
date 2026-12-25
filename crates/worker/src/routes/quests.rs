@@ -314,6 +314,82 @@ struct ChallengeViewFeedback<'a> {
     flash_kind: &'a str,
 }
 
+fn build_challenge_view(
+    challenge: ChallengeRow,
+    today: &str,
+    athletes: &[AthleteRow],
+    prog_map: &HashMap<i64, ChallengeProgressRow>,
+    my_athlete_id: Option<i64>,
+    feedback: ChallengeViewFeedback<'_>,
+    scoring: &ScoringConfig,
+) -> ChallengeView {
+    let mut participants: Vec<ChallengeParticipantView> = athletes
+        .iter()
+        .map(|a| {
+            let (cur, last) = prog_map
+                .get(&a.id)
+                .map(|p| (p.current_day, p.last_logged_date.clone()))
+                .unwrap_or((0, None));
+            let next_day = (cur + 1).min(100);
+            let next_pts = compute_challenge_day_points(&scoring.settings, next_day);
+            let logged_today = last.as_deref() == Some(today);
+            ChallengeParticipantView {
+                athlete_id: a.id,
+                display_name: a.display_name.clone(),
+                current_day: cur,
+                next_day,
+                next_points_fmt: fmt_rounded(next_pts),
+                logged_today,
+            }
+        })
+        .collect();
+
+    let my_prog = my_athlete_id.and_then(|id| participants.iter().find(|p| p.athlete_id == id));
+    let (my_next_day, my_next_points_fmt, can_log_today, my_logged_today) = match my_prog {
+        Some(p) => (
+            p.next_day,
+            p.next_points_fmt.clone(),
+            p.current_day < 100 && !p.logged_today,
+            p.logged_today,
+        ),
+        None => (
+            1,
+            fmt_rounded(compute_challenge_day_points(&scoring.settings, 1)),
+            true,
+            false,
+        ),
+    };
+
+    let undo_athlete_id = feedback
+        .undo_athlete_override
+        .filter(|aid| {
+            participants
+                .iter()
+                .any(|p| p.athlete_id == *aid && p.logged_today)
+        })
+        .or(if my_logged_today { my_athlete_id } else { None });
+
+    participants.retain(|p| p.current_day > 0);
+    participants.sort_by(|a, b| {
+        b.current_day
+            .cmp(&a.current_day)
+            .then_with(|| a.athlete_id.cmp(&b.athlete_id))
+    });
+
+    ChallengeView {
+        slug: challenge.slug,
+        name: challenge.name,
+        description: challenge.description,
+        participants,
+        can_log_today,
+        undo_athlete_id,
+        my_next_day,
+        my_next_points_fmt,
+        flash_msg: feedback.flash_msg,
+        flash_kind: feedback.flash_kind.to_string(),
+    }
+}
+
 async fn load_challenge_view(
     db: &D1Database,
     slug: &str,
@@ -342,69 +418,181 @@ async fn load_challenge_view(
     let prog_map: HashMap<i64, ChallengeProgressRow> =
         prows.into_iter().map(|p| (p.athlete_id, p)).collect();
 
-    let mut participants: Vec<ChallengeParticipantView> = athletes
-        .iter()
-        .map(|a| {
-            let (cur, last) = prog_map
-                .get(&a.id)
-                .map(|p| (p.current_day, p.last_logged_date.clone()))
-                .unwrap_or((0, None));
-            let next_day = (cur + 1).min(100);
-            let next_pts = compute_challenge_day_points(&scoring.settings, next_day);
-            let logged_today = last.as_deref() == Some(today);
-            ChallengeParticipantView {
-                athlete_id: a.id,
-                display_name: a.display_name.clone(),
-                current_day: cur,
-                next_day,
-                next_points_fmt: fmt_rounded(next_pts),
-                logged_today,
-            }
-        })
-        .collect();
-    participants.sort_by(|a, b| {
-        b.current_day
-            .cmp(&a.current_day)
-            .then_with(|| a.athlete_id.cmp(&b.athlete_id))
-    });
+    Ok(Some(build_challenge_view(
+        c,
+        today,
+        athletes,
+        &prog_map,
+        my_athlete_id,
+        feedback,
+        scoring,
+    )))
+}
 
-    let my_prog = my_athlete_id.and_then(|id| participants.iter().find(|p| p.athlete_id == id));
-    let (my_next_day, my_next_points_fmt, can_log_today, my_logged_today) = match my_prog {
-        Some(p) => (
-            p.next_day,
-            p.next_points_fmt.clone(),
-            p.current_day < 100 && !p.logged_today,
-            p.logged_today,
-        ),
-        None => (
-            1,
-            fmt_rounded(compute_challenge_day_points(&scoring.settings, 1)),
-            true,
-            false,
-        ),
-    };
+#[cfg(test)]
+#[allow(clippy::items_after_test_module)]
+mod challenge_tests {
+    use super::*;
 
-    let undo_athlete_id = feedback
-        .undo_athlete_override
-        .filter(|aid| {
-            participants
-                .iter()
-                .any(|p| p.athlete_id == *aid && p.logged_today)
-        })
-        .or(if my_logged_today { my_athlete_id } else { None });
+    fn sample_athlete(id: i64, name: &str) -> AthleteRow {
+        AthleteRow {
+            id,
+            display_name: name.to_string(),
+            kanidm_sub: None,
+            kanidm_username: None,
+            is_active: 1,
+            wins: 0,
+            daily_goals_met: 0,
+            current_streak: 0,
+            best_streak: 0,
+            repairable_streak: 0,
+            repair_expires_date: None,
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+        }
+    }
 
-    Ok(Some(ChallengeView {
-        slug: c.slug,
-        name: c.name,
-        description: c.description,
-        participants,
-        can_log_today,
-        undo_athlete_id,
-        my_next_day,
-        my_next_points_fmt,
-        flash_msg: feedback.flash_msg,
-        flash_kind: feedback.flash_kind.to_string(),
-    }))
+    fn sample_challenge() -> ChallengeRow {
+        ChallengeRow {
+            id: 1,
+            slug: "100-days-of-burpees".to_string(),
+            name: "100 Days of Burpees".to_string(),
+            description: "Do burpees daily.".to_string(),
+        }
+    }
+
+    #[test]
+    fn filters_zero_day_and_missing_rows_while_preserving_order_and_actions() {
+        let scoring = ScoringConfig::default();
+        let athletes = vec![
+            sample_athlete(1, "Alice"),
+            sample_athlete(2, "Bob"),
+            sample_athlete(3, "Cara"),
+            sample_athlete(4, "Dan"),
+            sample_athlete(5, "Eve"),
+        ];
+        let mut prog_map = HashMap::new();
+        // Alice: no row (0 days)
+        // Bob: explicit 0-day row (e.g. after undoing Day 1)
+        prog_map.insert(
+            2,
+            ChallengeProgressRow {
+                athlete_id: 2,
+                current_day: 0,
+                last_logged_date: None,
+            },
+        );
+        // Cara: Day 5, logged today
+        prog_map.insert(
+            3,
+            ChallengeProgressRow {
+                athlete_id: 3,
+                current_day: 5,
+                last_logged_date: Some("2026-12-23".to_string()),
+            },
+        );
+        // Dan: Day 10, not today
+        prog_map.insert(
+            4,
+            ChallengeProgressRow {
+                athlete_id: 4,
+                current_day: 10,
+                last_logged_date: Some("2026-12-22".to_string()),
+            },
+        );
+        // Eve: Day 5, tied with Cara (higher athlete_id sorts after Cara)
+        prog_map.insert(
+            5,
+            ChallengeProgressRow {
+                athlete_id: 5,
+                current_day: 5,
+                last_logged_date: Some("2026-12-22".to_string()),
+            },
+        );
+
+        let view_as_zero = build_challenge_view(
+            sample_challenge(),
+            "2026-12-23",
+            &athletes,
+            &prog_map,
+            Some(1),
+            ChallengeViewFeedback {
+                undo_athlete_override: None,
+                flash_msg: None,
+                flash_kind: "ok",
+            },
+            &scoring,
+        );
+        let ids: Vec<i64> = view_as_zero
+            .participants
+            .iter()
+            .map(|p| p.athlete_id)
+            .collect();
+        assert_eq!(ids, vec![4, 3, 5]);
+        assert_eq!(view_as_zero.my_next_day, 1);
+        assert_eq!(view_as_zero.my_next_points_fmt, "100");
+        assert!(view_as_zero.can_log_today);
+        assert_eq!(view_as_zero.undo_athlete_id, None);
+
+        let view_as_explicit_zero = build_challenge_view(
+            sample_challenge(),
+            "2026-12-23",
+            &athletes,
+            &prog_map,
+            Some(2),
+            ChallengeViewFeedback {
+                undo_athlete_override: None,
+                flash_msg: None,
+                flash_kind: "ok",
+            },
+            &scoring,
+        );
+        assert_eq!(view_as_explicit_zero.my_next_day, 1);
+        assert_eq!(view_as_explicit_zero.my_next_points_fmt, "100");
+        assert!(view_as_explicit_zero.can_log_today);
+        assert_eq!(view_as_explicit_zero.undo_athlete_id, None);
+
+        let view_as_logged_today = build_challenge_view(
+            sample_challenge(),
+            "2026-12-23",
+            &athletes,
+            &prog_map,
+            Some(3),
+            ChallengeViewFeedback {
+                undo_athlete_override: None,
+                flash_msg: None,
+                flash_kind: "ok",
+            },
+            &scoring,
+        );
+        assert!(!view_as_logged_today.can_log_today);
+        assert_eq!(view_as_logged_today.undo_athlete_id, Some(3));
+    }
+
+    #[test]
+    fn empty_participants_when_nobody_started() {
+        let scoring = ScoringConfig::default();
+        let athletes = vec![sample_athlete(1, "Alice"), sample_athlete(2, "Bob")];
+        let prog_map = HashMap::new();
+
+        let view = build_challenge_view(
+            sample_challenge(),
+            "2026-12-23",
+            &athletes,
+            &prog_map,
+            Some(1),
+            ChallengeViewFeedback {
+                undo_athlete_override: None,
+                flash_msg: None,
+                flash_kind: "ok",
+            },
+            &scoring,
+        );
+        assert!(view.participants.is_empty());
+        assert_eq!(view.my_next_day, 1);
+        assert_eq!(view.my_next_points_fmt, "100");
+        assert!(view.can_log_today);
+        assert_eq!(view.undo_athlete_id, None);
+    }
 }
 
 async fn render_quests_counter_oob(
