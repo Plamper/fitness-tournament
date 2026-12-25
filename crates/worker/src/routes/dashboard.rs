@@ -271,7 +271,7 @@ fn parse_form_pairs(body: &str) -> (HashMap<String, String>, Vec<String>) {
     (single, modifiers)
 }
 
-fn resolve_target_athlete(
+pub(crate) fn resolve_target_athlete(
     user: &AuthUser,
     requested_id: Option<i64>,
     athletes: &[AthleteRow],

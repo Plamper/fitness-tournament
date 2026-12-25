@@ -805,6 +805,73 @@
     }
   }, true);
 
+  var savedEmomAthleteFilter = "";
+  var savedEmomExerciseFilter = "";
+
+  function applyEmomRecordFilters(restoreSaved) {
+    var athSel = document.getElementById("emom-filter-athlete");
+    var exSel = document.getElementById("emom-filter-exercise");
+    var body = document.getElementById("emom-records-body");
+    if (!body) return;
+
+    if (restoreSaved) {
+      if (athSel && savedEmomAthleteFilter) {
+        for (var a = 0; a < athSel.options.length; a++) {
+          if (athSel.options[a].value === savedEmomAthleteFilter) {
+            athSel.value = savedEmomAthleteFilter;
+            break;
+          }
+        }
+      }
+      if (exSel && savedEmomExerciseFilter) {
+        for (var x = 0; x < exSel.options.length; x++) {
+          if (exSel.options[x].value === savedEmomExerciseFilter) {
+            exSel.value = savedEmomExerciseFilter;
+            break;
+          }
+        }
+      }
+    }
+
+    var athVal = athSel ? athSel.value || "" : "";
+    var exVal = exSel ? exSel.value || "" : "";
+    savedEmomAthleteFilter = athVal;
+    savedEmomExerciseFilter = exVal;
+
+    var rows = body.querySelectorAll("tr[data-emom-athlete]");
+    var visible = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      var matchAth = !athVal || row.getAttribute("data-emom-athlete") === athVal;
+      var matchEx = !exVal || row.getAttribute("data-emom-exercise") === exVal;
+      var show = matchAth && matchEx;
+      row.hidden = !show;
+      if (show) {
+        visible += 1;
+        var rankCell = row.querySelector(".emom-rank");
+        if (rankCell) {
+          rankCell.textContent = String(visible);
+          if (rankCell.classList) {
+            rankCell.classList.toggle("is-top", visible === 1);
+          }
+        }
+      }
+    }
+
+    var countEl = document.getElementById("emom-records-count");
+    if (countEl) {
+      countEl.textContent = String(visible);
+    }
+    var emptyRow = document.getElementById("emom-empty-filtered");
+    if (emptyRow) {
+      emptyRow.hidden = visible > 0;
+    }
+    var clearBtn = document.getElementById("emom-filter-clear");
+    if (clearBtn) {
+      clearBtn.hidden = !athVal && !exVal;
+    }
+  }
+
   function nextSortDir(currentDir, sortType) {
     if (sortType === "text") {
       if (currentDir === "asc") return "desc";
@@ -918,6 +985,16 @@
       if (!openMenus[i].contains(e.target)) {
         openMenus[i].removeAttribute("open");
       }
+    }
+
+    var emomClearBtn = e.target.closest("[data-emom-filter-clear]");
+    if (emomClearBtn) {
+      var athSel = document.getElementById("emom-filter-athlete");
+      var exSel = document.getElementById("emom-filter-exercise");
+      if (athSel) athSel.value = "";
+      if (exSel) exSel.value = "";
+      applyEmomRecordFilters(false);
+      return;
     }
 
     var sortBtn = e.target.closest("table[data-sortable-table] button.sort-th-btn");
@@ -1453,6 +1530,9 @@
         saveLoadPrefs({ load_mode: currentLoadMode(), bodyweight_kg: rawBw });
       }
     }
+    if (e.target && e.target.hasAttribute("data-emom-filter")) {
+      applyEmomRecordFilters(false);
+    }
     if (e.target && e.target.closest && e.target.closest("#logs-filter-form")) {
       syncLogsClearButton();
     }
@@ -1529,6 +1609,7 @@
     }
     syncRestTimerFromDom();
     syncAppBadge();
+    applyEmomRecordFilters(false);
     syncLogsClearButton();
   });
 
@@ -1570,6 +1651,17 @@
       (e.detail.target.id === "dashboard-body" || e.detail.target.id === "log-set-form-wrap")
     ) {
       syncRestTimerFromDom();
+    }
+    if (
+      e &&
+      e.detail &&
+      ((e.detail.target && e.detail.target.id === "emom-challenge-box") ||
+        (e.detail.elt &&
+          (e.detail.elt.id === "emom-form" ||
+            (e.detail.elt.getAttribute &&
+              e.detail.elt.getAttribute("hx-target") === "#emom-challenge-box"))))
+    ) {
+      applyEmomRecordFilters(true);
     }
   });
 })();

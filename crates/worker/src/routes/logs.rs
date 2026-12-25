@@ -664,13 +664,21 @@ pub async fn delete_log(
     }
 
     let now_iso = now_utc_iso();
-    db.prepare("UPDATE activity_logs SET deleted_at = ?1 WHERE id = ?2")
+    let stmts = vec![
+        db.prepare("UPDATE activity_logs SET deleted_at = ?1 WHERE id = ?2")
+            .bind(&[
+                JsValue::from_str(&now_iso),
+                JsValue::from_f64(log_id as f64),
+            ])?,
+        db.prepare(
+            "UPDATE emom_logs SET deleted_at = ?1 WHERE activity_log_id = ?2 AND deleted_at IS NULL",
+        )
         .bind(&[
             JsValue::from_str(&now_iso),
             JsValue::from_f64(log_id as f64),
-        ])?
-        .run()
-        .await?;
+        ])?,
+    ];
+    db.batch(stmts).await?;
 
     let reconcile_note = if target.tournament_date < today {
         reconcile_settled_day_streaks(db, &[(target.athlete_id, target.tournament_date.clone())])

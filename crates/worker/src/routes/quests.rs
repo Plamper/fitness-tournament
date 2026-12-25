@@ -2,21 +2,23 @@ use crate::auth::AuthUser;
 use crate::cron::reconcile_settled_day_streaks;
 use crate::db::{
     berlin_date_to_retroactive_utc_iso, compute_day_points_by_athlete, date_to_excel_serial,
-    fmt_rounded, get_athlete_maxes, get_logs_for_date, list_athletes, load_nav_daily_status,
-    load_scoring_config, now_utc_iso, today_berlin, AthleteRow, QuestRow,
+    fmt_num, fmt_rounded, get_athlete_maxes, get_logs_for_date, list_athletes,
+    load_nav_daily_status, load_scoring_config, now_utc_iso, today_berlin, AthleteRow, QuestRow,
 };
+use crate::history::load_maxes_for_date;
 use crate::push::{load_vapid_config, maybe_enqueue_overtake_pushes};
-use crate::routes::dashboard::resolve_target_date;
+use crate::routes::dashboard::{resolve_target_athlete, resolve_target_date};
 use crate::routes::{
     render_daily_status_oob, render_error, render_html, render_html_with_oob, NavContext,
 };
 use askama::Template;
 use fitness_scoring::{
-    compute_challenge_day_points, exercise_categories, select_daily_variable_quests,
-    MovementCategory, ScoringConfig, VariableQuestRef,
+    compute_challenge_day_points, compute_emom_preview, exercise_categories,
+    is_valid_emom_percentage, select_daily_variable_quests, AthleteMaxes, MovementCategory,
+    ScoringConfig, VariableQuestRef, EMOM_MAX_ROUNDS, EMOM_PERCENTAGES,
 };
 use serde::Deserialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use wasm_bindgen::JsValue;
 use worker::{D1Database, Env, Request, Response, Result};
 
@@ -83,6 +85,79 @@ pub struct ChallengeView {
     pub flash_kind: String,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+struct EmomLogDbRow {
+    id: i64,
+    athlete_id: i64,
+    tournament_date: String,
+    logged_at: String,
+    exercise: String,
+    pct: u32,
+    target_reps: u32,
+    rounds: u32,
+    total_points: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct EmomRecordAthleteOption {
+    pub id: i64,
+    pub display_name: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct EmomRecordView {
+    pub rank: usize,
+    pub athlete_id: i64,
+    pub athlete_name: String,
+    pub is_me: bool,
+    pub exercise: String,
+    pub pct: u32,
+    pub target_reps: u32,
+    pub rounds: u32,
+    pub is_hang: bool,
+    pub total_points_fmt: String,
+    pub effort_bar_pct: f64,
+    pub date_short: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct EmomPreviewView {
+    pub has_preview: bool,
+    pub target_reps: u32,
+    pub unit_label: &'static str,
+    pub is_hang: bool,
+    pub pct: u32,
+    pub scaled_max_fmt: String,
+    pub rounds: u32,
+    pub total_reps: u32,
+    pub total_points_fmt: String,
+    pub pts_per_round_fmt: String,
+    pub high_rep_bonus: bool,
+    pub is_new_pr: bool,
+    pub current_best_fmt: Option<String>,
+    pub missing_msg: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct EmomBoxView {
+    pub default_athlete_id: i64,
+    pub my_athlete_id: Option<i64>,
+    pub target_date: String,
+    pub core_exercises: Vec<String>,
+    pub variation_exercises: Vec<String>,
+    pub percentages: &'static [u32],
+    pub selected_exercise: String,
+    pub selected_pct: u32,
+    pub selected_rounds: u32,
+    pub preview: EmomPreviewView,
+    pub can_undo: bool,
+    pub records: Vec<EmomRecordView>,
+    pub record_athletes: Vec<EmomRecordAthleteOption>,
+    pub record_exercises: Vec<String>,
+    pub flash_msg: Option<String>,
+    pub flash_kind: String,
+}
+
 #[derive(Template)]
 #[template(path = "quests.html")]
 struct QuestsTemplate {
@@ -97,6 +172,7 @@ struct QuestsTemplate {
     fixed_done: usize,
     fixed_total: usize,
     challenge: Option<ChallengeView>,
+    emom: EmomBoxView,
     athletes: Vec<AthleteRow>,
     default_athlete_id: i64,
     can_select_any_athlete: bool,
@@ -115,6 +191,18 @@ struct QuestCardPartial {
 struct ChallengeBoxPartial {
     c: ChallengeView,
     default_athlete_id: i64,
+}
+
+#[derive(Template)]
+#[template(path = "partials/emom_preview.html")]
+struct EmomPreviewPartial {
+    preview: EmomPreviewView,
+}
+
+#[derive(Template)]
+#[template(path = "partials/emom_box.html")]
+struct EmomBoxPartial {
+    emom: EmomBoxView,
 }
 
 fn build_quest_card(
@@ -505,6 +593,22 @@ pub async fn get_quests(req: Request, db: &D1Database, user: &AuthUser) -> Resul
         .or_else(|| athletes.first().map(|a| a.id))
         .unwrap_or(1);
 
+    let emom = load_emom_box_view(
+        db,
+        &scoring,
+        &athletes,
+        default_athlete_id,
+        my_athlete_id,
+        &target_date,
+        &today,
+        None,
+        50,
+        10,
+        None,
+        "ok",
+    )
+    .await?;
+
     let nav = NavContext::load_for_user(db, user, "quests", Some(&scoring)).await?;
     let tpl = QuestsTemplate {
         nav,
@@ -518,6 +622,7 @@ pub async fn get_quests(req: Request, db: &D1Database, user: &AuthUser) -> Resul
         fixed_done,
         fixed_total,
         challenge,
+        emom,
         athletes,
         default_athlete_id,
         can_select_any_athlete: user.is_organizer,
@@ -1192,4 +1297,760 @@ pub async fn post_undo_challenge_day(
         default_athlete_id: athlete_id,
     };
     render_html_with_oob(&tpl, &status_oob, 200)
+}
+
+fn is_hang_exercise(name: &str) -> bool {
+    name == "Hang (sec)" || name.to_ascii_lowercase().ends_with("(sec)")
+}
+
+fn format_emom_item_name(
+    exercise: &str,
+    pct: u32,
+    rounds: u32,
+    target_reps: u32,
+    is_hang: bool,
+) -> String {
+    let unit = if is_hang { "s" } else { "" };
+    format!("EMOM: {exercise} {pct}% ({rounds}×{target_reps}{unit})")
+}
+
+fn short_ymd(ymd: &str) -> String {
+    if ymd.len() >= 10 {
+        ymd[5..10].to_string()
+    } else {
+        ymd.to_string()
+    }
+}
+
+/// Pure leaderboard builder: keeps only the highest-effort session per `(athlete_id, exercise, pct)`
+/// and sorts all top performances globally by `total_points` DESC.
+fn select_top_emom_records(
+    rows: Vec<EmomLogDbRow>,
+    name_by_id: &HashMap<i64, String>,
+    my_athlete_id: Option<i64>,
+) -> Vec<EmomRecordView> {
+    let mut best_by_key: HashMap<(i64, String, u32), EmomLogDbRow> = HashMap::new();
+    for row in rows {
+        let key = (row.athlete_id, row.exercise.clone(), row.pct);
+        let replace = match best_by_key.get(&key) {
+            None => true,
+            Some(cur) => {
+                (row.total_points - cur.total_points) > 1e-6
+                    || ((row.total_points - cur.total_points).abs() <= 1e-6
+                        && (row.rounds > cur.rounds
+                            || (row.rounds == cur.rounds && row.id > cur.id)))
+            }
+        };
+        if replace {
+            best_by_key.insert(key, row);
+        }
+    }
+
+    let mut top_rows: Vec<EmomLogDbRow> = best_by_key.into_values().collect();
+    top_rows.sort_by(|a, b| {
+        b.total_points
+            .total_cmp(&a.total_points)
+            .then_with(|| b.rounds.cmp(&a.rounds))
+            .then_with(|| b.logged_at.cmp(&a.logged_at))
+            .then_with(|| b.id.cmp(&a.id))
+    });
+
+    let max_pts = top_rows
+        .first()
+        .map(|r| r.total_points.max(1.0))
+        .unwrap_or(1.0);
+
+    top_rows
+        .into_iter()
+        .enumerate()
+        .map(|(idx, r)| {
+            let athlete_name = name_by_id
+                .get(&r.athlete_id)
+                .cloned()
+                .unwrap_or_else(|| format!("Athlete #{}", r.athlete_id));
+            let is_hang = is_hang_exercise(&r.exercise);
+            let effort_bar_pct = ((r.total_points / max_pts) * 100.0).clamp(0.0, 100.0);
+            EmomRecordView {
+                rank: idx + 1,
+                athlete_id: r.athlete_id,
+                athlete_name,
+                is_me: my_athlete_id == Some(r.athlete_id),
+                exercise: r.exercise,
+                pct: r.pct,
+                target_reps: r.target_reps,
+                rounds: r.rounds,
+                is_hang,
+                total_points_fmt: fmt_rounded(r.total_points),
+                effort_bar_pct,
+                date_short: short_ymd(&r.tournament_date),
+            }
+        })
+        .collect()
+}
+
+fn build_emom_preview_view(
+    scoring: &ScoringConfig,
+    athlete_id: i64,
+    exercise: &str,
+    pct: u32,
+    rounds: u32,
+    athlete_maxes: &[AthleteMaxes],
+    current_best: Option<(u32, f64)>,
+) -> EmomPreviewView {
+    let is_hang = is_hang_exercise(exercise);
+    let unit_label = if is_hang { "sec" } else { "reps" };
+    match compute_emom_preview(scoring, athlete_id, exercise, pct, rounds, athlete_maxes) {
+        Some(p) => {
+            let current_best_fmt =
+                current_best.map(|(rds, pts)| format!("{rds} rds ({} pts)", fmt_rounded(pts)));
+            let is_new_pr = match current_best {
+                Some((_, best_pts)) => p.total_points > best_pts + 1e-6,
+                None => true,
+            };
+            EmomPreviewView {
+                has_preview: true,
+                target_reps: p.target_reps,
+                unit_label,
+                is_hang,
+                pct: p.pct,
+                scaled_max_fmt: fmt_num(p.scaled_max),
+                rounds: p.rounds,
+                total_reps: p.total_reps,
+                total_points_fmt: fmt_rounded(p.total_points),
+                pts_per_round_fmt: fmt_num(p.points_per_round),
+                high_rep_bonus: p.high_rep_bonus_applied,
+                is_new_pr,
+                current_best_fmt,
+                missing_msg: String::new(),
+            }
+        }
+        None => {
+            let missing_msg = if rounds == 0 || rounds > EMOM_MAX_ROUNDS {
+                format!("Enter between 1 and {EMOM_MAX_ROUNDS} rounds.")
+            } else if !is_valid_emom_percentage(pct) {
+                "Pick a percentage between 20% and 100% in 5% steps.".to_string()
+            } else {
+                format!(
+                    "Set your {} max on your Profile to calculate {exercise} EMOM targets.",
+                    fitness_scoring::resolve_exercise_spec(scoring, exercise).0
+                )
+            };
+            EmomPreviewView {
+                has_preview: false,
+                target_reps: 0,
+                unit_label,
+                is_hang,
+                pct,
+                scaled_max_fmt: String::new(),
+                rounds,
+                total_reps: 0,
+                total_points_fmt: "0".to_string(),
+                pts_per_round_fmt: "0".to_string(),
+                high_rep_bonus: false,
+                is_new_pr: false,
+                current_best_fmt: None,
+                missing_msg,
+            }
+        }
+    }
+}
+
+async fn load_emom_logs_active(db: &D1Database) -> Result<Vec<EmomLogDbRow>> {
+    db.prepare(
+        "SELECT id, athlete_id, tournament_date, logged_at, exercise, pct, target_reps, rounds, total_points \
+         FROM emom_logs WHERE deleted_at IS NULL ORDER BY total_points DESC, id DESC",
+    )
+    .all()
+    .await?
+    .results::<EmomLogDbRow>()
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn load_emom_box_view(
+    db: &D1Database,
+    scoring: &ScoringConfig,
+    athletes: &[AthleteRow],
+    default_athlete_id: i64,
+    my_athlete_id: Option<i64>,
+    target_date: &str,
+    today: &str,
+    requested_exercise: Option<&str>,
+    requested_pct: u32,
+    requested_rounds: u32,
+    flash_msg: Option<String>,
+    flash_kind: &str,
+) -> Result<EmomBoxView> {
+    let core_exercises: Vec<String> = scoring
+        .active_core_exercises()
+        .into_iter()
+        .map(|e| e.name.clone())
+        .collect();
+    let variation_exercises: Vec<String> = scoring
+        .active_variation_exercises()
+        .into_iter()
+        .map(|e| e.name.clone())
+        .collect();
+
+    let selected_exercise = requested_exercise
+        .filter(|ex| {
+            core_exercises.iter().any(|c| c == ex) || variation_exercises.iter().any(|v| v == ex)
+        })
+        .map(ToOwned::to_owned)
+        .or_else(|| core_exercises.first().cloned())
+        .or_else(|| variation_exercises.first().cloned())
+        .unwrap_or_else(|| "Push-ups".to_string());
+    let selected_pct = if is_valid_emom_percentage(requested_pct) {
+        requested_pct
+    } else {
+        50
+    };
+    let selected_rounds = requested_rounds.clamp(1, EMOM_MAX_ROUNDS);
+
+    let maxes = if target_date < today {
+        load_maxes_for_date(db, target_date, today, scoring).await?
+    } else {
+        get_athlete_maxes(db, athletes, scoring).await?
+    };
+
+    let all_rows = load_emom_logs_active(db).await?;
+    let can_undo = all_rows
+        .iter()
+        .any(|r| r.athlete_id == default_athlete_id && r.tournament_date == target_date);
+    let current_best = all_rows
+        .iter()
+        .find(|r| {
+            r.athlete_id == default_athlete_id
+                && r.exercise == selected_exercise
+                && r.pct == selected_pct
+        })
+        .map(|r| (r.rounds, r.total_points));
+
+    let preview = build_emom_preview_view(
+        scoring,
+        default_athlete_id,
+        &selected_exercise,
+        selected_pct,
+        selected_rounds,
+        &maxes,
+        current_best,
+    );
+
+    let name_by_id: HashMap<i64, String> = athletes
+        .iter()
+        .map(|a| (a.id, a.display_name.clone()))
+        .collect();
+    let records = select_top_emom_records(all_rows, &name_by_id, my_athlete_id);
+
+    let mut seen_athletes: BTreeMap<String, i64> = BTreeMap::new();
+    let mut seen_exercises: BTreeSet<String> = BTreeSet::new();
+    for r in &records {
+        if my_athlete_id != Some(r.athlete_id) {
+            seen_athletes.insert(r.athlete_name.clone(), r.athlete_id);
+        }
+        seen_exercises.insert(r.exercise.clone());
+    }
+    let record_athletes = seen_athletes
+        .into_iter()
+        .map(|(display_name, id)| EmomRecordAthleteOption { id, display_name })
+        .collect();
+    let record_exercises = seen_exercises.into_iter().collect();
+
+    Ok(EmomBoxView {
+        default_athlete_id,
+        my_athlete_id,
+        target_date: target_date.to_string(),
+        core_exercises,
+        variation_exercises,
+        percentages: EMOM_PERCENTAGES,
+        selected_exercise,
+        selected_pct,
+        selected_rounds,
+        preview,
+        can_undo,
+        records,
+        record_athletes,
+        record_exercises,
+        flash_msg,
+        flash_kind: flash_kind.to_string(),
+    })
+}
+
+pub async fn post_emom_preview(
+    mut req: Request,
+    db: &D1Database,
+    user: &AuthUser,
+) -> Result<Response> {
+    let body = req.text().await?;
+    let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
+        .into_owned()
+        .collect();
+
+    let scoring = load_scoring_config(db).await?;
+    let athletes = list_athletes(db, true).await?;
+    let requested_id = form.get("athlete_id").and_then(|s| s.parse::<i64>().ok());
+    let Some(athlete_id) = resolve_target_athlete(user, requested_id, &athletes) else {
+        return render_error(
+            Some(user),
+            403,
+            "Forbidden",
+            "You can only preview EMOM targets for yourself.",
+        );
+    };
+
+    let today = today_berlin();
+    let target_date = resolve_target_date(
+        user,
+        form.get("tournament_date").map(String::as_str),
+        &today,
+    );
+    let exercise = form
+        .get("exercise")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Push-ups");
+    let pct: u32 = form.get("pct").and_then(|s| s.parse().ok()).unwrap_or(50);
+    let rounds: u32 = form.get("rounds").and_then(|s| s.parse().ok()).unwrap_or(0);
+
+    let maxes = if target_date < today {
+        load_maxes_for_date(db, &target_date, &today, &scoring).await?
+    } else {
+        get_athlete_maxes(db, &athletes, &scoring).await?
+    };
+
+    #[derive(Deserialize)]
+    struct BestRow {
+        rounds: u32,
+        total_points: f64,
+    }
+    let current_best = db
+        .prepare(
+            "SELECT rounds, total_points FROM emom_logs \
+             WHERE deleted_at IS NULL AND athlete_id = ?1 AND exercise = ?2 AND pct = ?3 \
+             ORDER BY total_points DESC, rounds DESC, id DESC LIMIT 1",
+        )
+        .bind(&[
+            JsValue::from_f64(athlete_id as f64),
+            JsValue::from_str(exercise),
+            JsValue::from_f64(pct as f64),
+        ])?
+        .all()
+        .await?
+        .results::<BestRow>()?
+        .into_iter()
+        .next()
+        .map(|r| (r.rounds, r.total_points));
+
+    let preview = build_emom_preview_view(
+        &scoring,
+        athlete_id,
+        exercise,
+        pct,
+        rounds,
+        &maxes,
+        current_best,
+    );
+    let tpl = EmomPreviewPartial { preview };
+    render_html(&tpl, 200)
+}
+
+pub async fn post_log_emom(
+    mut req: Request,
+    env: &Env,
+    db: &D1Database,
+    user: &AuthUser,
+) -> Result<Response> {
+    let body = req.text().await?;
+    let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
+        .into_owned()
+        .collect();
+
+    let scoring = load_scoring_config(db).await?;
+    let athletes = list_athletes(db, true).await?;
+    let requested_id = form.get("athlete_id").and_then(|s| s.parse::<i64>().ok());
+    let Some(athlete_id) = resolve_target_athlete(user, requested_id, &athletes) else {
+        return render_error(
+            Some(user),
+            403,
+            "Forbidden",
+            "You can only log EMOM challenges for yourself.",
+        );
+    };
+
+    let today = today_berlin();
+    let target_date = resolve_target_date(
+        user,
+        form.get("tournament_date").map(String::as_str),
+        &today,
+    );
+    let is_past_date = target_date < today;
+    let exercise = form
+        .get("exercise")
+        .map(|s| s.trim())
+        .unwrap_or("")
+        .to_string();
+    let pct: u32 = form.get("pct").and_then(|s| s.parse().ok()).unwrap_or(50);
+    let rounds: u32 = form.get("rounds").and_then(|s| s.parse().ok()).unwrap_or(0);
+    let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
+
+    let is_active_cali = scoring
+        .active_calisthenics_exercises()
+        .iter()
+        .any(|e| e.name == exercise);
+    let maxes = if is_past_date {
+        load_maxes_for_date(db, &target_date, &today, &scoring).await?
+    } else {
+        get_athlete_maxes(db, &athletes, &scoring).await?
+    };
+
+    let preview = if is_active_cali {
+        compute_emom_preview(&scoring, athlete_id, &exercise, pct, rounds, &maxes)
+    } else {
+        None
+    };
+
+    let Some(p) = preview else {
+        let msg = if !is_active_cali {
+            "Select an active calisthenics exercise for EMOM.".to_string()
+        } else if !is_valid_emom_percentage(pct) {
+            "Select a percentage between 20% and 100% in 5% steps.".to_string()
+        } else if rounds == 0 || rounds > EMOM_MAX_ROUNDS {
+            format!("Rounds must be between 1 and {EMOM_MAX_ROUNDS}.")
+        } else {
+            format!(
+                "Set your {} max on your Profile before logging this EMOM.",
+                fitness_scoring::resolve_exercise_spec(&scoring, &exercise).0
+            )
+        };
+        let emom = load_emom_box_view(
+            db,
+            &scoring,
+            &athletes,
+            athlete_id,
+            my_athlete_id,
+            &target_date,
+            &today,
+            Some(&exercise),
+            pct,
+            rounds,
+            Some(msg),
+            "error",
+        )
+        .await?;
+        let tpl = EmomBoxPartial { emom };
+        return render_html(&tpl, 200);
+    };
+
+    let athlete_name = athletes
+        .iter()
+        .find(|a| a.id == athlete_id)
+        .map(|a| a.display_name.as_str())
+        .unwrap_or("Athlete");
+    let pre_points = if !is_past_date && load_vapid_config(env).is_some() {
+        let logs = get_logs_for_date(db, &target_date).await?;
+        Some(compute_day_points_by_athlete(&logs, &maxes, &scoring))
+    } else {
+        None
+    };
+
+    let logged_at_iso = if is_past_date {
+        berlin_date_to_retroactive_utc_iso(&target_date)
+    } else {
+        now_utc_iso()
+    };
+    let is_retroactive: i64 = if is_past_date { 1 } else { 0 };
+    let is_hang = is_hang_exercise(&p.exercise);
+    let item_name = format_emom_item_name(&p.exercise, p.pct, p.rounds, p.target_reps, is_hang);
+
+    #[derive(Deserialize)]
+    struct InsertedId {
+        id: i64,
+    }
+    let inserted = db
+        .prepare(
+            "INSERT INTO activity_logs (logged_at, tournament_date, athlete_id, entry_type, item_name, reps, modifiers, added_load_pct, effective_reps, created_by_sub, is_retroactive) \
+             VALUES (?1, ?2, ?3, 'challenge', ?4, ?5, 'Standard', 0, ?5, ?6, ?7) RETURNING id",
+        )
+        .bind(&[
+            JsValue::from_str(&logged_at_iso),
+            JsValue::from_str(&target_date),
+            JsValue::from_f64(athlete_id as f64),
+            JsValue::from_str(&item_name),
+            JsValue::from_f64(p.total_points),
+            JsValue::from_str(&user.sub),
+            JsValue::from_f64(is_retroactive as f64),
+        ])?
+        .all()
+        .await?
+        .results::<InsertedId>()?;
+    let activity_log_id = inserted.into_iter().next().map(|r| r.id);
+
+    let act_id_js = match activity_log_id {
+        Some(id) => JsValue::from_f64(id as f64),
+        None => JsValue::NULL,
+    };
+    db.prepare(
+        "INSERT INTO emom_logs (athlete_id, tournament_date, logged_at, exercise, pct, target_reps, rounds, scaled_max, points_per_round, total_points, activity_log_id, created_by_sub) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+    )
+    .bind(&[
+        JsValue::from_f64(athlete_id as f64),
+        JsValue::from_str(&target_date),
+        JsValue::from_str(&logged_at_iso),
+        JsValue::from_str(&p.exercise),
+        JsValue::from_f64(p.pct as f64),
+        JsValue::from_f64(p.target_reps as f64),
+        JsValue::from_f64(p.rounds as f64),
+        JsValue::from_f64(p.scaled_max),
+        JsValue::from_f64(p.points_per_round),
+        JsValue::from_f64(p.total_points),
+        act_id_js,
+        JsValue::from_str(&user.sub),
+    ])?
+    .run()
+    .await?;
+
+    let mut note = String::new();
+    if is_past_date {
+        if let Some(reconcile_note) =
+            reconcile_settled_day_streaks(db, &[(athlete_id, target_date.clone())])
+                .await?
+                .format_note()
+        {
+            note = format!(" — {reconcile_note}");
+        }
+    } else if let Some(pre) = pre_points {
+        let post_logs = get_logs_for_date(db, &target_date).await?;
+        let post = compute_day_points_by_athlete(&post_logs, &maxes, &scoring);
+        if let Err(err) = maybe_enqueue_overtake_pushes(
+            env,
+            db,
+            &target_date,
+            athlete_id,
+            athlete_name,
+            &pre,
+            &post,
+        )
+        .await
+        {
+            worker::console_error!("Failed to enqueue overtake push after EMOM log: {:?}", err);
+        }
+    }
+
+    let unit = if is_hang { "s" } else { "" };
+    let flash = format!(
+        "Logged {} EMOM ({}% · {}×{}{}) for +{} pts!{note}",
+        p.exercise,
+        p.pct,
+        p.rounds,
+        p.target_reps,
+        unit,
+        fmt_rounded(p.total_points)
+    );
+    let emom = load_emom_box_view(
+        db,
+        &scoring,
+        &athletes,
+        athlete_id,
+        my_athlete_id,
+        &target_date,
+        &today,
+        Some(&p.exercise),
+        p.pct,
+        p.rounds,
+        Some(flash),
+        "ok",
+    )
+    .await?;
+    let nav_status = load_nav_daily_status(db, user.athlete.as_ref(), Some(&scoring)).await?;
+    let status_oob = render_daily_status_oob(nav_status)?;
+    let tpl = EmomBoxPartial { emom };
+    render_html_with_oob(&tpl, &status_oob, 200)
+}
+
+pub async fn post_undo_emom(
+    mut req: Request,
+    db: &D1Database,
+    user: &AuthUser,
+) -> Result<Response> {
+    let body = req.text().await?;
+    let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
+        .into_owned()
+        .collect();
+
+    let scoring = load_scoring_config(db).await?;
+    let athletes = list_athletes(db, true).await?;
+    let requested_id = form.get("athlete_id").and_then(|s| s.parse::<i64>().ok());
+    let Some(athlete_id) = resolve_target_athlete(user, requested_id, &athletes) else {
+        return render_error(
+            Some(user),
+            403,
+            "Forbidden",
+            "You can only undo your own EMOM logs.",
+        );
+    };
+    let today = today_berlin();
+    let target_date = resolve_target_date(
+        user,
+        form.get("tournament_date").map(String::as_str),
+        &today,
+    );
+    let my_athlete_id = user.athlete.as_ref().map(|a| a.id);
+
+    #[derive(Deserialize)]
+    struct LatestEmom {
+        id: i64,
+        exercise: String,
+        pct: u32,
+        rounds: u32,
+        activity_log_id: Option<i64>,
+    }
+    let found = db
+        .prepare(
+            "SELECT id, exercise, pct, rounds, activity_log_id FROM emom_logs \
+             WHERE deleted_at IS NULL AND athlete_id = ?1 AND tournament_date = ?2 \
+             ORDER BY logged_at DESC, id DESC LIMIT 1",
+        )
+        .bind(&[
+            JsValue::from_f64(athlete_id as f64),
+            JsValue::from_str(&target_date),
+        ])?
+        .all()
+        .await?
+        .results::<LatestEmom>()?;
+
+    let (flash_msg, sel_ex, sel_pct, sel_rds) = if let Some(row) = found.into_iter().next() {
+        let now_iso = now_utc_iso();
+        let mut stmts = vec![db
+            .prepare("UPDATE emom_logs SET deleted_at = ?1 WHERE id = ?2")
+            .bind(&[
+                JsValue::from_str(&now_iso),
+                JsValue::from_f64(row.id as f64),
+            ])?];
+        if let Some(act_id) = row.activity_log_id {
+            stmts.push(
+                db.prepare("UPDATE activity_logs SET deleted_at = ?1 WHERE id = ?2")
+                    .bind(&[
+                        JsValue::from_str(&now_iso),
+                        JsValue::from_f64(act_id as f64),
+                    ])?,
+            );
+        }
+        db.batch(stmts).await?;
+        let note = if target_date < today {
+            reconcile_settled_day_streaks(db, &[(athlete_id, target_date.clone())])
+                .await?
+                .format_note()
+                .map(|n| format!(" — {n}"))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        (
+            Some(format!(
+                "Undid {} {}% EMOM ({} rounds).{note}",
+                row.exercise, row.pct, row.rounds
+            )),
+            Some(row.exercise),
+            row.pct,
+            row.rounds,
+        )
+    } else {
+        (
+            Some("No EMOM session logged on this date to undo.".to_string()),
+            None,
+            50,
+            10,
+        )
+    };
+
+    let emom = load_emom_box_view(
+        db,
+        &scoring,
+        &athletes,
+        athlete_id,
+        my_athlete_id,
+        &target_date,
+        &today,
+        sel_ex.as_deref(),
+        sel_pct,
+        sel_rds,
+        flash_msg,
+        "accent",
+    )
+    .await?;
+    let nav_status = load_nav_daily_status(db, user.athlete.as_ref(), Some(&scoring)).await?;
+    let status_oob = render_daily_status_oob(nav_status)?;
+    let tpl = EmomBoxPartial { emom };
+    render_html_with_oob(&tpl, &status_oob, 200)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_emom(
+        id: i64,
+        athlete_id: i64,
+        exercise: &str,
+        pct: u32,
+        target_reps: u32,
+        rounds: u32,
+        total_points: f64,
+        date: &str,
+    ) -> EmomLogDbRow {
+        EmomLogDbRow {
+            id,
+            athlete_id,
+            tournament_date: date.to_string(),
+            logged_at: format!("{date}T18:00:00Z"),
+            exercise: exercise.to_string(),
+            pct,
+            target_reps,
+            rounds,
+            total_points,
+        }
+    }
+
+    #[test]
+    fn test_select_top_emom_records_dedups_and_sorts_by_effort() {
+        let names = HashMap::from([(1, "Seb".to_string()), (2, "Felix".to_string())]);
+        let rows = vec![
+            // Same athlete + exercise + pct: keep 220 pts, drop 180 pts.
+            mk_emom(1, 1, "Pull-ups", 50, 10, 10, 180.0, "2026-12-20"),
+            mk_emom(2, 1, "Pull-ups", 50, 10, 12, 220.0, "2026-12-21"),
+            // Different pct for same athlete is its own EMOM type.
+            mk_emom(3, 1, "Pull-ups", 40, 8, 15, 200.0, "2026-12-22"),
+            // Another athlete with highest total effort across all exercises.
+            mk_emom(4, 2, "Squats", 60, 30, 8, 360.0, "2026-12-22"),
+        ];
+
+        let records = select_top_emom_records(rows, &names, Some(1));
+        assert_eq!(records.len(), 3);
+        assert_eq!(records[0].rank, 1);
+        assert_eq!(records[0].athlete_name, "Felix");
+        assert!(!records[0].is_me);
+        assert!((records[0].effort_bar_pct - 100.0).abs() < 1e-6);
+
+        assert_eq!(records[1].rank, 2);
+        assert_eq!(records[1].athlete_name, "Seb");
+        assert!(records[1].is_me);
+        assert_eq!(records[1].pct, 50);
+        assert_eq!(records[1].rounds, 12);
+
+        assert_eq!(records[2].rank, 3);
+        assert_eq!(records[2].pct, 40);
+        assert_eq!(records[2].date_short, "12-22");
+    }
+
+    #[test]
+    fn test_format_emom_item_name() {
+        assert_eq!(
+            format_emom_item_name("Pull-ups", 50, 12, 10, false),
+            "EMOM: Pull-ups 50% (12×10)"
+        );
+        assert_eq!(
+            format_emom_item_name("Hang (sec)", 50, 8, 30, true),
+            "EMOM: Hang (sec) 50% (8×30s)"
+        );
+    }
 }
