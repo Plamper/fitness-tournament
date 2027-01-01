@@ -13,7 +13,7 @@ Architectural notes, invariants, and developer workflows for future sessions and
   - Key interactive UX endpoints: `GET /partials/log-form` (quick-repeat, preset form prefill, and `mode=machine|calisthenics` toggle), `POST /partials/preview` (goal-aware live points, rep presets, and CTA label via OOB), `POST /sets/undo` (instant inline undo), `GET /logs/:id/edit` + `POST /logs/:id/update` (organizer inline log editing with retroactive streak reconciliation), `POST /admin/athletes/:id/stats` (organizer daily streak & goals editor), and `GET /profiles/:id` (historical-max-replayed heatmaps with streak-adjusted indicators, sparklines, personal cheat sheet).
   - Static assets (`public/assets/css/style.css`, `public/assets/js/htmx.min.js`, `public/assets/js/ui.js`, `public/assets/icons/*`, `public/manifest.webmanifest`, `public/sw.js`, `public/offline.html`, `public/favicon.ico`, `public/apple-touch-icon.png`) are served via Cloudflare Workers Static Assets with `"run_worker_first": true` so authentication runs before everything except `/login`, `/auth/*`, and those explicit public static/PWA assets.
   - Why `workers-rs` + Askama + HTMX instead of `tola-ssg` or a WASM SPA: 100% of pages are behind authentication and backed by live D1 state; HTMX + Askama keeps the codebase pure Rust + HTML/CSS (~540 KB gzipped WASM, well below Cloudflare Free Tier's 3 MB compressed Worker limit).
-- **Database**: **Cloudflare D1** (`DB` binding, SQLite). Schema in `migrations/0001_init.sql` through `migrations/0008_machine_exercises.sql`.
+- **Database**: **Cloudflare D1** (`DB` binding, SQLite). Schema in `migrations/0001_init.sql` through `migrations/0014_modifier_difficulty_cap.sql`.
   - **D1 Free Tier Row-Read Budget Rule (5M reads/day)**: Cloudflare D1 counts every scanned row or index entry toward the 5M daily quota (`activity_logs` has 4,500+ rows and grows daily). Avoid full-table or full-index scans on `activity_logs` in request paths:
     - **Per-entity aggregates (`MIN`/`MAX`/existence)**: Drive from the small parent table (`athletes`, `exercises`) with a correlated subquery or `EXISTS` that hits a composite index (`idx_activity_logs_athlete_date`, `idx_activity_logs_type_item`) instead of `GROUP BY` or `SELECT DISTINCT` over `activity_logs`.
     - **Pagination**: Fetch `LIMIT page_size + 1` to detect `has_next` instead of running a separate `SELECT COUNT(*)`.
@@ -46,7 +46,7 @@ Important formula rules preserved from `Fitness Tournament.xlsx`:
 4. **Effective Reps (`compute_effective_reps`)**:
    - Combinable modifiers multiply together (`Standard 1x`, `Explosive 2x`, `Rings 2x`, `Assisted Unilat 3x`, `Unilateral 7x`).
    - `load_scaler = 1 + added_load_pct_bw * 2`.
-   - Standalone `Unilateral` uses `3x` in the difficulty denominator (`UNILATERAL_DIFFICULTY_CAP = 3.0`) matching the original sheet.
+   - Combined modifier impact on `scaled_max` is capped globally at `2x` (`high_rep_modifier_difficulty_cap = 2.0`, editable in `/admin/scoring`) so modifiers never reduce `scaled_max` below 50% of actual max; `load_scaler` (added load) and `variation_scaler` still apply on top.
    - High-rep fatigue bonus triggers when `reps >= 10` AND `reps >= 0.5 * scaled_max`: `reps * (1 + ((reps / scaled_max) * 0.5 - 0.05))`.
 5. **Deterministic Variable Quests (`select_daily_variable_quests`)**:
    - Picks 4 quests per day using `SIN(excel_serial * (74 + sort_order))` matching the Google Sheet's `Quests` tab.
