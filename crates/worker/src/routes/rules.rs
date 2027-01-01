@@ -4,7 +4,10 @@ use crate::db::{
 };
 use crate::routes::{render_html, NavContext};
 use askama::Template;
-use fitness_scoring::{compute_base_points, BasePointsMode, ExerciseConfig, ExerciseKind};
+use fitness_scoring::{
+    compute_base_points, BasePointsMode, ExerciseConfig, ExerciseKind,
+    MAX_MODIFIER_DIFFICULTY_SCALER,
+};
 use worker::{D1Database, Response, Result};
 
 struct RuleExerciseRow {
@@ -166,20 +169,22 @@ pub async fn get_rules(db: &D1Database, user: &AuthUser) -> Result<Response> {
     };
 
     let active_mods = scoring.active_modifiers();
-    let cap_parts: Vec<String> = active_mods
-        .iter()
-        .filter_map(|m| {
-            m.standalone_difficulty_cap
-                .map(|cap| format!("{} uses {}x when standalone", m.name, fmt_num(cap)))
-        })
-        .collect();
-    let cap_summary = if cap_parts.is_empty() {
-        "no standalone difficulty caps configured".to_string()
-    } else {
-        cap_parts.join("; ")
-    };
-
     let s = &scoring.settings;
+    let mod_cap = MAX_MODIFIER_DIFFICULTY_SCALER;
+    let min_pct = fmt_num((100.0 / mod_cap).round());
+    let mut cap_parts: Vec<String> = vec![format!(
+        "modifier difficulty capped at {}x (≥ {min_pct}% of max before added load)",
+        fmt_num(mod_cap)
+    )];
+    for m in &active_mods {
+        if let Some(cap) = m.standalone_difficulty_cap {
+            if cap < mod_cap {
+                cap_parts.push(format!("{} uses {}x when standalone", m.name, fmt_num(cap)));
+            }
+        }
+    }
+    let cap_summary = cap_parts.join("; ");
+
     let machine_max_effort = s.machine_rep_tier1_max * s.machine_rep_tier1_pts
         + (s.machine_rep_tier2_max - s.machine_rep_tier1_max).max(0.0) * s.machine_rep_tier2_pts;
     let machine_max_mult = 1.0 + s.machine_load_slope * s.machine_load_cap_bw;

@@ -8,6 +8,7 @@ pub const DEFAULT_HIGH_REP_MIN_REPS: f64 = 10.0;
 pub const DEFAULT_HIGH_REP_MIN_MAX_RATIO: f64 = 0.5;
 pub const DEFAULT_HIGH_REP_SLOPE: f64 = 0.5;
 pub const DEFAULT_HIGH_REP_OFFSET: f64 = 0.05;
+pub const MAX_MODIFIER_DIFFICULTY_SCALER: f64 = 2.0;
 pub const DEFAULT_BASE_POINTS_ROUND_STEP: f64 = 0.5;
 pub const DEFAULT_CHALLENGE_BASE_POINTS: f64 = 100.0;
 pub const DEFAULT_CHALLENGE_STEP_DAYS: i64 = 10;
@@ -650,7 +651,7 @@ impl Default for ScoringConfig {
                 id: 5,
                 name: "Unilateral".to_string(),
                 multiplier: 7.0,
-                standalone_difficulty_cap: Some(3.0),
+                standalone_difficulty_cap: None,
                 sort_order: 5,
                 is_active: true,
             },
@@ -1214,7 +1215,7 @@ fn precompute_effective_reps_params(
     let load_scaler = 1.0 + added_load_pct_bw.max(0.0) * config.settings.added_load_factor;
     let total_mod = mod_mult * load_scaler;
 
-    let difficulty_mod = if active_mods.len() == 1 {
+    let raw_difficulty_mod = if active_mods.len() == 1 {
         config
             .find_modifier(active_mods[0])
             .and_then(|m| m.standalone_difficulty_cap)
@@ -1222,6 +1223,7 @@ fn precompute_effective_reps_params(
     } else {
         mod_mult
     };
+    let difficulty_mod = raw_difficulty_mod.min(MAX_MODIFIER_DIFFICULTY_SCALER);
 
     let effective_scaler = variation_scaler * difficulty_mod * load_scaler;
     let base_max = athlete_base_max.filter(|m| *m > 0.0).unwrap_or(0.0);
@@ -2300,7 +2302,7 @@ mod tests {
     fn test_effective_reps_combinable_modifiers_unilateral_cap_and_negative_load() {
         let cfg = ScoringConfig::default();
 
-        // Combinable: Explosive (2x) + Rings (2x) => 4x multiplier and 4x difficulty
+        // Combinable: Explosive (2x) + Rings (2x) => 4x rep multiplier, difficulty capped at 2x
         let (eff, var_sc, mod_m, load_sc, scaled_max, bonus) = compute_effective_reps(
             &cfg,
             "Push-ups",
@@ -2312,12 +2314,26 @@ mod tests {
         assert_eq!(var_sc, 1.0);
         assert_eq!(mod_m, 4.0);
         assert_eq!(load_sc, 1.0);
-        assert!((scaled_max - 10.0).abs() < 1e-9);
+        assert!((scaled_max - 20.0).abs() < 1e-9);
         assert!(!bonus);
         assert!((eff - 20.0).abs() < 1e-9);
 
-        // Standalone Unilateral: 7x rep multiplier, but 3x difficulty cap -> scaled_max = 60 / 3 = 20
-        let (eff_uni, _, mod_uni, _, scaled_uni, bonus_uni) = compute_effective_reps(
+        // Assisted Unilat (3x): rep multiplier 3x, difficulty capped at 2x -> scaled_max = 60 / 2 = 30
+        let (eff_au, _, mod_au, _, scaled_au, bonus_au) = compute_effective_reps(
+            &cfg,
+            "Push-ups",
+            10.0,
+            &["Assisted Unilat".to_string()],
+            0.0,
+            Some(60.0),
+        );
+        assert_eq!(mod_au, 3.0);
+        assert!((scaled_au - 30.0).abs() < 1e-9);
+        assert!(!bonus_au);
+        assert!((eff_au - 30.0).abs() < 1e-9);
+
+        // Standalone Unilateral: 7x rep multiplier, difficulty capped at 2x -> scaled_max = 60 / 2 = 30
+        let (eff_uni_10, _, mod_uni, _, scaled_uni, bonus_uni_10) = compute_effective_reps(
             &cfg,
             "Push-ups",
             10.0,
@@ -2326,12 +2342,23 @@ mod tests {
             Some(60.0),
         );
         assert_eq!(mod_uni, 7.0);
-        assert!((scaled_uni - 20.0).abs() < 1e-9);
-        // 10 >= 10 and 10 >= 0.5 * 20 -> bonus = (10/20)*0.5 - 0.05 = 0.20 -> 10 * 1.2 * 7 = 84
-        assert!(bonus_uni);
-        assert!((eff_uni - 84.0).abs() < 1e-9);
+        assert!((scaled_uni - 30.0).abs() < 1e-9);
+        assert!(!bonus_uni_10); // 10 < 0.5 * 30 (15)
+        assert!((eff_uni_10 - 70.0).abs() < 1e-9);
 
-        // Combined Unilateral + Rings: NOT standalone -> uses full 7 * 2 = 14x difficulty denominator
+        // 15 >= 10 and 15 >= 0.5 * 30 -> bonus = (15/30)*0.5 - 0.05 = 0.20 -> 15 * 1.2 * 7 = 126
+        let (eff_uni_15, _, _, _, _, bonus_uni_15) = compute_effective_reps(
+            &cfg,
+            "Push-ups",
+            15.0,
+            &["Unilateral".to_string()],
+            0.0,
+            Some(60.0),
+        );
+        assert!(bonus_uni_15);
+        assert!((eff_uni_15 - 126.0).abs() < 1e-9);
+
+        // Combined Unilateral + Rings: 14x rep multiplier, difficulty still capped at 2x
         let (_, _, mod_combo, _, scaled_combo, _) = compute_effective_reps(
             &cfg,
             "Push-ups",
@@ -2341,7 +2368,39 @@ mod tests {
             Some(70.0),
         );
         assert_eq!(mod_combo, 14.0);
-        assert!((scaled_combo - 5.0).abs() < 1e-9);
+        assert!((scaled_combo - 35.0).abs() < 1e-9);
+
+        // Added load still further reduces scaled_max past the 2x modifier cap:
+        // Explosive + Rings (capped at 2x) * 25% BW (load_scaler 1.5) = 3.0 -> 60 / 3 = 20
+        let (_, _, mod_ld, load_ld, scaled_ld, _) = compute_effective_reps(
+            &cfg,
+            "Push-ups",
+            10.0,
+            &["Explosive".to_string(), "Rings".to_string()],
+            0.25,
+            Some(60.0),
+        );
+        assert_eq!(mod_ld, 4.0);
+        assert!((load_ld - 1.5).abs() < 1e-9);
+        assert!((scaled_ld - 20.0).abs() < 1e-9);
+
+        // Legacy standalone_difficulty_cap = Some(3.0) on Unilateral is still capped at 2.0
+        let mut legacy_cfg = ScoringConfig::default();
+        legacy_cfg
+            .modifiers
+            .iter_mut()
+            .find(|m| m.name == "Unilateral")
+            .unwrap()
+            .standalone_difficulty_cap = Some(3.0);
+        let (_, _, _, _, scaled_legacy, _) = compute_effective_reps(
+            &legacy_cfg,
+            "Push-ups",
+            10.0,
+            &["Unilateral".to_string()],
+            0.0,
+            Some(60.0),
+        );
+        assert!((scaled_legacy - 30.0).abs() < 1e-9);
     }
 
     #[test]

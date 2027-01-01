@@ -46,7 +46,7 @@ Important formula rules preserved from `Fitness Tournament.xlsx`:
 4. **Effective Reps (`compute_effective_reps`)**:
    - Combinable modifiers multiply together (`Standard 1x`, `Explosive 2x`, `Rings 2x`, `Assisted Unilat 3x`, `Unilateral 7x`).
    - `load_scaler = 1 + added_load_pct_bw * 2`.
-   - Standalone `Unilateral` uses `3x` in the difficulty denominator (`UNILATERAL_DIFFICULTY_CAP = 3.0`) matching the original sheet.
+   - Combined modifier impact on `scaled_max` is capped at `2x` (`MAX_MODIFIER_DIFFICULTY_SCALER = 2.0`) so modifiers never reduce `scaled_max` below 50% of actual max; `load_scaler` (added load) and `variation_scaler` still apply on top.
    - High-rep fatigue bonus triggers when `reps >= 10` AND `reps >= 0.5 * scaled_max`: `reps * (1 + ((reps / scaled_max) * 0.5 - 0.05))`.
 5. **Deterministic Variable Quests (`select_daily_variable_quests`)**:
    - Picks 4 quests per day using `SIN(excel_serial * (74 + sort_order))` matching the Google Sheet's `Quests` tab.
