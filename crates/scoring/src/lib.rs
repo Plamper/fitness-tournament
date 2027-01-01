@@ -8,7 +8,7 @@ pub const DEFAULT_HIGH_REP_MIN_REPS: f64 = 10.0;
 pub const DEFAULT_HIGH_REP_MIN_MAX_RATIO: f64 = 0.5;
 pub const DEFAULT_HIGH_REP_SLOPE: f64 = 0.5;
 pub const DEFAULT_HIGH_REP_OFFSET: f64 = 0.05;
-pub const DEFAULT_HIGH_REP_MODIFIER_DIFFICULTY_CAP: f64 = 2.0;
+pub const MAX_MODIFIER_DIFFICULTY_SCALER: f64 = 2.0;
 pub const DEFAULT_BASE_POINTS_ROUND_STEP: f64 = 0.5;
 pub const DEFAULT_CHALLENGE_BASE_POINTS: f64 = 100.0;
 pub const DEFAULT_CHALLENGE_STEP_DAYS: i64 = 10;
@@ -21,9 +21,6 @@ pub const DEFAULT_MACHINE_REP_TIER2_PTS: f64 = 0.8;
 pub const DEFAULT_MACHINE_LOAD_SLOPE: f64 = 0.8;
 pub const DEFAULT_MACHINE_LOAD_CAP_BW: f64 = 1.25;
 
-fn default_high_rep_modifier_difficulty_cap() -> f64 {
-    DEFAULT_HIGH_REP_MODIFIER_DIFFICULTY_CAP
-}
 fn default_machine_rep_tier1_max() -> f64 {
     DEFAULT_MACHINE_REP_TIER1_MAX
 }
@@ -51,8 +48,6 @@ pub struct ScoringSettings {
     pub high_rep_min_max_ratio: f64,
     pub high_rep_slope: f64,
     pub high_rep_offset: f64,
-    #[serde(default = "default_high_rep_modifier_difficulty_cap")]
-    pub high_rep_modifier_difficulty_cap: f64,
     pub base_points_round_step: f64,
     pub challenge_base_points: f64,
     pub challenge_step_days: i64,
@@ -81,7 +76,6 @@ impl Default for ScoringSettings {
             high_rep_min_max_ratio: DEFAULT_HIGH_REP_MIN_MAX_RATIO,
             high_rep_slope: DEFAULT_HIGH_REP_SLOPE,
             high_rep_offset: DEFAULT_HIGH_REP_OFFSET,
-            high_rep_modifier_difficulty_cap: DEFAULT_HIGH_REP_MODIFIER_DIFFICULTY_CAP,
             base_points_round_step: DEFAULT_BASE_POINTS_ROUND_STEP,
             challenge_base_points: DEFAULT_CHALLENGE_BASE_POINTS,
             challenge_step_days: DEFAULT_CHALLENGE_STEP_DAYS,
@@ -1229,11 +1223,7 @@ fn precompute_effective_reps_params(
     } else {
         mod_mult
     };
-    let difficulty_mod = if config.settings.high_rep_modifier_difficulty_cap > 0.0 {
-        raw_difficulty_mod.min(config.settings.high_rep_modifier_difficulty_cap)
-    } else {
-        raw_difficulty_mod
-    };
+    let difficulty_mod = raw_difficulty_mod.min(MAX_MODIFIER_DIFFICULTY_SCALER);
 
     let effective_scaler = variation_scaler * difficulty_mod * load_scaler;
     let base_max = athlete_base_max.filter(|m| *m > 0.0).unwrap_or(0.0);
@@ -2393,6 +2383,24 @@ mod tests {
         assert_eq!(mod_ld, 4.0);
         assert!((load_ld - 1.5).abs() < 1e-9);
         assert!((scaled_ld - 20.0).abs() < 1e-9);
+
+        // Legacy standalone_difficulty_cap = Some(3.0) on Unilateral is still capped at 2.0
+        let mut legacy_cfg = ScoringConfig::default();
+        legacy_cfg
+            .modifiers
+            .iter_mut()
+            .find(|m| m.name == "Unilateral")
+            .unwrap()
+            .standalone_difficulty_cap = Some(3.0);
+        let (_, _, _, _, scaled_legacy, _) = compute_effective_reps(
+            &legacy_cfg,
+            "Push-ups",
+            10.0,
+            &["Unilateral".to_string()],
+            0.0,
+            Some(60.0),
+        );
+        assert!((scaled_legacy - 30.0).abs() < 1e-9);
     }
 
     #[test]

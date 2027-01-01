@@ -402,7 +402,6 @@ struct ScoringSettingsRow {
     high_rep_min_max_ratio: f64,
     high_rep_slope: f64,
     high_rep_offset: f64,
-    high_rep_modifier_difficulty_cap: f64,
     base_points_round_step: f64,
     challenge_base_points: f64,
     challenge_step_days: i64,
@@ -469,7 +468,6 @@ pub async fn load_scoring_config(db: &D1Database) -> Result<ScoringConfig> {
             db.prepare(
                 "SELECT daily_goal_points, added_load_factor, high_rep_min_reps, \
                  high_rep_min_max_ratio, high_rep_slope, high_rep_offset, \
-                 high_rep_modifier_difficulty_cap, \
                  base_points_round_step, challenge_base_points, challenge_step_days, \
                  challenge_step_points, daily_variable_quests_count, \
                  machine_rep_tier1_max, machine_rep_tier1_pts, machine_rep_tier2_max, \
@@ -501,7 +499,6 @@ pub async fn load_scoring_config(db: &D1Database) -> Result<ScoringConfig> {
                 high_rep_min_max_ratio: r.high_rep_min_max_ratio,
                 high_rep_slope: r.high_rep_slope,
                 high_rep_offset: r.high_rep_offset,
-                high_rep_modifier_difficulty_cap: r.high_rep_modifier_difficulty_cap,
                 base_points_round_step: r.base_points_round_step,
                 challenge_base_points: r.challenge_base_points,
                 challenge_step_days: r.challenge_step_days.max(1),

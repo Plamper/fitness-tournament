@@ -23,7 +23,6 @@ pub struct SettingsFormView {
     pub high_rep_min_max_pct: String,
     pub high_rep_slope: String,
     pub high_rep_offset: String,
-    pub high_rep_modifier_difficulty_cap: String,
     pub challenge_base_points: String,
     pub challenge_step_days: i64,
     pub challenge_step_points: String,
@@ -294,7 +293,6 @@ async fn render_scoring_admin(
         high_rep_min_max_pct: fmt_input_f64(s.high_rep_min_max_ratio * 100.0),
         high_rep_slope: fmt_input_f64(s.high_rep_slope),
         high_rep_offset: fmt_input_f64(s.high_rep_offset),
-        high_rep_modifier_difficulty_cap: fmt_input_f64(s.high_rep_modifier_difficulty_cap),
         challenge_base_points: fmt_input_f64(s.challenge_base_points),
         challenge_step_days: s.challenge_step_days,
         challenge_step_points: fmt_input_f64(s.challenge_step_points),
@@ -468,10 +466,6 @@ pub async fn post_update_settings(
         if offset >= 1.0 {
             return Err("High-rep offset must be < 1.0.".to_string());
         }
-        let mod_diff_cap = parse_pos_f64(&form, "high_rep_modifier_difficulty_cap")?;
-        if mod_diff_cap < 1.0 {
-            return Err("High-rep modifier difficulty cap must be at least 1.".to_string());
-        }
         let _ = parse_nonneg_f64(&form, "challenge_base_points")?;
         let step_days = form
             .get("challenge_step_days")
@@ -511,7 +505,6 @@ pub async fn post_update_settings(
     let min_max_ratio = parse_pos_f64(&form, "high_rep_min_max_pct").unwrap() / 100.0;
     let slope = parse_nonneg_f64(&form, "high_rep_slope").unwrap();
     let offset = parse_nonneg_f64(&form, "high_rep_offset").unwrap();
-    let mod_diff_cap = parse_pos_f64(&form, "high_rep_modifier_difficulty_cap").unwrap();
     let ch_base = parse_nonneg_f64(&form, "challenge_base_points").unwrap();
     let ch_step_days = form["challenge_step_days"].trim().parse::<i64>().unwrap();
     let ch_step_pts = parse_nonneg_f64(&form, "challenge_step_points").unwrap();
@@ -531,12 +524,11 @@ pub async fn post_update_settings(
         "INSERT INTO scoring_settings (
             id, daily_goal_points, added_load_factor, high_rep_min_reps,
             high_rep_min_max_ratio, high_rep_slope, high_rep_offset,
-            high_rep_modifier_difficulty_cap,
             base_points_round_step, challenge_base_points, challenge_step_days,
             challenge_step_points, daily_variable_quests_count,
             machine_rep_tier1_max, machine_rep_tier1_pts, machine_rep_tier2_max,
             machine_rep_tier2_pts, machine_load_slope, machine_load_cap_bw, updated_at
-         ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+         ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
          ON CONFLICT(id) DO UPDATE SET
             daily_goal_points = ?1,
             added_load_factor = ?2,
@@ -544,19 +536,18 @@ pub async fn post_update_settings(
             high_rep_min_max_ratio = ?4,
             high_rep_slope = ?5,
             high_rep_offset = ?6,
-            high_rep_modifier_difficulty_cap = ?7,
-            base_points_round_step = ?8,
-            challenge_base_points = ?9,
-            challenge_step_days = ?10,
-            challenge_step_points = ?11,
-            daily_variable_quests_count = ?12,
-            machine_rep_tier1_max = ?13,
-            machine_rep_tier1_pts = ?14,
-            machine_rep_tier2_max = ?15,
-            machine_rep_tier2_pts = ?16,
-            machine_load_slope = ?17,
-            machine_load_cap_bw = ?18,
-            updated_at = ?19",
+            base_points_round_step = ?7,
+            challenge_base_points = ?8,
+            challenge_step_days = ?9,
+            challenge_step_points = ?10,
+            daily_variable_quests_count = ?11,
+            machine_rep_tier1_max = ?12,
+            machine_rep_tier1_pts = ?13,
+            machine_rep_tier2_max = ?14,
+            machine_rep_tier2_pts = ?15,
+            machine_load_slope = ?16,
+            machine_load_cap_bw = ?17,
+            updated_at = ?18",
     )
     .bind(&[
         JsValue::from_f64(daily_goal),
@@ -565,7 +556,6 @@ pub async fn post_update_settings(
         JsValue::from_f64(min_max_ratio),
         JsValue::from_f64(slope),
         JsValue::from_f64(offset),
-        JsValue::from_f64(mod_diff_cap),
         JsValue::from_f64(round_step),
         JsValue::from_f64(ch_base),
         JsValue::from_f64(ch_step_days as f64),
